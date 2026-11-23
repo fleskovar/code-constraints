@@ -1,52 +1,29 @@
 <script lang="ts">
   import {
     diagramState,
-    showAll,
-    hideAll,
     focusOn,
     reveal,
     collapseReveal,
     canCollapse,
-    requestRelayout,
-    type RevealVia,
   } from "../lib/state/diagram.svelte";
   import { openEdgeFocus } from "../lib/state/edgeFocus.svelte";
   import ToolbarMenu from "./ToolbarMenu.svelte";
 
-  // Canvas tools for view mode, grouped by task: what is visible, how to walk
-  // the graph, and the layout. Project actions live in the Architecture menu.
+  // Canvas tools, grouped by task: how to walk the graph, and the keys. What
+  // is visible and the layout are in panel/VisibilityPanel.svelte, and the
+  // project actions are in the Architecture menu.
   // Only class/package diagrams have them; activity/sequence render nothing.
   let { kind }: { kind: "class" | "package" | "other" } = $props();
-
-  // What Show all / Hide all act on. "all" = the classes (and, for Show all,
-  // every line); the edge kinds only toggle those lines and keep the classes.
-  let scope = $state<RevealVia>("all");
-
-  function setAll(on: boolean) {
-    if (kind !== "class" || scope === "all") {
-      if (on) {
-        showAll();
-        diagramState.showInheritanceEdges = true;
-        diagramState.showReferenceEdges = true;
-      } else hideAll();
-    } else if (scope === "inheritance") diagramState.showInheritanceEdges = on;
-    else diagramState.showReferenceEdges = on;
-  }
-
-  const scopeLabel = $derived(
-    kind !== "class" || scope === "all"
-      ? "every element"
-      : scope === "inheritance"
-        ? "every inheritance line"
-        : "every reference line",
-  );
 
   // The shortcuts of the canvas, for the Keys menu. FitOnSelect.svelte and
   // DiagramViewer.svelte handle them.
   const KEYS: [string, string][] = [
     ["Click", "Select an element. The view does not move."],
     ["Shift + Click", "Add an element to the selection, or take it out."],
-    ["Right click", "Open the menu of an element: hide, focus, show or open its file."],
+    ["Shift + Drag", "Select the elements in a box."],
+    ["Ctrl + Drag", "Pan the view, also from a node or an area. The pointer stays in place, so the drag has no end."],
+    ["Right click", "Open the menu of an element: hide, focus, show or open its file. In edit mode also Set layer… and New derived class…."],
+    ["Right click on the canvas", "In edit mode: add a class of a kind at that point."],
     ["a", "Select every visible element."],
     ["Tab / Shift + Tab", "Select the next / previous element on the same level."],
     ["Tab + a", "Select every element on the same level."],
@@ -70,47 +47,6 @@
 
 {#if kind === "class" || kind === "package"}
   <div class="diagram-tools">
-    <div class="group" role="group" aria-label="Visibility">
-      <span class="group-label" aria-hidden="true">Visibility</span>
-      {#if kind === "class"}
-        <ToolbarMenu label="Display" title="Choose what the class nodes and lines show">
-          <label
-            title="Level of detail: as you zoom out, simplify nodes to headers, then hide lines, then hide derived classes. Turn off to always show full detail."
-          >
-            <input type="checkbox" bind:checked={diagramState.lodEnabled} />
-            Level of detail (LOD)
-          </label>
-          <label>
-            <input type="checkbox" bind:checked={diagramState.showAttributes} />
-            Attributes
-          </label>
-          <label>
-            <input type="checkbox" bind:checked={diagramState.showOperations} />
-            Methods
-          </label>
-          <label>
-            <input type="checkbox" bind:checked={diagramState.showInheritanceEdges} />
-            Inheritance lines
-          </label>
-          <label>
-            <input type="checkbox" bind:checked={diagramState.showReferenceEdges} />
-            Reference lines
-          </label>
-        </ToolbarMenu>
-        <select
-          class="scope"
-          bind:value={scope}
-          aria-label="Show all / Hide all act on"
-          title="What Show all / Hide all act on: the classes, or only one kind of relationship line"
-        >
-          <option value="all">Everything</option>
-          <option value="inheritance">Inheritance</option>
-          <option value="association">References</option>
-        </select>
-      {/if}
-      <button onclick={() => setAll(true)} title="Show {scopeLabel}">Show all</button>
-      <button onclick={() => setAll(false)} title="Hide {scopeLabel}">Hide all</button>
-    </div>
     <div class="group" role="group" aria-label="Explore">
       <span class="group-label" aria-hidden="true">Explore</span>
       <button
@@ -187,15 +123,6 @@
         </button>
       {/if}
     </div>
-    <div class="group" role="group" aria-label="Layout">
-      <span class="group-label" aria-hidden="true">Layout</span>
-      <button
-        onclick={requestRelayout}
-        title="Re-run the auto-layout over the visible elements"
-      >
-        Re-layout
-      </button>
-    </div>
     <ToolbarMenu label="Keys" title="Keyboard shortcuts of the canvas" align="right">
       <dl class="keys">
         {#each KEYS as [keys, what] (keys)}
@@ -224,10 +151,6 @@
     gap: 0.25rem;
     align-items: center;
   }
-  .group + .group {
-    border-left: 1px solid var(--border);
-    padding-left: 0.6rem;
-  }
   .diagram-tools button {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -248,8 +171,7 @@
     font-size: 0.75rem;
     color: var(--muted);
   }
-  .via select,
-  select.scope {
+  .via select {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 4px;

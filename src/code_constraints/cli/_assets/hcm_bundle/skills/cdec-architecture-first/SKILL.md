@@ -81,12 +81,32 @@ The `cdec-guardrails` skill tells you what each rule type and each tag means.
    in the `cdec-architecture-loop` skill.
 2. Add each new class with its package, its kind, its bases, its attributes and its
    public methods. Write why the class exists in its `description`.
-3. Add the constraint tags that the new structure needs to the `rules` lists.
-4. Keep one model file for the change. Do not make a second copy for each idea.
-5. Change only what the task needs. A proposal that also renames unrelated classes is
+3. Give each new class one layer. If the project uses `layer` tags, add the tag to the
+   `rules` list of the class.
+4. Add the constraint tags that the new structure needs to the `rules` lists.
+5. Examine each new reference between two packages or two layers. Do the
+   [coupling review](#coupling-review) below.
+6. Keep one model file for the change. Do not make a second copy for each idea.
+7. Change only what the task needs. A proposal that also renames unrelated classes is
    hard to review.
-6. Write the new rules for `.cdec/rules.yaml` as text in the plan. Do not add them to the
+8. Write the new rules for `.cdec/rules.yaml` as text in the plan. Do not add them to the
    file yet.
+
+#### Coupling review
+
+A new reference between two classes is a new coupling. For each new reference between two
+packages or two layers, answer these questions:
+
+1. Does the task need it? If not, remove it.
+2. Does it point down, to the more stable code? If not, invert it with an interface that
+   the lower layer owns.
+3. Does the layer matrix permit it? If not, it is a conflict.
+4. Does it make a cycle between packages? If so, move the shared type to a leaf package.
+5. Does a class construct a concrete collaborator? If so, inject it, and let the
+   composition root construct it.
+
+Do not add an interface only to pass a rule. The `cdec-guardrails` skill gives the full
+guidance in its file `shape.md`.
 
 ### Phase 3 — Propose, and stop for approval
 
@@ -102,6 +122,7 @@ The `cdec-guardrails` skill tells you what each rule type and each tag means.
    - The viewer URL and the path of the model file.
    - The classes and members that the proposal adds, removes and changes.
    - The constraints that apply, and how the design obeys each one.
+   - Each new reference between two packages or two layers, with its direction.
    - Each conflict, with the options and your recommendation.
    - The new tags and the new rules that you propose as guardrails.
    - The open questions.
@@ -131,6 +152,19 @@ Do this phase on the work branch, after the approval.
    The project history (`.cdec/history/`) records the model as a goal, with the title and
    the reason. After each implementation task, run `cdec history add "<what changed>"`. The
    checkpoint records how far the code is from the goal.
+
+   If the reviewer asks to lock the plan, run this command instead:
+
+   ```bash
+   cdec plan lock <change>.json --title "<change>" -m "<why>"
+   ```
+
+   The lock also adds the rule `locked-plan` and a Stop hook. Then `cdec check` fails until
+   the code matches the plan.
+
+   Run `cdec snapshot take "Before <change>"` before the first implementation task, and
+   `cdec snapshot take "<what changed>"` after each task. The Timeline shows the steps.
+   When the code matches a locked plan, the snapshot ends the plan.
 
 2. Add the approved rules to `.cdec/rules.yaml`. See the `cdec-guardrails` skill.
 3. Run `cdec check`. The rules that compare the code with the reference now fail on each
@@ -188,3 +222,4 @@ A plan that starts with an implementation task is not complete.
 - Do not hide a conflict in the summary. Put each conflict where the reviewer sees it first.
 - Prefer the design that obeys the current constraints to the design that needs a new
   exception.
+- Prefer the design with fewer new references between packages and layers.

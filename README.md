@@ -47,11 +47,10 @@ A project has five pages:
 
 | Page | What it holds |
 |---|---|
-| **Project** | The codebase, the next step of the journey, and one card for each task. |
-| **Diagrams** | The class diagrams: the code, the target, each snapshot. Show one, compare two, or edit one. |
+| **Project** | Every diagram and model file, the proposals to review, the folder of each step, the progress of the journey, and every task. |
+| **Diagrams** | The class diagrams: the code, the target, each snapshot. Show one, compare two, or edit one. The **Timeline** drawer at the bottom shows the snapshots, the plans, the rules and the locks, in order. |
 | **Rules** | The rules of `rules.yaml`, the constraint tags in the code, and the locks. |
 | **Checks** | The report of the check: the rules on a model, against a baseline. |
-| **Timeline** | The start, each goal, each checkpoint and each rule change, in order. |
 
 A folder with no `.cdec/` folder opens on the **Project** page. Choose a journey there:
 
@@ -86,10 +85,10 @@ Each task of the CLI has a place in the viewer:
 | Accept one issue, or all open issues | **Checks** | `cdec exceptions allow`, `cdec check -A rules` |
 | Withdraw an accepted issue, remove the stale ones | **Checks**, **Accepted issues** | `cdec exceptions remove`, `cdec exceptions prune` |
 | Plan a change | **Diagrams**, **Edit**, **Set as goal…** | `cdec reference set` |
-| Show a model, or compare two models | **Diagrams**, **Show** and **compared with** | `cdec diff`, `cdec diff-vs-xmi`, `cdec diff-xmi`, `cdec reference show` |
-| See the code against the goal | **Timeline**, **The code of today** | `cdec reference show` |
-| See the rules that were on at each step | **Timeline** | `cdec history` |
-| Record progress | **Timeline**, **Record a checkpoint…** | `cdec history add` |
+| Show a model, or compare two models | **Diagrams**, **Original** and **New** | `cdec diff`, `cdec diff-vs-xmi`, `cdec diff-xmi`, `cdec reference show` |
+| See the code against the goal | **Diagrams**, Timeline drawer, the newest snapshot | `cdec reference show` |
+| See the rules that were on at each step | **Diagrams**, Timeline drawer | `cdec history` |
+| Record progress | **Project** or the Timeline bar, **Take a snapshot** | `cdec snapshot take` |
 | Accept the code as the reference | **Accept the code as the reference** wizard | `cdec check -A reference` |
 | Run the check in CI, set up a coding agent | **Run the check automatically** wizard | writes `cdec-ci.sh` / `cdec-ci.bat`; shows the CI, pre-commit, hcm and MCP texts |
 
@@ -320,7 +319,9 @@ diagram, and take part in the diff. Three decoupled engines enforce them:
 
 - **Model rules.** They read the model and the baseline, never the method bodies.
   `frozen-rules` fails when a tag in the baseline is removed or weakened.
-  `layer-dependencies` flags forbidden references between `@layer` tags.
+  `layer-dependencies` flags forbidden references between `@layer` tags. A dotted name is a
+  sub-layer (`@layer("domain.billing")`), so one part of a layer can have a stricter rule.
+  In **Area** mode, a sub-layer is a frame inside the frame of its layer.
 - **`tag-conformance`.** It re-parses the source and inspects method bodies. Detection is
   precise in C# and Odin, heuristic in Python (`allow` is the escape hatch), name-based in
   Julia, and idiom-based in Lua.
@@ -479,7 +480,7 @@ cdec history                                   # list the entries
 ```
 
 While a goal is open, each checkpoint records the distance to it: the classes to build, the
-classes to change, and the classes that are not in the plan. The **Timeline** page of the
+classes to change, and the classes that are not in the plan. The **Timeline** drawer of the
 viewer shows each entry on the diagram and plays the entries in order. A rule that the
 viewer turns on, changes or removes is an entry too. To turn the history
 off, set `history: false` in `.cdec/rules.yaml`.
@@ -502,6 +503,10 @@ only after a senior developer approves the proposal.
 | Skill | `cdec-architecture-loop` | The propose → review → lock loop, and the JSON model format. |
 | Skill | `cdec-guardrails` | Each rule type and each tag from the [rules catalogue](docs/RULES_CATALOGUE.md), with a cookbook of patterns: layers, ports and adapters, factory, value object, frozen implementation. |
 | Skill | `cdec-gate` | How to run `cdec check`, read its report, and resolve a failure without a weaker rule. |
+| Skill | `cdec-greenfield` | How to start a new codebase: the layout, the building blocks, a strict starter rule set, and growth one reviewed slice at a time. |
+| Skill | `cdec-brownfield` | How to review existing code and plan a refactor: a review script for overlaps, hubs and weak hierarchies, then small reviewed steps with a ratchet. |
+| Skill | `cdec-clean-architecture` | Clean code and clean architecture principles with the check for each, and a catalogue of smells with their signals and fixes. |
+| Skill | `cdec-design-patterns` | How to choose a pattern, make it binding with rules, grow code inside it, and refactor toward it. |
 | Subagent | `cdec-architect` | An architect that writes the proposal and its guardrails. It does not approve its own proposal. |
 | Command | `/cdec-plan` | Writes an architecture-first work plan for a change, and stops for the review. |
 
@@ -513,20 +518,31 @@ only after a senior developer approves the proposal.
 npm install -g harness-config-manager
 ```
 
-**2. Register the bundle.** `cdec` gives hcm the bundle that ships in the package:
+**2. Install it into a project.** Run this in the root of the project, with the `cdec`
+of the project environment:
+
+```bash
+.venv/Scripts/cdec hcm install -t claude-code      # Windows
+.venv/bin/cdec hcm install -t claude-code          # Linux, macOS
+uv run cdec hcm install -t claude-code             # uv
+```
+
+The project then follows the bundle in its own `.venv`, not the hcm registry. Thus two
+projects can use two versions of `code-constraints`, and each one gets its own bundle.
+For a different harness, change `-t`. `hcm targets` lists the harnesses. Repeat `-t` for
+more harnesses. Commit `.hcm/state.json` with the installed files. A teammate then creates
+the environment and runs `hcm update`.
+
+Do not run the command with `uvx` or `pipx run`. `hcm update` reads the bundle folder
+again, and the environment of these tools is temporary.
+
+**One install for all projects.** If you install `code-constraints` one time for each
+machine, for example with `pipx install`, register the bundle for the user instead:
 
 ```bash
 cdec hcm init
+hcm install code-constraints -t claude-code        # add -s user for all projects
 ```
-
-**3. Install it into a project.** Run this in the root of the project:
-
-```bash
-hcm install code-constraints -t claude-code
-```
-
-For a different harness, change `-t`. `hcm targets` lists the harnesses, and `-t all`
-installs into each one. To install the bundle for all your projects, add `-s user`.
 
 The bundle does not copy the language shim. To get the shim, run
 `cdec update-assets --lang python --no-agents`. See
@@ -534,18 +550,23 @@ The bundle does not copy the language shim. To get the shim, run
 
 ### Update the bundle
 
-After you upgrade `code-constraints`, run this in each project that has the bundle:
+After you upgrade `code-constraints` in a project, run this in the project:
 
 ```bash
-cdec hcm update
+hcm update
 ```
 
-The command registers the new bundle, then runs `hcm update code-constraints` in the
-current folder. It sends its options to `hcm update`, for example
-`cdec hcm update -t claude-code --no-prompt`.
+hcm reads the bundle of the new version from the `.venv`. If the `.venv` moved, run
+`cdec hcm install` again with no `-t`. It points the bundle at the new folder.
 
-To remove the bundle, run `hcm uninstall code-constraints -t claude-code` in the project,
-then `hcm registry remove code-constraints`.
+A project that got the bundle from `cdec hcm init` follows the registry. To move it to
+its own environment, run `cdec hcm install` one time in the project.
+
+For a registered bundle (`cdec hcm init`), run `cdec hcm update` instead. It registers
+the new bundle, then runs `hcm update code-constraints` in the current folder.
+
+To remove the bundle from a project, run `cdec hcm uninstall`. To remove a registered
+bundle, also run `hcm registry remove code-constraints`.
 
 ### Develop the bundle
 
@@ -615,11 +636,12 @@ The class diagram gives you:
 
 - **Class tree**: classes grouped by package and by kind, with search and a visibility
   checkbox on each package, kind and class. Click a class to centre the canvas on it.
+- **Visibility**: a floating card on the canvas, above the inspector. It has **Show all** /
+  **Hide all**, the line kinds, the members, the level of detail and the namespaces
+  (Hide / Node / Area). Click its title to collapse it.
 - **Inspector**: a floating panel with the details and the related classes of the
   selected class.
-- **Toolbar**, in three groups:
-  - **Visibility**: the **Display** menu (members, relationship lines, level of detail),
-    and **Show all** / **Hide all** for the classes or for one kind of line.
+- **Toolbar**, in two groups:
   - **Explore**: **Isolate** shows only the selected class. **↑ upstream** and
     **↓ downstream** reveal one ring of neighbours of the selection, and **−** hides it
     again. Press **a** first to reveal from every visible class. The arrows
@@ -627,7 +649,7 @@ The class diagram gives you:
     classes, **↑ upstream** reveals the base classes and the classes that hold a
     reference. Each reveal runs the auto-layout again. **Step back**
     undoes the last ring. **Inspect edge** opens the two classes of the selected line.
-  - **Layout**: **Re-layout** runs the auto-layout again over the visible classes.
+  - **Re-layout**, in the **Visibility** card, runs the auto-layout again over the visible classes.
 - **Right click** on an element opens a menu:
   - **Hide** and **Focus** do the same as the **h** and **f** keys. They work on the whole
     selection when the element is part of it.
@@ -669,6 +691,8 @@ The class diagram gives you:
     Only a line between two selected classes makes a level. A class with two selected
     base types is in the list below each of them.
   - **Space** moves to the search box of the left panel.
+  - **Ctrl + drag** pans the view. It starts on a node or an area too. The pointer stays in
+    place during the drag, so the drag has no end at the edge of the screen.
 
   While an element is selected, **Tab** belongs to the canvas. Press **Esc** first to move
   the keyboard focus with **Tab**.
@@ -753,7 +777,8 @@ Each command also runs as `python -m code_constraints.cli <command>`. The
 | `cdec reference set` / `show` | Lock a model as the reference / show the code against it. |
 | `cdec diff` / `diff-vs-xmi` / `diff-xmi` | Diff two git revisions / source against a model / two models. |
 | `cdec update-assets` | Copy the language shim and the bundled Claude agents into a project. |
-| `cdec hcm init` / `cdec hcm update` | Register the agent bundle with hcm / refresh it after an upgrade. |
+| `cdec hcm install` / `cdec hcm uninstall` | Install the agent bundle of the project environment into the project / remove it. |
+| `cdec hcm init` / `cdec hcm update` | Register the agent bundle for the user / refresh it after an upgrade. |
 | `cdec update` | Update a standalone install in place. |
 
 The agent configuration ships as an hcm bundle. See
@@ -847,4 +872,5 @@ npm run check    # svelte-check (TypeScript)
 
 Run `cdec ui` and `npm run dev` together. Vite sends `/api/*` to the backend.
 `cdec ui` serves the built bundle in `frontend/dist/`. After a frontend edit, run
-`npm run build` again, or the server continues to show the old build.
+`make ui` or `npm run build` again, or the server continues to show the old build. After
+the build, a normal reload of the browser tab shows the new version.

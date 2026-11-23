@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { useSvelteFlow, type Node } from "@xyflow/svelte";
-  import { api } from "../../lib/api";
+  import { api, type ClassKind } from "../../lib/api";
+  import { KIND_PRESENTATION } from "../../lib/kinds";
+  import { defaultClass, flowGraphIndex, openClassModal, openLayerModal } from "../../lib/state/editor.svelte";
   import {
     hideMany,
     notify,
@@ -11,23 +13,37 @@
 
   // The menu a right click on a canvas node opens. Must be mounted inside
   // <SvelteFlowProvider>. The canvas calls `open(event, node)` from
-  // `onnodecontextmenu`.
+  // `onnodecontextmenu`, and in edit mode `openPane(event)` from
+  // `onpanecontextmenu`: a right click on the empty canvas adds a class there.
   //
   // `allIds` is every node id of the diagram (Hide needs it while no filter is
   // set). `xmiId` turns on the two file items: only a class has a source file.
-  let { allIds, xmiId }: { allIds: string[]; xmiId?: string } = $props();
+  // `editable` turns on the items that change the draft.
+  let { allIds, xmiId, editable = false }: { allIds: string[]; xmiId?: string; editable?: boolean } = $props();
 
-  const { fitView } = useSvelteFlow();
+  const { fitView, screenToFlowPosition } = useSvelteFlow();
 
   interface Target {
     id: string;
     name: string;
+    kind: string;
+    package: string;
     file: string | null;
     /** What Hide and Focus act on: the selection when the node is part of it. */
     ids: string[];
   }
 
-  let menu = $state<{ x: number; y: number; target: Target } | null>(null);
+  // The kinds that a new class can have, in the order of the legend.
+  const NEW_KINDS = (Object.keys(KIND_PRESENTATION) as string[]).filter((k) => k !== "external") as ClassKind[];
+  // A kind that cannot have a derived class.
+  const SEALED_KINDS: Record<string, string> = {
+    enum: "An enum cannot have a derived class",
+    static: "A static class cannot have a derived class",
+    struct: "A struct cannot have a derived class",
+  };
+
+  // `target` is null on the empty canvas. `at` is the canvas point of the click.
+  let menu = $state<{ x: number; y: number; target: Target | null; at: { x: number; y: number } } | null>(null);
   let el: HTMLElement | undefined = $state();
 
   export async function open(event: MouseEvent | TouchEvent, node: Node) {
@@ -37,7 +53,7 @@
     // file manager does. Inside the selection it keeps the selection.
     const inSelection = selected.includes(node.id);
     if (!inSelection) setSelected(node.id, false);
-    const data = node.data as { name?: string; location?: { file?: string } | null };
+    const data = node.data as { name?: string; kind?: string; package?: string; location?: { file?: string } | null };
     const at = "clientX" in event ? event : event.changedTouches[0];
     menu = {
       x: at.clientX,
@@ -45,10 +61,35 @@
       target: {
         id: node.id,
         name: data.name ?? node.id,
+        kind: data.kind ?? "class",
+        package: data.package ?? "",
         file: data.location?.file ?? null,
         ids: inSelection ? selected : [node.id],
       },
+      at: screenToFlowPosition({ x: at.clientX, y: at.clientY }),
     };
+    lastTarget = menu.target;
+    await place();
+  }
+
+  // The target of the last node menu. The values of the menu template are
+  // read once more after the menu closes, when `menu` is null already.
+  let lastTarget = $state<Target | null>(null);
+
+  // A right click on the empty canvas, in edit mode: add a class at that point.
+  export async function openPane(event: MouseEvent) {
+    event.preventDefault();
+    if (!editable) return;
+    menu = {
+      x: event.clientX,
+      y: event.clientY,
+      target: null,
+      at: screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+    };
+    await place();
+  }
+
+  async function place() {
     await tick();
     if (!menu || !el) return;
     // Keep the menu on the screen, then give it the keyboard.
@@ -72,6 +113,28 @@
   }
 
   const hide = (t: Target) => hideMany(t.ids, allIds);
+
+  // The class dialog opens on the new class. Save adds it at the point.
+  function addClass(kind: ClassKind) {
+    const at = menu?.at ?? null;
+    close();
+    const label = KIND_PRESENTATION[kind].label.replace(/ /g, "");
+    openClassModal(defaultClass({ name: `New${label}`, kind }), false, null, at);
+  }
+
+  // A class below the base, in the package of the base. It names the base as
+  // the source writes it, as a parsed model does.
+  function addDerived(t: Target) {
+    const at = menu?.at ?? null;
+    close();
+    const kind: ClassKind = t.kind === "record" ? "record" : "class";
+    openClassModal(
+      defaultClass({ name: `${t.name}Subclass`, kind, package: t.package, bases: [t.name] }),
+      false,
+      null,
+      at && { x: at.x, y: at.y + 160 },
+    );
+  }
 
   // No `duration`: see FitOnSelect.svelte.
   const focus = (t: Target) =>
@@ -117,8 +180,27 @@
 
 <svelte:window onpointerdown={onOutside} onwheel={onOutside} onblur={close} onresize={close} />
 
-{#if menu}
-  {@const t = menu.target}
+{#if menu && !menu.target}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="node-menu"
+    role="menu"
+    aria-label="Add a class"
+    tabindex="-1"
+    bind:this={el}
+    style="left:{menu.x}px;top:{menu.y}px"
+    onkeydown={onKey}
+    oncontextmenu={(e) => e.preventDefault()}
+  >
+    <div class="title">Add a class here</div>
+    {#each NEW_KINDS as kind (kind)}
+      <button role="menuitem" onclick={() => addClass(kind)}>
+        <span class="kind"><i style="background:{KIND_PRESENTATION[kind].color}"></i>{KIND_PRESENTATION[kind].label}</span>
+      </button>
+    {/each}
+  </div>
+{:else if menu?.target}
+  {@const t = (menu?.target ?? lastTarget)!}
   {@const many = t.ids.length > 1}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -138,6 +220,28 @@
     <button role="menuitem" onclick={() => run(focus)}>
       <span>Focus</span><kbd>f</kbd>
     </button>
+    {#if editable}
+      <!-- The classes of the draft only: a base from a library has no tag. -->
+      {@const qnames = t.ids.map((id) => flowGraphIndex.qnameById.get(id) ?? "").filter(Boolean)}
+      <hr />
+      <button
+        role="menuitem"
+        title="Put {many ? 'the selected classes' : t.name} in a layer"
+        onclick={() => run(() => openLayerModal(qnames))}
+      >
+        <span>Set layer…</span>
+      </button>
+    {/if}
+    {#if editable && !many}
+      <button
+        role="menuitem"
+        disabled={t.kind in SEALED_KINDS}
+        title={SEALED_KINDS[t.kind] ?? `A new class that inherits from ${t.name}`}
+        onclick={() => addDerived(t)}
+      >
+        <span>New derived class…</span>
+      </button>
+    {/if}
     {#if xmiId}
       <hr />
       <button
@@ -217,6 +321,16 @@
     border-radius: 3px;
     padding: 0 0.3rem;
     color: var(--muted, #6b7280);
+  }
+  .kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .kind i {
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 2px;
   }
   hr {
     border: none;

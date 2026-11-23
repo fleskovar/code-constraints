@@ -7,7 +7,7 @@ Edges between packages are derived from class-level outgoing references
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, Violation, match_any_glob

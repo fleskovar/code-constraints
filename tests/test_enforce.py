@@ -14,8 +14,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from code_constraints.enforce import enforce
 
 PY_RULES = Path(__file__).parent / "fixtures" / "python_rules"

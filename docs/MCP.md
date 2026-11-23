@@ -162,13 +162,36 @@ rule, `F-` `tag-conformance`, `L-` `implementation-locks`, `R-` `reference-archi
 | --- | --- |
 | `cdec_parse` | Parse a source tree into a model file (`.xmi` or `.json`). |
 | `cdec_convert` | Convert a model between XMI 2.1 and editor JSON. |
-| `cdec_propose` | Push a proposed architecture to the web viewer, diffed against the code. Starts the viewer if needed. |
+| `cdec_propose` | Put a proposed architecture up for review, diffed against the code. Saves it in `.cdec/proposals/`. Starts the viewer if needed. |
 | `cdec_reference_set` | Promote an authored model to be the target architecture — what the code *should become*. The project history records it as a goal: pass `title` and `note`. |
+| `cdec_design` | Start a design file from a model: `code`, `reference`, `history:<id>`, `snapshot:<id>`, `proposal:<plan>` or a file. |
+| `cdec_info` | What a model is (snapshot or design), where it starts, and how far the code is from a design. |
+
+### The Timeline
+
+The same edits as the Timeline drawer of `cdec ui`, through one library (`code_constraints.timeline`).
+
+| Tool | What it does |
+| --- | --- |
+| `cdec_timeline` | Read-only: the snapshots (oldest first), the plans with `base` / `merged` / `locked`, `locked_plan`, and the state of the agent hook. |
+| `cdec_snapshot_take` | Parse the code and keep its model in `.cdec/snapshots/`. Writes nothing when the code did not change. `converged` names the locked plan that the code reached: that plan ends here and its rule goes. |
+| `cdec_snapshot_edit` | `action="rename"`, `"delete"` or `"epoch"` (start the line at a snapshot). |
+| `cdec_timeline_rollback` | Delete the snapshots after one snapshot. `reference=True` also makes it the reference. |
+| `cdec_timeline_restart` | Delete every snapshot (and every plan unless `keep_plans`; the decision log with `clear_log`), then take a snapshot of the code. |
+| `cdec_plan_edit` | Set the `base` or `merged` snapshot of a plan, or rename it (`title`). |
+| `cdec_plan_review` | `decision="accepted"` (the plan becomes the goal) or `"dismissed"`. |
+| `cdec_plan_lock` | The plan becomes the goal, the rule `locked-plan` joins `rules.yaml`, and with `hook` the Stop hook goes in `.claude/settings.local.json`. |
+| `cdec_plan_unlock` | Remove the rule `locked-plan`. The goal and the hook stay. |
+| `cdec_plan_delete` | Delete a plan; a locked plan takes its rule with it. |
+| `cdec_agent_hook` | Add (`on=true`) or remove the Stop hook that runs `cdec check` before Claude Code ends a turn. |
+
+`cdec_propose` returns the name of the plan that it saved in `plan`. `cdec_status`
+has a `timeline` summary: the number of snapshots and plans, the locked plan, the hook.
 
 ## Operations that need the user's say-so
 
-Three tools change what the project is gated on, or accept something a rule
-rejected. An agent should confirm with the user before calling them:
+These tools change what the project is gated on, accept something a rule
+rejected, or delete a record. An agent should confirm with the user before calling them:
 
 - **`cdec_allow`** — switches off a rule for a specific element. Always pass a
   `reason`; that is what makes the entry reviewable.
@@ -184,6 +207,13 @@ rejected. An agent should confirm with the user before calling them:
   - `what=["reference"]` re-snapshots the current code, erasing the drift the reference
     existed to detect.
 - **`cdec_reference_set`** — replaces the target architecture.
+- **`cdec_plan_lock`, `cdec_plan_review`, `cdec_plan_unlock`, `cdec_plan_delete`** —
+  set or release the goal that the code is held to.
+- **`cdec_agent_hook`** — adds or removes the check at the end of each agent turn.
+- **`cdec_timeline_rollback`, `cdec_timeline_restart`, `cdec_snapshot_edit(action="delete")`**
+  — delete snapshots. They do not come back.
+
+`cdec_snapshot_take` needs no approval: it only adds a snapshot.
 
 Lock violations are deliberately **not acceptable** through `cdec_allow`; the tool refuses
 them and points at `cdec_accept(what=["locks"], force=True, target=[…])`, which leaves a reviewable diff
@@ -220,7 +250,21 @@ model refreshes the already-open browser tab in place:
 
 `cdec_propose` returns a `url`; hand it to the user so they can look at the
 diagram. It starts `cdec ui` in the background when nothing is listening on
-the port (pass `start_viewer=false` to require an already-running viewer).
+the port. With `start_viewer=false` and no viewer, the tool returns no `url`. The
+proposal waits in `.cdec/proposals/`, and the project shows it when the user opens
+`cdec ui`.
+
+**Follow a locked plan.** The user locks the plan (in the Timeline drawer of the Diagrams page, or by asking
+for `cdec_plan_lock`). Build until `cdec_check` passes, then record the step:
+
+```json
+{"tool": "cdec_timeline", "arguments": {}}
+{"tool": "cdec_check", "arguments": {}}
+{"tool": "cdec_snapshot_take", "arguments": {"name": "Billing split"}}
+```
+
+`converged` in the result of `cdec_snapshot_take` names the plan that the code
+reached. The plan then ends at that snapshot, and the rule `locked-plan` goes.
 
 ## Troubleshooting
 

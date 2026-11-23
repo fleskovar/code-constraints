@@ -1,14 +1,20 @@
 <script lang="ts">
-  import type { Connection, Edge, Node } from "@xyflow/svelte";
+  // The edit mode of the class diagram. The canvas is ClassDiagramFlow, the
+  // canvas of view mode, so both modes have the same controls. This component
+  // builds the graph of the draft (POST /api/edit/model, the same
+  // `build_class_graph` as view mode) and turns canvas events into edits.
+  import { untrack } from "svelte";
+  import type { Connection, Edge } from "@xyflow/svelte";
 
+  import { api } from "../../lib/api";
   import {
     diagramState,
     setSelected,
-    setNodePosition,
-    showAll,
+    setVisibleSet,
   } from "../../lib/state/diagram.svelte";
   import {
     defaultClass,
+    editorGraph,
     editorState,
     findClass,
     flowGraphIndex,
@@ -20,18 +26,65 @@
     toggleCodePanel,
     toggleCompare,
   } from "../../lib/state/editor.svelte";
-  import EditorFlowView from "./EditorFlowView.svelte";
+  import ClassDiagramFlow from "../diagram/ClassDiagramFlow.svelte";
   import EditorTextPanel from "./EditorTextPanel.svelte";
 
+  // Only the newest request counts: a fast series of edits sends several.
+  let requestSeq = 0;
+  $effect(() => {
+    const proj = editorState.project;
+    // Touch nested slices so Svelte 5's per-property tracking picks up adds
+    // and edits on classes / attributes / operations / bases / associations.
+    void proj.packages;
+    void proj.associations;
+    for (const p of proj.packages) {
+      void p.classes;
+      for (const c of p.classes) {
+        void c.attributes;
+        void c.operations;
+        void c.bases;
+        void c.kind;
+        void c.name;
+        void c.qualified_name;
+        void c.rules; // a layer, or another tag
+      }
+    }
+    const token = ++requestSeq;
+    const payload = $state.snapshot(proj);
+    // With a baseline and Compare on, the graph has the diff statuses.
+    const baseline =
+      editorState.compare && editorState.baseline ? $state.snapshot(editorState.baseline) : null;
+    (baseline ? api.editDiffGraph(baseline, payload) : api.editClassGraph(payload))
+      .then((graph) => {
+        if (token !== requestSeq) return;
+        flowGraphIndex.qnameById.clear();
+        for (const n of graph.nodes) flowGraphIndex.qnameById.set(n.id, n.qualifiedName);
+        // A class that the user just added must not vanish behind the filter
+        // of the view, so a new class of the draft joins the visible set.
+        const filter = untrack(() => diagramState.visibleClassIds);
+        const before = untrack(() => editorGraph.graph);
+        if (filter !== null && before) {
+          const known = new Set(before.nodes.map((n) => n.id));
+          const added = graph.nodes.filter((n) => !known.has(n.id) && findClass(n.qualifiedName));
+          if (added.length) setVisibleSet([...filter, ...added.map((n) => n.id)]);
+        }
+        editorGraph.graph = graph;
+        editorGraph.error = "";
+      })
+      .catch((e: Error) => {
+        if (token === requestSeq) editorGraph.error = e.message;
+      });
+  });
+  // The graph of an old draft must not show when the editor opens again.
+  $effect(() => () => {
+    editorGraph.graph = null;
+    editorGraph.error = "";
+  });
+
   // Resolve a SvelteFlow node id back to a class qualified name. The map is
-  // populated by EditorFlowView each time the backend returns a fresh graph.
+  // populated by the graph effect above each time the backend returns a fresh graph.
   function qnameOf(id: string): string | undefined {
     return flowGraphIndex.qnameById.get(id);
-  }
-
-  function onDragStop({ targetNode }: { targetNode: Node | null }) {
-    if (!targetNode) return;
-    setNodePosition(targetNode.id, { ...targetNode.position });
   }
 
   function onConnect(c: Connection) {
@@ -129,13 +182,6 @@
         title="Toggle live diff styling against the loaded baseline"
       >Compare{editorState.compare ? " ✓" : ""}</button>
     {/if}
-    {#if diagramState.visibleClassIds !== null}
-      <button
-        type="button"
-        onclick={showAll}
-        title="The view filter from view mode is active. Show every class."
-      >Show all classes</button>
-    {/if}
     <span class="hint"
       >Drag between nodes to draw a relationship · Delete removes the selected
       class</span
@@ -143,13 +189,11 @@
   </div>
   <div class="split">
     <div class="canvas-cell">
-      <EditorFlowView
-        onnodeclickid={(id) => setSelected(id, false)}
-        onpaneclick={() => setSelected(null)}
-        onnodedragstop={onDragStop}
-        onconnect={onConnect}
-        onedgeclick={onEdgeClick}
-      />
+      {#if editorGraph.error}
+        <p class="error">The graph of the draft failed: {editorGraph.error}</p>
+      {:else if editorGraph.graph}
+        <ClassDiagramFlow source={editorGraph.graph} onconnect={onConnect} onedgeedit={onEdgeClick} />
+      {/if}
     </div>
     {#if editorState.codePanelOpen}
       <div class="code-cell">
@@ -203,6 +247,11 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
+    position: relative;
+  }
+  .error {
+    color: #b91c1c;
+    padding: 1rem;
   }
   .code-cell {
     flex: 0 0 clamp(320px, 34%, 560px);

@@ -13,6 +13,7 @@
   import { snapshotWorkspaceState } from "../lib/views";
   import { diagramState, setSelected } from "../lib/state/diagram.svelte";
   import {
+    editorGraph,
     editorState,
     loadFromJson,
     setBaseline,
@@ -26,6 +27,7 @@
   import SequenceDiagramFlow from "./diagram/SequenceDiagramFlow.svelte";
   import ClassListPanel from "./panel/ClassListPanel.svelte";
   import ClassDetailsPanel from "./panel/ClassDetailsPanel.svelte";
+  import VisibilityPanel from "./panel/VisibilityPanel.svelte";
   import PackageListPanel from "./panel/PackageListPanel.svelte";
   import ActivityListPanel from "./panel/ActivityListPanel.svelte";
   import SequenceListPanel from "./panel/SequenceListPanel.svelte";
@@ -78,7 +80,11 @@
     run(async () => {
       const res = await fetch(`/api/xmi/${xmi.id}/source`);
       if (!res.ok) throw new Error(`fetch source: ${res.status}`);
-      const draft = await api.editFromXmi(await res.blob(), `${xmi.id}.xmi`);
+      // An edited diagram is a plan: the draft is a design that starts from
+      // the model on the canvas, and records that model as its starting point.
+      draftBase = listing?.summary ?? "";
+      // A plan of the Timeline stays the same design: it keeps its name.
+      const draft = await api.editFromXmi(await res.blob(), `${xmi.id}.xmi`, !editorState.plan?.name);
       // The model before the first edit: the goal dialog counts the changes.
       original = structuredClone(draft);
       loadFromJson(draft, `${xmi.id}.xmi`);
@@ -112,6 +118,26 @@
     download(new Blob([body], { type: "application/json" }), name);
     editorState.dirty = false;
   }
+
+  // Save the draft as a plan of the Timeline: the plan that the Timeline
+  // opened, or a new plan. A new plan needs a name.
+  const savePlan = () =>
+    run(async () => {
+      const target = editorState.plan ?? { name: "", base: "" };
+      const info = editorState.project.info;
+      let title = info?.title ?? "";
+      if (!target.name && !title) {
+        title = window.prompt("The name of the plan", "")?.trim() ?? "";
+        if (!title) return;
+        if (info) info.title = title;
+      }
+      const model = $state.snapshot(editorState.project) as ProjectDraft;
+      const saved = await api.savePlan(xmi.project_id, { name: target.name, title, base: target.base, model });
+      editorState.plan = { name: saved.name, base: target.base };
+      editorState.dirty = false;
+      projectChanged(); // the Timeline and the list of models show the plan
+      report("ok", target.name ? "Saved a revision of the plan. It is below the plan on the Timeline." : "Saved the plan. It is on the Timeline.");
+    });
 
   // The next "Edit" reloads the model from the parse, so unsaved edits are
   // lost once the user leaves. Ask first.
@@ -149,7 +175,8 @@
   let planned = $state<{ added: number; removed: number; changed: number } | null>(null);
 
   function openRecordForm() {
-    recordForm = { title: "", note: "" };
+    const info = editorState.mode === "edit" ? editorState.project.info : null;
+    recordForm = { title: info?.title ?? "", note: info?.rationale ?? "" };
     planned = null;
     if (editorState.mode !== "edit" || !original) return;
     api
@@ -167,6 +194,12 @@
   function setAsReference() {
     const record = { kind: recordKind, title: recordForm?.title.trim() ?? "", note: recordForm?.note.trim() ?? "" };
     recordForm = null;
+    // The design keeps the name and the reason, for a later Save .json too.
+    const kept = editorState.mode === "edit" ? editorState.project.info : null;
+    if (kept) {
+      kept.title = record.title || kept.title;
+      kept.rationale = record.note || kept.rationale;
+    }
     void run(async () => {
       let blob: Blob;
       if (editorState.mode === "edit") {
@@ -185,6 +218,19 @@
   }
 
   let listing = $state<DiagramListing | null>(null);
+  // What the model on the canvas is. In edit mode: the draft design, and the
+  // line of the model that it starts from.
+  let aboutOpen = $state(false);
+  let draftBase = $state("");
+  const draftInfo = $derived(editorState.mode === "edit" ? (editorState.project.info ?? null) : null);
+  const shownInfo = $derived(editorState.mode === "edit" ? draftInfo : (listing?.info ?? null));
+  const aboutLine = $derived.by(() => {
+    if (editorState.mode !== "edit") return listing?.summary ?? "";
+    if (!draftInfo) return "";
+    const name = draftInfo.title ? `"${draftInfo.title}"` : "Untitled design";
+    return draftBase ? `${name}. Starts from: ${draftBase}` : name;
+  });
+  const notes = $derived(Object.entries(shownInfo?.notes ?? {}));
   let changes = $state<Change[]>([]);
   let activityChanges = $state<DiagramChange[]>([]);
   let sequenceChanges = $state<DiagramChange[]>([]);
@@ -378,6 +424,69 @@
     </form>
   {/if}
 </Modal>
+<Modal
+  open={aboutOpen}
+  title={editorState.mode === "edit" ? "The design" : "About this model"}
+  onclose={() => (aboutOpen = false)}
+>
+  <div class="about-form">
+    {#if editorState.mode === "edit" && draftInfo}
+      <p>
+        The edited diagram is a design. It records the model that it starts from. The
+        reason travels with the file: Save .json, Set as goal and cdec info keep it.
+      </p>
+      <label>
+        Name of the design
+        <input
+          type="text"
+          bind:value={draftInfo.title}
+          oninput={() => (editorState.dirty = true)}
+          placeholder="Split billing from orders"
+        />
+      </label>
+      <label>
+        Why the change is wanted
+        <textarea
+          rows="3"
+          bind:value={draftInfo.rationale}
+          oninput={() => (editorState.dirty = true)}
+          placeholder="The problem that the design solves"
+        ></textarea>
+      </label>
+      {#if draftBase}<p><strong>Starts from:</strong> {draftBase}</p>{/if}
+      <p class="muted">For the reason of one class, double-click the class. Then fill in "Why this change".</p>
+    {:else if listing}
+      <p><strong>{listing.summary}</strong></p>
+      {#if shownInfo}
+        <dl>
+          {#if shownInfo.title}<dt>Name</dt><dd>{shownInfo.title}</dd>{/if}
+          {#if shownInfo.created}
+            <dt>Created</dt>
+            <dd>{shownInfo.created.replace("T", " ")}{shownInfo.author ? ` by ${shownInfo.author}` : ""}</dd>
+          {/if}
+          {#if shownInfo.commit}
+            <dt>Commit</dt>
+            <dd>
+              <code>{shownInfo.commit.slice(0, 12)}</code>{shownInfo.branch ? ` on ${shownInfo.branch}` : ""}{shownInfo.dirty ? ", with uncommitted changes" : ""}
+            </dd>
+          {/if}
+          {#if shownInfo.source}<dt>Folder</dt><dd><code>{shownInfo.source}</code></dd>{/if}
+          {#if listing.based_on}<dt>Starts from</dt><dd>{listing.based_on}</dd>{/if}
+          {#if shownInfo.rationale}<dt>Why</dt><dd class="why">{shownInfo.rationale}</dd>{/if}
+          <dt>Id</dt><dd><code>{shownInfo.id}</code></dd>
+        </dl>
+      {/if}
+    {/if}
+    {#if notes.length}
+      <h4>The reasons per element</h4>
+      <ul class="notes">
+        {#each notes as [element, text], i (i + "|" + element)}
+          <li><code>{element}</code>: {text}</li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+</Modal>
 <header class="editor-bar">
   <div class="mode" role="group" aria-label="Mode">
     <button
@@ -394,15 +503,22 @@
       title="Edit a copy of this diagram. The source code does not change."
     >Edit</button>
   </div>
-  {#if editorState.mode !== "edit"}
-    <DiagramToolbar kind={toolbarKind} />
-  {/if}
+  <!-- The editor edits the class diagram, so it has the tools of the class canvas. -->
+  <DiagramToolbar kind={editorState.mode === "edit" ? "class" : toolbarKind} />
   <div class="editor-actions">
     {#if busy}<span class="muted">…</span>{/if}
     {#if status}<span class="status {status.kind}">{status.msg}</span>{/if}
     {#if editorState.mode === "edit"}
       <button
-        class="primary"
+        class:primary={editorState.plan !== null}
+        onclick={savePlan}
+        disabled={busy}
+        title="Save the edited diagram as a plan on the Timeline (.cdec/proposals/)"
+      >
+        {editorState.plan?.name ? "Save the plan" : "Save as plan"}{editorState.plan?.name && editorState.dirty ? " *" : ""}
+      </button>
+      <button
+        class:primary={editorState.plan === null}
         onclick={openRecordForm}
         disabled={busy}
         title="Make the edited diagram the target that cdec check compares the code against"
@@ -451,6 +567,23 @@
     </ToolbarMenu>
   </div>
 </header>
+{#if aboutLine}
+  <div class="about" class:design={shownInfo?.kind === "design"}>
+    <span class="about-kind">
+      {editorState.mode === "edit"
+        ? "Design draft"
+        : shownInfo?.kind === "design"
+          ? "Design"
+          : shownInfo
+            ? "Snapshot"
+            : "Model"}
+    </span>
+    <span class="about-line" title={aboutLine}>{aboutLine}</span>
+    <button type="button" onclick={() => (aboutOpen = true)}>
+      {editorState.mode === "edit" ? "Name and reason…" : "Details…"}
+    </button>
+  </div>
+{/if}
 
 <div
   class="layout"
@@ -460,8 +593,20 @@
       (selected?.diagram === "sequence" && sequenceChanges.length > 0))}
 >
   {#if editorState.mode === "edit"}
-    <main class="canvas flow editor-fullwidth">
+    <!-- The same panels as the class diagram of view mode, over the graph of the draft. -->
+    <aside class="sidebar classes">
+      {#if editorGraph.graph}
+        <ClassListPanel source={editorGraph.graph} />
+      {:else}
+        <p class="muted">Loading…</p>
+      {/if}
+    </aside>
+    <main class="canvas flow">
       <EditorCanvas />
+      <div class="overlay-stack">
+        <VisibilityPanel kind="class" />
+        {#if editorGraph.graph}<ClassDetailsPanel source={editorGraph.graph} />{/if}
+      </div>
     </main>
   {:else}
     <aside class="sidebar classes">
@@ -514,7 +659,10 @@
     {#if selected?.diagram === "class"}
       <main class="canvas flow">
         <ClassDiagramFlow {xmi} />
-        <ClassDetailsPanel {xmi} />
+        <div class="overlay-stack">
+          <VisibilityPanel kind="class" />
+          <ClassDetailsPanel {xmi} />
+        </div>
       </main>
       {#if changes.length > 0}
         <aside class="sidebar changes">
@@ -524,6 +672,9 @@
     {:else if selected?.diagram === "package"}
       <main class="canvas flow">
         <PackageDiagramFlow {xmi} />
+        <div class="overlay-stack">
+          <VisibilityPanel kind="package" />
+        </div>
       </main>
     {:else if selected?.diagram === "activity" && selected.name}
       <main class="canvas flow">
@@ -678,6 +829,90 @@
     border-color: var(--accent);
     color: white;
   }
+  .about {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.2rem 0.75rem;
+    font-size: 0.78rem;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  .about-kind {
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    font-size: 0.7rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .about.design .about-kind {
+    color: var(--accent);
+  }
+  .about-line {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .about button {
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.1rem 0.5rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+    color: var(--fg);
+    white-space: nowrap;
+  }
+  .about button:hover {
+    background: var(--hover);
+  }
+  .about-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    font-size: 0.875rem;
+  }
+  .about-form p,
+  .about-form h4 {
+    margin: 0;
+  }
+  .about-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .about-form input,
+  .about-form textarea {
+    font: inherit;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+  }
+  .about-form dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 0.75rem;
+    margin: 0;
+  }
+  .about-form dt {
+    color: var(--muted);
+  }
+  .about-form dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .about-form .why {
+    white-space: pre-wrap;
+  }
+  .about-form .notes {
+    margin: 0;
+    padding-left: 1.1rem;
+  }
   .layout {
     flex: 1;
     min-height: 0;
@@ -752,6 +987,23 @@
     background: var(--bg);
     min-width: 0;
     min-height: 0;
+  }
+  /* The floating cards of the canvas: Visibility on top, the inspector below.
+     The inspector shrinks and scrolls when the two do not fit. */
+  .overlay-stack {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .overlay-stack > :global(*) {
+    pointer-events: auto;
   }
   .error {
     color: #c63a3a;

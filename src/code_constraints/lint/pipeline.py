@@ -15,11 +15,14 @@ from __future__ import annotations
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.model import SUPPORTED_LANGUAGES, Project
 from code_constraints.lint.config import REFERENCE_FILENAME
+
+if TYPE_CHECKING:
+    from code_constraints.lint.report import Report
 
 SUPPORTED_LANGS = SUPPORTED_LANGUAGES
 
@@ -55,8 +58,9 @@ def snapshot_reference(source: Path, lang: str, reference_path: Path) -> Project
     re-snapshots it with or without a `reference-architecture` rule.
     """
     from code_constraints.core.model_io import save_model
+    from code_constraints.core.provenance import stamp_snapshot
 
-    project = parse_source(source, lang)
+    project = stamp_snapshot(parse_source(source, lang))
     reference_path.parent.mkdir(parents=True, exist_ok=True)
     save_model(project, reference_path)
     return project
@@ -135,7 +139,7 @@ def run_check(
     filtered: bool = True,
     bypass_locks: bool = False,
     bypass_reason: str = "",
-) -> Any:
+) -> Report:
     """The back half of `cdec check`: resolve the baseline and run the rules.
 
     `head_proj` is the parsed source, or a model in its place. `cfg` is the

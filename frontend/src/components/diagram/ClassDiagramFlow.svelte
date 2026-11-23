@@ -1,4 +1,9 @@
 <script lang="ts">
+  // The class canvas of the Diagrams page, in view mode and in edit mode.
+  // View mode reads the graph of a model (`xmi`). Edit mode gets the graph of
+  // the editor draft (`source`) after each edit, with editable nodes, and
+  // passes a new line and a click on a line to the editor. The two modes share
+  // every control: the class list, the toolbar, the visibility card and the keys.
   import { untrack } from "svelte";
   import {
     SvelteFlow,
@@ -7,6 +12,7 @@
     Controls,
     MiniMap,
     MarkerType,
+    type Connection,
     type Edge,
     type Node,
   } from "@xyflow/svelte";
@@ -19,10 +25,11 @@
     type ClassGraphNode,
     type XmiInfo,
   } from "../../lib/api";
-  import { layoutNodes } from "../../lib/layout/dagre";
+  import { layoutGroups, layoutNodes } from "../../lib/layout/dagre";
   import {
     diagramState,
     setSelected,
+    selectSet,
     toggleSelected,
     setVisibleSet,
     clearEdgeSelection,
@@ -33,6 +40,18 @@
     tierForZoom,
   } from "../../lib/state/diagram.svelte";
   import ClassNode from "./ClassNode.svelte";
+  import EditableClassNode from "../editor/EditableClassNode.svelte";
+  import { placements } from "../../lib/state/editor.svelte";
+  import NamespaceNode from "./NamespaceNode.svelte";
+  import { groupChain } from "../../lib/layers";
+  import {
+    abovePosition,
+    areaBounds,
+    groupOf,
+    namespaceId,
+    namespaceLinks,
+    type NamespaceData,
+  } from "../../lib/namespaces";
   import FitOnSelect from "./FitOnSelect.svelte";
   import NodeContextMenu from "./NodeContextMenu.svelte";
   import DiagramLegend from "./DiagramLegend.svelte";
@@ -42,9 +61,24 @@
     openEdgeFocus,
   } from "../../lib/state/edgeFocus.svelte";
 
-  let { xmi }: { xmi: XmiInfo } = $props();
+  let {
+    xmi = null,
+    source = null,
+    onconnect,
+    onedgeedit,
+  }: {
+    /** View mode: the model to show. */
+    xmi?: XmiInfo | null;
+    /** Edit mode: the graph of the draft. A new graph keeps the place of each class. */
+    source?: ClassGraph | null;
+    /** Edit mode: the user drew a line from one class to another. */
+    onconnect?: (c: Connection) => void;
+    /** Edit mode: the user clicked a line, to edit it. The line is selected too. */
+    onedgeedit?: (edge: Edge) => void;
+  } = $props();
 
-  const nodeTypes = { class: ClassNode };
+  const editable = $derived(source !== null);
+  const nodeTypes = $derived({ class: editable ? EditableClassNode : ClassNode, namespace: NamespaceNode });
 
   let contextMenu = $state<ReturnType<typeof NodeContextMenu>>();
 
@@ -55,7 +89,8 @@
   let error = $state("");
 
   // Bindable working copies SvelteFlow drives (drag, selection, etc.)
-  let nodes = $state<ClassFlowNode[]>([]);
+  // Class nodes, and the namespace nodes or areas of `namespaceMode`.
+  let nodes = $state<Node[]>([]);
   let edges = $state<Edge[]>([]);
 
   const NODE_WIDTH = 220;
@@ -68,18 +103,173 @@
     return HEADER_HEIGHT + rows * ROW_HEIGHT + 16;
   }
 
+  // Namespaces. A node box is sized from its label. An area has `AREA_PAD`
+  // around its classes and `AREA_HEADER` more on top for the label.
+  const NS_HEIGHT = 40;
+  const nsWidth = (pkg: string) => Math.max(120, pkg.length * 7 + 28);
+  const AREA_PAD = 24;
+  const AREA_HEADER = 28;
+  const NS_EDGE_STYLE = "stroke:#7c8db5;stroke-width:1.2;stroke-dasharray:5 4";
+  // The namespace node positions of the first layout (Node mode). A drag or a
+  // re-layout writes `nodePositions`, which comes first.
+  let nsSeed = new Map<string, { x: number; y: number }>();
+  // The group of a class for `groupBy`: its namespace or its layer tag.
+  const group = (c: ClassGraphNode) => groupOf(c, diagramState.groupBy);
+  const asMember = (c: ClassGraphNode) => ({ id: c.id, package: group(c) });
+  // The areas that hold a class in Area mode: a sub-layer is inside its layer.
+  const chainOf = (c: ClassGraphNode) => groupChain(group(c), diagramState.groupBy);
+
+  // dagre over these classes, with the namespaces of the current mode: Node
+  // adds a node for each namespace, ranked above its top classes; Area lays
+  // out each namespace as one block, so the areas do not overlap.
+  function layoutClasses(cls: ClassGraphNode[]) {
+    const ids = new Set(cls.map((c) => c.id));
+    // The model orientation (child→parent), NOT the rendered `edges`:
+    // inheritance edges are swapped there, which under BT would flip the base
+    // below the derived class. Only the kinds of line on the canvas count: a
+    // hidden reference line must not pull the classes apart.
+    const shown = (e: ClassGraphEdge) =>
+      e.kind === "inheritance"
+        ? diagramState.showInheritanceEdges
+        : diagramState.showReferenceEdges;
+    const model = (graph?.edges ?? []).filter(
+      (e) => shown(e) && ids.has(e.source) && ids.has(e.target),
+    );
+    const layoutN = cls.map((n) => ({
+      id: n.id,
+      width: NODE_WIDTH,
+      height: estimateHeight(n),
+    }));
+    const layoutE = toLayoutEdges(model);
+    const opts = { direction: "BT", nodeSep: 60, rankSep: 100, align: "top" } as const;
+    const mode = diagramState.namespaceMode;
+    if (mode === "area") {
+      const groups = new Map(
+        cls.filter((c) => group(c)).map((c) => [c.id, chainOf(c)]),
+      );
+      return layoutGroups(layoutN, layoutE, groups, opts, { pad: AREA_PAD, header: AREA_HEADER });
+    }
+    if (mode === "node") {
+      const links = namespaceLinks(cls.map(asMember), model.filter((e) => e.kind === "inheritance"));
+      for (const pkg of new Set(links.map((l) => l.namespace)))
+        layoutN.push({ id: namespaceId(pkg), width: nsWidth(pkg), height: NS_HEIGHT });
+      for (const l of links)
+        layoutE.push({ source: l.id, target: namespaceId(l.namespace), weight: 10 });
+    }
+    return layoutNodes(layoutN, layoutE, opts);
+  }
+
+  // The namespace nodes and their lines (Node mode) for the visible classes.
+  // `inheritance` is the visible inheritance lines in model orientation: a
+  // class whose base is hidden links to its namespace.
+  function namespaceNodes(
+    placed: ClassFlowNode[],
+    inheritance: ClassGraphEdge[],
+    overrides: Map<string, { x: number; y: number }>,
+  ): { nsNodes: Node[]; nsEdges: Edge[] } {
+    const links = namespaceLinks(
+      placed.map((n) => asMember(n.data)),
+      inheritance,
+    );
+    const at = new Map(placed.map((n) => [n.id, n]));
+    const byNs = new Map<string, ClassFlowNode[]>();
+    for (const l of links) {
+      const list = byNs.get(l.namespace) ?? [];
+      list.push(at.get(l.id)!);
+      byNs.set(l.namespace, list);
+    }
+    const nsNodes: Node[] = [...byNs].map(([pkg, linked]) => {
+      const id = namespaceId(pkg);
+      const position =
+        overrides.get(id) ??
+        nsSeed.get(id) ??
+        abovePosition(
+          linked.map((n) => ({
+            ...n.position,
+            width: NODE_WIDTH,
+            height: estimateHeight(n.data),
+          })),
+          nsWidth(pkg),
+          NS_HEIGHT + 60,
+        );
+      const data: NamespaceData = { name: pkg, mode: "node", kind: diagramState.groupBy };
+      return { id, type: "namespace", data, position, selectable: false, focusable: false };
+    });
+    const nsEdges: Edge[] = links.map((l) => ({
+      id: `${namespaceId(l.namespace)}--${l.id}--namespace`,
+      source: namespaceId(l.namespace),
+      target: l.id,
+      data: { kind: "namespace" },
+      selectable: false,
+      style: NS_EDGE_STYLE,
+    }));
+    return { nsNodes, nsEdges };
+  }
+
+  // Area mode: one parent node for each namespace, sized around its visible
+  // classes. A sub-layer is an area inside the area of its layer. A child
+  // position is relative to its parent (SvelteFlow subflows), and a parent
+  // must come before its children in the array. While the LOD shows headers
+  // only, a class is a header high. The layout keeps the full height, or the
+  // classes overlap at full zoom.
+  function namespaceAreas(placed: ClassFlowNode[]): Node[] {
+    const compact = diagramState.lodEnabled && diagramState.lodTier !== "full";
+    const boxes = areaBounds(
+      placed.map((n) => ({
+        chain: chainOf(n.data),
+        ...n.position,
+        width: NODE_WIDTH,
+        height: compact ? HEADER_HEIGHT : estimateHeight(n.data),
+      })),
+      AREA_PAD,
+      AREA_HEADER,
+    );
+    const areas: Node[] = [...boxes].map(([pkg, b]) => {
+      const data: NamespaceData = { name: pkg, mode: "area", kind: diagramState.groupBy, depth: b.depth };
+      const up = b.parent ? boxes.get(b.parent)! : { x: 0, y: 0 };
+      return {
+        id: namespaceId(pkg),
+        type: "namespace",
+        data,
+        ...(b.parent ? { parentId: namespaceId(b.parent) } : {}),
+        position: { x: b.x - up.x, y: b.y - up.y },
+        width: b.width,
+        height: b.height,
+        selectable: false,
+        focusable: false,
+      };
+    });
+    const children = placed.map((n) => {
+      const g = chainOf(n.data).at(-1);
+      const b = g ? boxes.get(g) : undefined;
+      return b
+        ? {
+            ...n,
+            parentId: namespaceId(g!),
+            position: { x: n.position.x - b.x, y: n.position.y - b.y },
+          }
+        : n;
+    });
+    return [...areas, ...children];
+  }
+
   // Map a model edge to a dagre layout edge (rankdir "BT", so the fed target
   // ends up above the fed source). Inheritance keeps its child→base orientation
   // (base on top, weighted high to stay straight). Associations are REVERSED so
   // the field holder ranks ABOVE the type it references — the natural top-down
   // reading of a layered class diagram (controller → view → model).
-  function toLayoutEdge(e: ClassGraphEdge) {
-    const inheritance = e.kind === "inheritance";
-    return {
-      source: inheritance ? e.source : e.target,
-      target: inheritance ? e.target : e.source,
-      weight: inheritance ? 10 : 1,
-    };
+  // Only the first base of a class (the base class in C#, before the
+  // interfaces) pulls with weight 10. Its other bases only keep it below them:
+  // a class pulled by two bases spread the siblings of both over 2500 px.
+  function toLayoutEdges(model: ClassGraphEdge[]) {
+    const placed = new Set<string>();
+    return model.map((e) => {
+      if (e.kind !== "inheritance")
+        return { source: e.target, target: e.source, weight: 1 };
+      const first = !placed.has(e.source);
+      placed.add(e.source);
+      return { source: e.source, target: e.target, weight: first ? 10 : 0.01 };
+    });
   }
 
   // Re-seed `nodes`/`edges` whenever:
@@ -118,16 +308,32 @@
     );
     const visibleIds = new Set(visibleN.map((n) => n.id));
     const overrides = diagramState.nodePositions;
-    nodes = visibleN.map((n) => ({
+    const placed = visibleN.map((n) => ({
       ...n,
       position: overrides.get(n.id) ?? n.position,
     }));
+    const hideInh = !diagramState.showInheritanceEdges;
+    const hideRef = !diagramState.showReferenceEdges;
+    const mode = diagramState.namespaceMode;
+    let nsEdges: Edge[] = [];
+    if (mode === "node") {
+      const inheritance = (graph?.edges ?? []).filter(
+        (e) =>
+          !far &&
+          !hideInh &&
+          e.kind === "inheritance" &&
+          visibleIds.has(e.source) &&
+          visibleIds.has(e.target),
+      );
+      const ns = namespaceNodes(placed, inheritance, overrides);
+      nodes = [...ns.nsNodes, ...placed];
+      nsEdges = ns.nsEdges;
+    } else if (mode === "area") nodes = namespaceAreas(placed);
+    else nodes = placed;
     if (far) {
       edges = [];
       return;
     }
-    const hideInh = !diagramState.showInheritanceEdges;
-    const hideRef = !diagramState.showReferenceEdges;
     const visibleE = allEdges.filter((e) => {
       const inheritance = e.data?.kind === "inheritance";
       if (inheritance ? hideInh : hideRef) return false;
@@ -136,14 +342,18 @@
     // Overlay the selected-edge highlight so clicking an edge restyles it
     // reactively without touching the base `allEdges`.
     const selEdge = diagramState.selectedEdgeId;
-    edges = visibleE.map((e) =>
-      e.id === selEdge
-        ? { ...e, style: "stroke:#2563eb;stroke-width:3", zIndex: 1000 }
-        : e,
-    );
+    edges = [
+      ...nsEdges,
+      ...visibleE.map((e) =>
+        e.id === selEdge
+          ? { ...e, style: "stroke:#2563eb;stroke-width:3", zIndex: 1000 }
+          : e,
+      ),
+    ];
   });
 
   $effect(() => {
+    if (source || !xmi) return;
     const xmiId = xmi.id;
     error = "";
     graph = null;
@@ -152,7 +362,20 @@
     setEdgeFocusGraph(null);
     api
       .classGraph(xmiId)
-      .then((g) => {
+      .then((g) => load(g, false))
+      .catch((e: Error) => (error = e.message));
+  });
+
+  // Edit mode: each edit gives a new graph of the draft.
+  $effect(() => {
+    const g = source;
+    if (g) untrack(() => load(g, allNodes.length > 0));
+  });
+
+  // Show a graph. `keep`: a class that is on the canvas stays where it is, and
+  // only a new class takes its place from the layout.
+  function load(g: ClassGraph, keep: boolean) {
+        const before = keep ? new Map(allNodes.map((n) => [n.id, n.position])) : null;
         graph = g;
         setEdgeFocusGraph(g);
         // Publish model-orientation edges so the top toolbar can drive
@@ -162,20 +385,23 @@
           target: e.target,
           kind: e.kind,
         }));
-        const positions = layoutNodes(
-          g.nodes.map((n) => ({
-            id: n.id,
-            width: NODE_WIDTH,
-            height: estimateHeight(n),
-          })),
-          g.edges.map(toLayoutEdge),
-          { direction: "BT", nodeSep: 60, rankSep: 100 },
-        );
+        // An edit with no new class needs no layout: dagre takes seconds on a large model.
+        // A class that the user added at a point (a right click) goes there.
+        const isNew = (n: ClassGraphNode) => !before || !before.has(n.id);
+        const fresh = !before || g.nodes.some((n) => isNew(n) && !placements.has(n.qualifiedName));
+        const positions = fresh ? layoutClasses(g.nodes) : new Map<string, { x: number; y: number }>();
+        const classIds = new Set(g.nodes.map((n) => n.id));
+        if (fresh) nsSeed = new Map([...positions].filter(([id]) => !classIds.has(id)));
+        const place = (n: ClassGraphNode) => {
+          const at = before && isNew(n) ? placements.get(n.qualifiedName) : undefined;
+          placements.delete(n.qualifiedName);
+          return at;
+        };
         allNodes = g.nodes.map<ClassFlowNode>((n) => ({
           id: n.id,
           type: "class",
           data: n as ClassNodeData,
-          position: positions.get(n.id) ?? { x: 0, y: 0 },
+          position: before?.get(n.id) ?? place(n) ?? positions.get(n.id) ?? { x: 0, y: 0 },
         }));
         // Apply a deep-link / proposal focus request now that qualified names
         // can be resolved to node ids. Unknown qnames are dropped silently so
@@ -214,13 +440,31 @@
               : "stroke:#94a3b8;stroke-width:1",
           };
         });
-      })
-      .catch((e: Error) => (error = e.message));
-  });
+  }
 
+  // `nodePositions` holds absolute positions. In Area mode a class position
+  // is relative to its area, an area inside an area is relative to that one,
+  // and an area moves every class inside it, also in its sub-areas.
   function onDragStop({ targetNode }: { targetNode: Node | null }) {
     if (!targetNode) return;
-    setNodePosition(targetNode.id, { ...targetNode.position });
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    byId.set(targetNode.id, targetNode);
+    const ancestors = (n: Node) => {
+      const out: Node[] = [];
+      for (let up = n.parentId; up && byId.has(up); up = byId.get(up)!.parentId) out.push(byId.get(up)!);
+      return out;
+    };
+    const absolute = (n: Node) =>
+      ancestors(n).reduce((p, a) => ({ x: p.x + a.position.x, y: p.y + a.position.y }), { ...n.position });
+    if (targetNode.type === "namespace" && (targetNode.data as NamespaceData).mode === "area") {
+      setNodePositions(
+        nodes
+          .filter((n) => n.type === "class" && ancestors(n).some((a) => a.id === targetNode.id))
+          .map((n) => [n.id, absolute(n)]),
+      );
+      return;
+    }
+    setNodePosition(targetNode.id, absolute(targetNode));
   }
 
   // Press `f` with an edge selected to pop up just its two endpoints, side by
@@ -243,11 +487,13 @@
   }
 
   function onEdgeClick(edge: Edge) {
+    if (edge.data?.kind === "namespace") return;
     // Map the rendered edge back to its model endpoints (inheritance edges are
     // rendered with source/target swapped).
     const model = graph?.edges.find((ge) => ge.id === edge.id);
     if (model) selectEdge(edge.id, model.source, model.target);
     else selectEdge(edge.id, edge.source, edge.target);
+    onedgeedit?.(edge);
   }
 
   // Re-run dagre over the currently-visible subgraph when the panel asks for
@@ -257,25 +503,11 @@
     const token = diagramState.relayoutToken;
     if (token === 0) return;
     untrack(() => {
-      if (nodes.length === 0) return;
-      const visibleIds = new Set(nodes.map((n) => n.id));
-      const layoutInputNodes = nodes.map((n) => ({
-        id: n.id,
-        width: NODE_WIDTH,
-        height: estimateHeight(n.data),
-      }));
-      // Feed dagre the model's semantic orientation (child→parent), NOT the
-      // rendered `edges` — inheritance edges are swapped there, which under BT
-      // would flip the base below the derived class on relayout.
-      const layoutInputEdges = (graph?.edges ?? [])
-        .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
-        .map(toLayoutEdge);
-      const positions = layoutNodes(layoutInputNodes, layoutInputEdges, {
-        direction: "BT",
-        nodeSep: 60,
-        rankSep: 100,
-      });
-      setNodePositions(positions);
+      const cls = nodes
+        .filter((n) => n.type === "class")
+        .map((n) => (n as ClassFlowNode).data);
+      if (cls.length === 0) return;
+      setNodePositions(layoutClasses(cls));
     });
   });
 </script>
@@ -322,15 +554,39 @@
         elevateNodesOnSelect={false}
         elevateEdgesOnSelect={false}
         proOptions={{ hideAttribution: true }}
-        onnodeclick={({ node, event }) =>
-          event.shiftKey ? toggleSelected(node.id) : setSelected(node.id, false)}
-        onnodecontextmenu={({ node, event }) => contextMenu?.open(event, node)}
+        onnodeclick={({ node, event }) => {
+          if (node.type !== "class") return;
+          if (event.shiftKey) toggleSelected(node.id);
+          else setSelected(node.id, false);
+        }}
+        onnodecontextmenu={({ node, event }) => {
+          if (node.type === "class") contextMenu?.open(event, node);
+          else event.preventDefault();
+        }}
+        onselectionend={() => {
+          // Shift + drag draws a box. Its classes become the selection of the
+          // app, which the keys, the toolbar and the menu act on.
+          const ids = nodes.filter((n) => n.selected && n.type === "class").map((n) => n.id);
+          if (ids.length) selectSet(ids);
+        }}
+        onselectioncontextmenu={({ nodes: chosen, event }) => {
+          // After a box selection a rectangle covers the selected nodes, so a
+          // right click there is on the selection, not on one node.
+          const first = chosen.find((n) => n.type === "class");
+          if (first) contextMenu?.open(event, first);
+          else event.preventDefault();
+        }}
+        onpanecontextmenu={({ event }) => {
+          if (editable) contextMenu?.openPane(event);
+        }}
         onedgeclick={({ edge }) => onEdgeClick(edge)}
         onpaneclick={() => {
           setSelected(null);
           clearEdgeSelection();
         }}
         onnodedragstop={onDragStop}
+        nodesConnectable={editable}
+        onconnect={(c) => onconnect?.(c)}
         onmoveend={(_e, viewport) => setLodTier(tierForZoom(viewport.zoom))}
       >
         <Background />
@@ -341,7 +597,8 @@
       <NodeContextMenu
         bind:this={contextMenu}
         allIds={allNodes.map((n) => n.id)}
-        xmiId={xmi.id}
+        xmiId={xmi?.id}
+        {editable}
       />
     </SvelteFlowProvider>
     <DiagramLegend />

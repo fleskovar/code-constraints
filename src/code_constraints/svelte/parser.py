@@ -42,18 +42,20 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
+from code_constraints.typescript import (
+    parse_project as _ts_parse_project,  # noqa: F401  (kept for clarity)
+)
 from code_constraints.typescript.parser import (
     _PARSER_TS,
     _ensure_package,
+    _iter_ts_files,
     _qualified_package_name,
+    _should_skip,
     _strip_type_annotation,
     _text,
     parse_module_body,
 )
 from code_constraints.typescript.parser import _parameter_from as _ts_parameter_from
-from code_constraints.typescript import parse_project as _ts_parse_project  # noqa: F401  (kept for clarity)
-from code_constraints.typescript.parser import _iter_ts_files, _should_skip
-
 
 _SCRIPT_RE = re.compile(
     r"<script\b([^>]*)>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE
@@ -444,9 +446,7 @@ def _flatten_pattern(pattern: Node, source: bytes) -> list[str]:
     """Pull binding names out of an object_pattern / array_pattern."""
     out: list[str] = []
     for child in pattern.named_children:
-        if child.type == "shorthand_property_identifier_pattern":
-            out.append(_text(child, source))
-        elif child.type == "identifier":
+        if child.type == "shorthand_property_identifier_pattern" or child.type == "identifier":
             out.append(_text(child, source))
         elif child.type == "object_assignment_pattern":
             # `{ foo = default }` — first named child is the binding.

@@ -20,8 +20,8 @@ new model in the same pull request, so the architectural delta is reviewable.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, Sequence
 
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Violation

@@ -1,0 +1,280 @@
+"""Proposals that wait for a review: `.cdec/proposals/`.
+
+`cdec propose` and the `cdec_propose` tool put the model here, so a proposal
+stays when no viewer runs. The viewer lists the files and tells the user that
+something waits. An agent can also write a `.json` or `.xmi` model into the
+folder by hand.
+
+    .cdec/proposals/billing.json               waits for a review
+    .cdec/proposals/billing.json.review.yaml   the baseline, the focus, who proposed
+    .cdec/proposals/reviewed/billing.json      a decision was made
+
+A proposal is also a plan on the Timeline. The sidecar keeps the snapshot that
+the plan starts from (`base`), the snapshot where the code reached it
+(`merged`), `locked` while `cdec check` holds the code to the plan, and the
+plan that this plan revises (`parent`).
+
+The location is the state, so the files are the whole record: git shows who
+proposed a design and when a person decided, and no second store can disagree.
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+import yaml
+
+from code_constraints.core.model import Project
+from code_constraints.core.model_io import save_model
+from code_constraints.core.provenance import actor, as_design
+from code_constraints.lint.config import find_config_dir
+
+PROPOSALS_DIRNAME = "proposals"
+REVIEWED_DIRNAME = "reviewed"
+_MODEL_SUFFIXES = (".json", ".xmi")
+_SIDECAR_SUFFIX = ".review.yaml"
+DECISIONS = ("accepted", "dismissed")
+# A plan that a newer revision replaced. Only `timeline.save_plan` decides it.
+REVISED = "revised"
+
+
+@dataclass
+class Proposal:
+    # The file name, or `reviewed/<file name>`. The viewer names a proposal
+    # with it, and only a name from the listing is accepted.
+    name: str
+    path: Path
+    reviewed: bool
+    modified: str
+    mtime_ns: int = 0
+    against: str = "source"  # source | reference | none
+    focus: list[str] = field(default_factory=list)
+    author: str = ""
+    decision: str = ""
+    # ISO time of the push. Empty for a model that an agent wrote by hand.
+    proposed: str = ""
+    # The plan on the Timeline: snapshot ids, and the lock.
+    base: str = ""
+    merged: str = ""
+    locked: bool = False
+    # The name of the plan that this plan revises. "" for a first plan.
+    parent: str = ""
+
+
+# The sidecar keys of the plan. A second push of a proposal keeps them.
+PLAN_KEYS = ("base", "merged", "locked", "parent")
+
+
+def proposals_dir(config_dir: Path) -> Path:
+    return config_dir / PROPOSALS_DIRNAME
+
+
+def home(config_dir: Path, source: Path) -> Path:
+    """The `.cdec/` folder for a proposal about `source`. A command can run in
+    another folder than the project, so `--config` wins only when it exists."""
+    return config_dir if config_dir.is_dir() else find_config_dir(source)
+
+
+def listing(config_dir: Path, *, reviewed: bool = False) -> list[Proposal]:
+    """The proposals in one state, newest first. Reads no model, so the viewer
+    can call it often."""
+    folder = proposals_dir(config_dir)
+    if reviewed:
+        folder /= REVIEWED_DIRNAME
+    if not folder.is_dir():
+        return []
+    found = [
+        _read(path, reviewed)
+        for path in folder.iterdir()
+        if path.is_file() and path.suffix.lower() in _MODEL_SUFFIXES
+    ]
+    return sorted(found, key=lambda p: (-p.mtime_ns, p.name))
+
+
+def find(config_dir: Path, name: str) -> Proposal | None:
+    every = [*listing(config_dir), *listing(config_dir, reviewed=True)]
+    return next((p for p in every if p.name == name), None)
+
+
+def save(
+    config_dir: Path,
+    model_path: Path,
+    project: Project,
+    *,
+    against: str = "source",
+    focus: list[str] | None = None,
+) -> Proposal:
+    """Put a proposal up for review. A second push of one file replaces the
+    first, so a design that is under discussion stays one entry."""
+    folder = proposals_dir(config_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = model_path.resolve()
+    if target.parent != folder.resolve():
+        project.info = as_design(project.info)
+        target = folder / f"{_safe_stem(model_path.stem)}.json"
+        save_model(project, target)
+    kept = {k: v for k, v in _read_sidecar(target).items() if k in PLAN_KEYS}
+    _write_sidecar(
+        target,
+        {
+            "against": against,
+            "focus": list(focus or []),
+            "author": actor(),
+            "proposed": _iso(datetime.now(UTC)),
+            **kept,
+        },
+    )
+    return _read(target, reviewed=False)
+
+
+def set_plan(config_dir: Path, name: str, **fields: object) -> Proposal:
+    """Change the plan fields of a proposal (`base`, `merged`, `locked`). A
+    value of None or "" removes the field."""
+    unknown = set(fields) - set(PLAN_KEYS)
+    if unknown:
+        raise ValueError(f"not a plan field: {', '.join(sorted(unknown))}")
+    item = find(config_dir, name)
+    if item is None:
+        raise KeyError(name)
+    meta = _read_sidecar(item.path)
+    for key, value in fields.items():
+        if value in (None, "", False):
+            meta.pop(key, None)
+        else:
+            meta[key] = value
+    _write_sidecar(item.path, meta)
+    return _read(item.path, item.reviewed)
+
+
+def write_plan(
+    config_dir: Path,
+    project: Project,
+    *,
+    name: str = "",
+    title: str = "",
+    base: str = "",
+    parent: str = "",
+) -> Proposal:
+    """Save a plan that a person drew or renamed in the web app. With `name`,
+    the model of that plan changes and its sidecar stays. With no name, a new
+    plan waits for a review under a free file name: it replaces no plan."""
+    project.info = as_design(project.info, title=title)
+    if name:
+        item = find(config_dir, name)
+        if item is None:
+            raise KeyError(name)
+        save_model(project, item.path)
+        return _read(item.path, item.reviewed)
+    folder = proposals_dir(config_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = _safe_stem(project.info.title or "plan")
+    taken = {p.path.stem for p in [*listing(config_dir), *listing(config_dir, reviewed=True)]}
+    candidates = itertools.chain([stem], (f"{stem}-{n}" for n in itertools.count(2)))
+    free = next(s for s in candidates if s not in taken)
+    target = folder / f"{free}.json"
+    save_model(project, target)
+    meta: dict[str, object] = {"against": "source", "focus": [], "author": actor(), "proposed": _iso(datetime.now(UTC))}
+    meta.update({k: v for k, v in (("base", base), ("parent", parent)) if v})
+    _write_sidecar(target, meta)
+    return _read(target, reviewed=False)
+
+
+def delete(config_dir: Path, name: str) -> Proposal:
+    """Remove a plan: the model and its sidecar. Returns what it was."""
+    item = find(config_dir, name)
+    if item is None:
+        raise KeyError(name)
+    item.path.unlink(missing_ok=True)
+    _sidecar(item.path).unlink(missing_ok=True)
+    return item
+
+
+def mark_reviewed(config_dir: Path, name: str, decision: str) -> Proposal:
+    """Move a waiting proposal to `reviewed/`, with the decision."""
+    if decision not in (*DECISIONS, REVISED):
+        raise ValueError(f"decision must be one of {', '.join(DECISIONS)}")
+    item = next((p for p in listing(config_dir) if p.name == name), None)
+    if item is None:
+        raise KeyError(name)
+    folder = proposals_dir(config_dir) / REVIEWED_DIRNAME
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / item.path.name
+    sidecar = _sidecar(item.path)
+    meta = _read_sidecar(item.path)
+    os.replace(item.path, target)
+    sidecar.unlink(missing_ok=True)
+    _write_sidecar(
+        target,
+        {**meta, "decision": decision, "reviewed": _iso(datetime.now(UTC)), "reviewer": actor()},
+    )
+    moved = _read(target, reviewed=True)
+    # The revisions of the plan follow it to its new name.
+    for child in [*listing(config_dir), *listing(config_dir, reviewed=True)]:
+        if child.parent == name:
+            set_plan(config_dir, child.name, parent=moved.name)
+    return moved
+
+
+def settle(config_dir: Path, model_path: Path) -> Proposal | None:
+    """A model became the goal outside the viewer (`cdec reference set`). The
+    waiting proposal of that file has its decision."""
+    stem = model_path.stem if model_path.resolve().parent == proposals_dir(config_dir).resolve() \
+        else _safe_stem(model_path.stem)
+    item = next((p for p in listing(config_dir) if p.path.stem == stem), None)
+    return mark_reviewed(config_dir, item.name, "accepted") if item else None
+
+
+def _read(path: Path, reviewed: bool) -> Proposal:
+    stat = path.stat()
+    meta = _read_sidecar(path)
+    focus = meta.get("focus")
+    against = meta.get("against")
+    return Proposal(
+        name=f"{REVIEWED_DIRNAME}/{path.name}" if reviewed else path.name,
+        path=path,
+        reviewed=reviewed,
+        modified=_iso(datetime.fromtimestamp(stat.st_mtime, UTC)),
+        mtime_ns=stat.st_mtime_ns,
+        against=against if against in ("source", "reference", "none") else "source",
+        focus=[str(f) for f in focus] if isinstance(focus, list) else [],
+        author=str(meta.get("author") or ""),
+        decision=str(meta.get("decision") or ""),
+        proposed=str(meta.get("proposed") or ""),
+        base=str(meta.get("base") or ""),
+        merged=str(meta.get("merged") or ""),
+        locked=meta.get("locked") is True,
+        parent=str(meta.get("parent") or ""),
+    )
+
+
+def _sidecar(path: Path) -> Path:
+    return path.with_name(path.name + _SIDECAR_SUFFIX)
+
+
+def _read_sidecar(path: Path) -> dict[str, object]:
+    """The notes of a proposal. A model that an agent wrote by hand has none,
+    and a damaged file must not hide the proposal."""
+    try:
+        raw = yaml.safe_load(_sidecar(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _write_sidecar(path: Path, meta: dict[str, object]) -> None:
+    _sidecar(path).write_text(
+        yaml.safe_dump(meta, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
+
+
+def _safe_stem(stem: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.") or "proposal"
+
+
+def _iso(moment: datetime) -> str:
+    return moment.replace(microsecond=0).isoformat()

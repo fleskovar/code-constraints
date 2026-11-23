@@ -115,7 +115,7 @@ Run them with `make test-cases`, one with
 | [`forbidden-references`](#forbidden-references) | A | [✓](../tests/cases/check/forbidden-references/python/README.md) | [✓](../tests/cases/check/forbidden-references/csharp/README.md) | — | — | — | — | — |
 | [`forbidden-package-references`](#forbidden-package-references) | A | [✓](../tests/cases/check/forbidden-package-references/python/README.md) | [✓](../tests/cases/check/forbidden-package-references/csharp/README.md) | [✓](../tests/cases/check/forbidden-package-references/odin/README.md) | [✓](../tests/cases/check/forbidden-package-references/lua/README.md) | [✓](../tests/cases/check/forbidden-package-references/julia/README.md) | [✓](../tests/cases/check/forbidden-package-references/typescript/README.md) | [✓](../tests/cases/check/forbidden-package-references/svelte/README.md) |
 | [`no-cyclic-package-dependencies`](#no-cyclic-package-dependencies) | A | [✓](../tests/cases/check/no-cyclic-package-dependencies/python/README.md) | [✓](../tests/cases/check/no-cyclic-package-dependencies/csharp/README.md) | — | — | — | — | — |
-| [`layer-dependencies`](#layer-dependencies) | A | [✓](../tests/cases/check/layer-dependencies/python/README.md) | [✓](../tests/cases/check/layer-dependencies/csharp/README.md) | [✓](../tests/cases/check/layer-dependencies/odin/README.md) | [✓](../tests/cases/check/layer-dependencies/lua/README.md) | [✓](../tests/cases/check/layer-dependencies/julia/README.md) | — | — |
+| [`layer-dependencies`](#layer-dependencies) | A | [✓](../tests/cases/check/layer-dependencies/python/README.md) [✓ sub-layers](../tests/cases/check/layer-dependencies/python-sub-layers/README.md) | [✓](../tests/cases/check/layer-dependencies/csharp/README.md) | [✓](../tests/cases/check/layer-dependencies/odin/README.md) | [✓](../tests/cases/check/layer-dependencies/lua/README.md) | [✓](../tests/cases/check/layer-dependencies/julia/README.md) | — | — |
 | [`dangling-classes`](#dangling-classes) | A | [✓](../tests/cases/check/dangling-classes/python/README.md) | [✓](../tests/cases/check/dangling-classes/csharp/README.md) | [✓](../tests/cases/check/dangling-classes/odin/README.md) | [✓](../tests/cases/check/dangling-classes/lua/README.md) | [✓](../tests/cases/check/dangling-classes/julia/README.md) | [✓](../tests/cases/check/dangling-classes/typescript/README.md) | [✓](../tests/cases/check/dangling-classes/svelte/README.md) |
 | [`subclass-naming`](#subclass-naming) | A | [✓](../tests/cases/check/subclass-naming/python/README.md) | [✓](../tests/cases/check/subclass-naming/csharp/README.md) | [✓](../tests/cases/check/subclass-naming/odin/README.md) | [✓](../tests/cases/check/subclass-naming/lua/README.md) | [✓](../tests/cases/check/subclass-naming/julia/README.md) | [✓](../tests/cases/check/subclass-naming/typescript/README.md) | [✓](../tests/cases/check/subclass-naming/svelte/README.md) |
 | [`max-class-fanout`](#max-class-fanout) | A | [✓](../tests/cases/check/max-class-fanout/python/README.md) | [✓](../tests/cases/check/max-class-fanout/csharp/README.md) | — | — | — | — | — |
@@ -173,7 +173,9 @@ Six of these rules operate on the class-reference graph. A class **A references 
 of the following resolve to B:
 
 - an **attribute type** on A (collection wrappers are unwrapped: `List<B>`, `B[]`,
-  `dict[str, B]`, `Optional[B]` all resolve to B);
+  `dict[str, B]`, `Optional[B]` all resolve to B, and so do `B | None`, a quoted Python
+  forward reference `'B'` and nested forms such as `Optional[list['B']]`; a union of two
+  project classes, `B | C`, resolves to none);
 - an **operation parameter or return type** on A;
 - a **body-level dependency** recorded by the parser on A;
 - a **base class** of A (matched by qualified name, falling back to short name).
@@ -790,7 +792,32 @@ Semantics worth internalising:
 - A reference **to** an untagged class is ignored — the rule can only reason about tagged
   targets. Tag every class in a layered subsystem, or the matrix has holes.
 
-**Placeholders:** `{qualified_name}`, `{source}`, `{target}`, `{source_layer}`, `{target_layer}`
+**Sub-layers.** A dot in a layer name makes a sub-layer: `domain.billing.tax` is in
+`domain.billing`, which is in `domain`. The depth has no limit. A class is in its own layer
+and in each layer above it. The rules above then read:
+
+- The **most specific key governs** a class: its own layer, or the nearest layer above it
+  that is a key. A sub-layer with no key follows the key of its layer.
+- A reference **inside the layer of that key** is always allowed. For a flat layer this is
+  the "same layer" rule.
+- A **listed layer allows its sub-layers**: `[domain]` allows `domain.billing`. List
+  `domain.shared` to allow only that sub-layer.
+- `{source_layer}` and `{target_layer}` are the full names, so a flat project keeps its
+  exception keys.
+
+Use a key for a sub-layer when one part of a layer needs a stricter rule than the rest:
+
+```yaml
+    allow:
+      application:    [domain]
+      domain:         []              # the sub-layers of domain may use each other…
+      domain.billing: [domain.shared] # …but billing may use only the shared kernel
+      domain.shared:  []
+      infrastructure: [domain]        # covers domain.billing, domain.shared, …
+```
+
+**Placeholders:** `{qualified_name}`, `{source}`, `{target}`, `{source_layer}`, `{target_layer}`,
+`{rule_layer}` (the key that governs the source)
 
 ```yaml
   - id: layering
@@ -1153,7 +1180,14 @@ otherwise a failing constraint can be silenced by deleting its tag.
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| positional | string | The layer name. Quotes are stripped, so `@layer("domain")` and `[Layer("domain")]` agree. |
+| positional | string | The layer name. Quotes are stripped, so `@layer("domain")` and `[Layer("domain")]` agree. A dot makes a sub-layer: `@layer("domain.billing")` is in `domain`. |
+
+**In the web app:** open the class diagram. In the **Visibility** card, set **Groups** to
+**Layers**, and **Draw as** to **Node** or **Area**. Each layer is then a box or a frame around
+its classes. A sub-layer is a frame inside the frame of its layer, at any depth. A class
+with no `@layer` tag is not in a group. The **Layers** list of the side panel is a tree of the
+layers and sub-layers. It shows and hides one layer with its sub-layers, and **+ uses** adds
+the layers that it references.
 
 ```python
 from cdec_rules import layer
@@ -1656,10 +1690,9 @@ gate fails → reviewer agrees the change is intended
 | `cdec check --automatic-exceptions reference` | "Snapshot **what the code is**." — accept a change. |
 | `cdec reference set MODEL` | "Declare **what the code should become**." — accept a design. |
 
-> **Directional gotcha.** `cdec reference show` treats the reference as the *target* and your
-> code as the current state, so elements present in the reference but missing from the code
-> render as **green additions** ("still to build"). That is deliberately the inverse of
-> `cdec check` and `diff-vs-xmi`, where the reference is the *old* side.
+> **Direction.** `cdec reference show` puts the later state on the new side. For a goal, elements
+> that only the goal has render as **green additions** ("still to build"). For a snapshot,
+> elements that the code gained render as green additions.
 
 ---
 

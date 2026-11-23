@@ -26,7 +26,7 @@ record an entry merge without a conflict. A project turns the history off with
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,7 @@ import yaml
 
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.model import DiffStatus, Project, _walk_packages
+from code_constraints.core.provenance import actor, stamp_snapshot
 from code_constraints.core.rulesdoc import RULES_FILENAME, load_document
 from code_constraints.core.xmi_reader import read_project
 from code_constraints.core.xmi_writer import write_project
@@ -94,6 +95,23 @@ def open_goal(history: list[Entry]) -> Entry | None:
     return current if current is not None and current.kind == "goal" else None
 
 
+def reference_is_target(config_dir: Path, reference_path: Path) -> bool:
+    """True when the reference is where the code must go (a goal). False when
+    it is where the code came from (a snapshot). A comparison needs this: the
+    target is the new side, a snapshot is the old side."""
+    from code_constraints.core.model_io import load_model as load_model_file
+    from code_constraints.core.provenance import DESIGN
+
+    recorded = next((e for e in reversed(entries(config_dir)) if e.reference), None)
+    if recorded is not None:
+        return recorded.kind == "goal"
+    try:  # `history: false`, or a reference from before the history.
+        info = load_model_file(reference_path).info
+    except Exception:  # noqa: BLE001 - an unreadable file is not a goal
+        return False
+    return info is not None and info.kind == DESIGN
+
+
 def distance(actual: Project, target: Project) -> dict[str, int]:
     """Class-level differences between the code and a target model.
 
@@ -131,7 +149,7 @@ def record(
 
     history = entries(config_dir)
     folder = history_dir(config_dir)
-    now = datetime.now(timezone.utc).replace(microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     # The time is the sort key, so two entries never share one second.
     while any(folder.glob(f"{now:%Y%m%d-%H%M%S}-*.yaml")):
         now += timedelta(seconds=1)
@@ -160,6 +178,9 @@ def record(
             entry.goal = ""
 
     folder.mkdir(parents=True, exist_ok=True)
+    # A start, a checkpoint and a rules entry record the code: a snapshot.
+    # A goal is the reference file, which has its own info.
+    stamp_snapshot(model)
     # ponytail: one full XMI per entry. A project that records hundreds of
     # entries of a large model pays for it in the working tree. Upgrade path:
     # store the model once per content hash, or gzip it.
@@ -224,9 +245,7 @@ def rules_in_force(config_dir: Path, document: dict[str, Any]) -> list[dict[str,
 
 
 def _actor() -> str:
-    from code_constraints.waivers.store import default_actor
-
-    return default_actor()
+    return actor()
 
 
 def _head_commit(config_dir: Path) -> str:

@@ -1,5 +1,5 @@
 ---
-description: Builds guardrails with code-constraints, as rule entries in `.cdec/rules.yaml` and as constraint tags in the code. Gives each rule type with its options, each tag in each language, and a cookbook of patterns such as layers, ports and adapters, factory, value object and frozen implementation. Use when you add or change a rule or a tag, set up cdec in a project, or turn a design decision into a check.
+description: Builds guardrails with code-constraints, as rule entries in `.cdec/rules.yaml` and as constraint tags in the code. Gives each rule type with its options, each tag in each language, guidance on the shape of the codebase (layers, couplings, cycles, shared code), and a cookbook of patterns such as layers, ports and adapters, composition root, factory, value object and frozen implementation. Use when you add or change a rule or a tag, set up cdec in a project, organise the code in layers, decide where a new dependency can go, or turn a design decision into a check.
 ---
 
 # Build guardrails and constraints
@@ -16,7 +16,13 @@ The reference files of this skill:
 
 - `./rules.md` — each rule type, with its options, its message placeholders and an example.
 - `./tags.md` — each constraint tag, in each language, and what enforces it.
+- `./shape.md` — how to control the shape of the codebase: the layers, the matrix, the
+  couplings, and a rule set to start with.
 - `./patterns.md` — the cookbook: one recipe for each common pattern.
+
+For the full approach, use the skill of the kind of work: `cdec-greenfield` for a new
+codebase, `cdec-brownfield` for existing code, `cdec-clean-architecture` for a review, and
+`cdec-design-patterns` for the patterns of the class hierarchy.
 
 ## Set up a project
 
@@ -32,6 +38,24 @@ Do these steps one time, if the project has no `.cdec/` folder.
 
 `<language>` is one of `python`, `csharp`, `typescript`, `svelte`, `odin`, `lua`, `julia`.
 An empty rule list enforces nothing. Each rule is opt-in.
+
+## Control the shape
+
+Read `./shape.md` before you choose the layers or a set of rules for a project. In summary:
+
+- Turn on `no-cyclic-package-dependencies` in each project with more than a few packages.
+- Use three to five layers. Make each layer a key of the `allow:` matrix, and write
+  `domain: []`. The matrix is not transitive.
+- Prefer layers that are folders. A folder rule needs no tags, so a new class cannot
+  escape it.
+- When the layers are tags, tag each class of the subsystem. An untagged class is invisible
+  to `layer-dependencies`.
+- When one part of a layer needs another rule, make a sub-layer: `domain.billing`. Use one
+  level of sub-layers, two at most. Give a sub-layer a key only when its rule differs.
+- Keep the shared code a leaf, and keep the features independent.
+- Let one composition root construct the concrete classes. Inject the collaborators.
+- Add an edge between packages or layers only when the task needs it. Do not add an
+  interface only to pass a rule.
 
 ## Add a guardrail
 
@@ -55,6 +79,10 @@ architecture proposal. See the `cdec-architecture-first` skill.
 | "This package is at the bottom of the dependency graph." | `forbidden-package-references` |
 | "The layers depend only downward", and the layers are the folders | `forbidden-package-references` |
 | "The layers depend only downward", and the layers are not the folders | `layer` tag + `layer-dependencies` |
+| "In each feature, the domain does not depend on the infrastructure." | `forbidden-package-references` with `shop.*.domain.**` |
+| "The shared code depends on no feature." | `forbidden-package-references` |
+| "Only the composition root constructs the concrete classes." | `layer` tag + `layer-dependencies` + `no-instantiation` |
+| "Inside the domain, billing and shipping do not know each other." | Sub-layers (`domain.billing`) + a key for each in `layer-dependencies` |
 | "This class must not know that class." | `forbidden-references` |
 | "The packages stay independent." | `no-cyclic-package-dependencies` |
 | "This interface is a published contract." | `frozen-members` |
@@ -165,6 +193,10 @@ skipped, and the report says so.
   the class kind. `reference-architecture` sees them.
 - `layer-dependencies` ignores a reference to a class that has no `layer` tag. Tag each
   class of a layered subsystem.
+- A dependency rule sees only references to project classes. An import of a third-party
+  library is not an edge.
+- In Python, the model has no module-level functions. A reference from a free function is
+  not an edge.
 - In Python, `no-instantiation` and `factory` use a heuristic. A call to a capitalised
   name counts as a construction. The `allow=[...]` argument is the escape.
 - If no check can enforce a decision, say so. Do not write a rule that only looks like it

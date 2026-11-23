@@ -6,10 +6,21 @@
     OperationDraft,
   } from "../../lib/api";
   import {
+    addLayer,
     allClassQnames,
     defaultAttribute,
     defaultOperation,
+    draftLayers,
+    editorState,
+    findClass,
+    layerNameError,
+    layerOf,
+    layerState,
+    noteOf,
+    setNote,
+    withLayer,
   } from "../../lib/state/editor.svelte";
+  import LayersHelp from "../panel/LayersHelp.svelte";
   import Modal from "./Modal.svelte";
   import AttributeEditModal from "./AttributeEditModal.svelte";
   import OperationEditModal from "./OperationEditModal.svelte";
@@ -30,8 +41,25 @@
   let qname = $state(initial.qualified_name);
   let pkg = $state(packageOf(initial.qualified_name));
   let kind = $state<ClassKind>(initial.kind);
+  // The architectural layer: the `layer` tag of the class. "" for none. The
+  // open effect below sets it again for each class.
+  // svelte-ignore state_referenced_locally
+  let layer = $state(layerOf(initial.rules));
+  // The field of a new layer, while "New layer…" is chosen.
+  let newLayer = $state<string | null>(null);
+  let layerError = $state("");
+  const layers = $derived(draftLayers());
+  // Manage layers can rename or delete the layer of the field. The field then
+  // takes the layer that the class has now, or none.
+  $effect(() => {
+    if (layer && !layers.some((l) => l.name === layer))
+      layer = layerOf(findClass(initial.qualified_name)?.rules);
+  });
   let bases = $state<string[]>([...initial.bases]);
   let description = $state(initial.description ?? "");
+  // The reason of the design for this class. It is in the info of the model,
+  // not in the class: it explains the change, not the class.
+  let note = $state(noteOf(initial.qualified_name));
   let attributes = $state<AttributeDraft[]>(initial.attributes.map(copyAttr));
   let operations = $state<OperationDraft[]>(initial.operations.map(copyOp));
   let baseInput = $state("");
@@ -46,8 +74,12 @@
       qname = initial.qualified_name;
       pkg = packageOf(initial.qualified_name);
       kind = initial.kind;
+      layer = layerOf(initial.rules);
+      newLayer = null;
+      layerError = "";
       bases = [...initial.bases];
       description = initial.description ?? "";
+      note = noteOf(initial.qualified_name);
       attributes = initial.attributes.map(copyAttr);
       operations = initial.operations.map(copyOp);
       baseInput = "";
@@ -124,10 +156,14 @@
   }
 
   function save() {
+    setNote(initial.qualified_name, qname.trim() || name.trim() || "Untitled", note);
     onsave({
+      // The fields that the dialog does not edit stay: the tags, the dependencies, the modifiers.
+      ...initial,
       name: name.trim() || "Untitled",
       qualified_name: qname.trim() || name.trim() || "Untitled",
       kind,
+      rules: withLayer(initial.rules, layer),
       attributes,
       operations,
       bases,
@@ -136,6 +172,25 @@
       description: description.trim() ? description : null,
       status: initial.status,
     });
+  }
+
+  function chooseLayer(value: string) {
+    layerError = "";
+    if (value === "\u0000new") {
+      newLayer = "";
+      return;
+    }
+    newLayer = null;
+    layer = value;
+  }
+
+  function addNewLayer() {
+    const name = (newLayer ?? "").trim();
+    layerError = layerNameError(name);
+    if (layerError) return;
+    addLayer(name);
+    layer = name;
+    newLayer = null;
   }
 
   function visSymbol(v: string): string {
@@ -160,12 +215,62 @@
         oninput={() => (userEditedQname = true)}
       />
     </label>
+    <div class="span2 layer">
+      <div class="layer-head"><label for="class-layer">Layer</label><LayersHelp /></div>
+      <div class="layer-row">
+        {#if newLayer === null}
+          <select id="class-layer" value={layer} onchange={(e) => chooseLayer(e.currentTarget.value)}>
+            <option value="">— no layer —</option>
+            {#each layers as l (l.name)}
+              <option value={l.name}>{l.name}{l.count ? ` (${l.count})` : ""}</option>
+            {/each}
+            <option value={"\u0000new"}>＋ New layer…</option>
+          </select>
+        {:else}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            id="class-layer"
+            bind:value={newLayer}
+            placeholder="New layer, for example domain"
+            autofocus
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addNewLayer();
+              } else if (e.key === "Escape") {
+                e.stopPropagation();
+                newLayer = null;
+              }
+            }}
+          />
+          <button type="button" onclick={addNewLayer} disabled={!newLayer.trim()}>Add</button>
+          <button type="button" onclick={() => ((newLayer = null), (layerError = ""))}>Cancel</button>
+        {/if}
+        <button type="button" class="manage" onclick={() => (layerState.managerOpen = true)}>Manage layers…</button>
+      </div>
+      {#if layerError}<span class="layer-error" role="alert">{layerError}</span>{/if}
+      <span class="hint">
+        The package is where the class is in the code: a folder, a module or a namespace. The layer is
+        a slice of the architecture, for example <code>domain</code>. One layer can hold classes of many
+        packages. A dot makes a sub-layer: <code>domain.billing</code>.
+      </span>
+    </div>
   </div>
 
   <label class="description-label">
     Description
     <textarea bind:value={description} rows="3" placeholder="Optional natural-language description"></textarea>
   </label>
+  {#if editorState.project.info}
+    <label class="description-label">
+      Why this change
+      <textarea
+        bind:value={note}
+        rows="2"
+        placeholder="The reason of this design for the class. cdec info and the inspector show it."
+      ></textarea>
+    </label>
+  {/if}
 
   <fieldset>
     <legend>Kind</legend>
@@ -288,6 +393,38 @@
 {/if}
 
 <style>
+  .layer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .layer-head {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .layer-head label {
+    display: inline;
+  }
+  .layer-row {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .layer-row select,
+  .layer-row input {
+    flex: 1;
+  }
+  .manage {
+    white-space: nowrap;
+  }
+  .hint {
+    font-size: 0.75rem;
+    color: var(--muted, #64748b);
+  }
+  .layer-error {
+    font-size: 0.78rem;
+    color: #b91c1c;
+  }
   .grid {
     display: grid;
     grid-template-columns: 1fr 1fr;

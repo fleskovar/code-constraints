@@ -108,7 +108,7 @@ def _collect_scope(
     behave: one target covers every sibling of that name, so adding, removing,
     or editing any of them moves the group digest.
     """
-    groups: dict[str, list[ast.stmt]] = {}
+    groups: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]] = {}
     for node in body:
         if isinstance(node, (ast.ClassDef, *_FUNC_TYPES)):
             groups.setdefault(node.name, []).append(node)

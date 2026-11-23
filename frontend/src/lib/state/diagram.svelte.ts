@@ -6,6 +6,7 @@
 
 import type { ClassGraphEdge } from "../api";
 import { revealRing } from "../reveal";
+import type { GroupBy, NamespaceMode } from "../namespaces";
 
 /** A directed graph edge — only source/target are required for graph traversal. */
 export interface GraphEdge {
@@ -49,6 +50,10 @@ export interface DiagramState {
   /** Relationship lines drawn on the class canvas, per edge kind. */
   showInheritanceEdges: boolean;
   showReferenceEdges: boolean;
+  /** How the class canvas shows the namespace of each class. */
+  namespaceMode: NamespaceMode;
+  /** What the namespace nodes and areas group by. */
+  groupBy: GroupBy;
   /** Whether the kind-colour legend overlay is expanded. */
   legendOpen: boolean;
   /** Qualified class names a deep link (?focus=A,B) or a pushed proposal asked
@@ -100,6 +105,8 @@ export const diagramState: DiagramState = $state({
   showOperations: true,
   showInheritanceEdges: true,
   showReferenceEdges: true,
+  namespaceMode: "hide" as NamespaceMode,
+  groupBy: "namespace" as GroupBy,
   legendOpen: true,
   pendingFocusQnames: null as string[] | null,
 });

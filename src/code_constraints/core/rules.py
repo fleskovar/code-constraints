@@ -8,7 +8,7 @@ looks it up by id / python name / csharp name rather than hard-coding strings.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 Target = Literal["class", "operation"]

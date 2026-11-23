@@ -23,13 +23,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 # Bumped if the hashing scheme ever changes, to invalidate old stamps.
 _SCHEME = "cdec-depstamp-v1"
 
 
-def _iter_files(path: Path):
+def _iter_files(path: Path) -> Iterator[Path]:
     """Yield the files contributing to the fingerprint for ``path``.
 
     A file yields itself; a directory yields every file beneath it (recursively).

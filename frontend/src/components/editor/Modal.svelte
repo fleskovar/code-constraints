@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  // The open dialogs, oldest first. Esc closes the newest one only: a dialog
+  // can open over another (Manage layers over Edit class).
+  const stack: object[] = [];
+</script>
+
 <script lang="ts">
   // Minimal dialog primitive. Backdrop click + Esc close.
   // No focus-trap library: the first input inside is focused on mount, which
@@ -14,8 +20,15 @@
 
   let { open, title, width = "520px", onclose, children, footer }: Props = $props();
 
+  const me = {};
+  $effect(() => {
+    if (!open) return;
+    stack.push(me);
+    return () => void stack.splice(stack.indexOf(me), 1);
+  });
+
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape") onclose();
+    if (e.key === "Escape" && open && stack.at(-1) === me) onclose();
   }
 </script>
 

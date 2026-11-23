@@ -102,6 +102,14 @@ layer name.
 class Order: ...
 ```
 
+A dot in the name makes a sub-layer. `@layer("domain.billing")` puts the class in
+`domain.billing`, and so also in `domain`. Read "Split a layer into sub-layers" in
+`./shape.md` before you add one.
+
+To see the layers in the class diagram, open the **Visibility** card. Set **Groups** to
+**Layers** and **Draw as** to **Node** or **Area**. In **Area** mode, a sub-layer is a frame
+inside the frame of its layer.
+
 ### `sealed`
 
 Fails when a class of the project extends the tagged class. The match is by short name.

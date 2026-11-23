@@ -13,9 +13,9 @@ parameters therefore fires — exactly the drift the user wants CI to block.
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
-from code_constraints.core.model import Class, Operation
+from code_constraints.core.model import Class, Operation, SourceLocation
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, Violation, match_any_glob
 
@@ -73,7 +73,7 @@ class FrozenRules(Rule):
         signature: str | None,
         base: Class | Operation,
         cur: Class | Operation,
-        location,
+        location: SourceLocation | None,
     ) -> Iterable[Violation]:
         cur_rules = list(cur.rules)
         cur_by_name = {r.name: r for r in cur_rules}

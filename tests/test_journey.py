@@ -255,16 +255,17 @@ def test_history_frames_show_the_change_between_two_entries(
     start, checkpoint = client.get(f"/api/projects/{pid}/history").json()
     assert (start["kind"], checkpoint["kind"], checkpoint["note"]) == ("start", "checkpoint", "why")
 
+    # A history entry is a model reference, like a snapshot.
     frame = client.post(
-        f"/api/projects/{pid}/history/frame",
-        json={"entry": checkpoint["id"], "against": start["id"]},
+        f"/api/projects/{pid}/models/show",
+        json={"show": f"history:{checkpoint['id']}", "against": f"history:{start['id']}"},
     )
     assert frame.status_code == 200, frame.text
     changes = client.get(f"/api/xmi/{frame.json()['id']}/changes").json()
     assert [(c["classQname"].split(".")[-1], c["kind"]) for c in changes] == [("Extra", "added")]
 
-    bad = client.post(f"/api/projects/{pid}/history/frame", json={"entry": "../../x"})
-    assert bad.status_code == 404
+    bad = client.post(f"/api/projects/{pid}/models/show", json={"show": "history:../../x"})
+    assert bad.status_code in (400, 404)
 
 
 def test_set_reference_from_the_editor_records_a_goal(client: TestClient, project: Path) -> None:

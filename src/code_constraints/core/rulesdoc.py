@@ -243,6 +243,39 @@ def remove_rule(path: Path, rule_id: str) -> None:
     _commit_rules_edit(path, lines, expected)
 
 
+def set_setting(path: Path, key: str, value: Any) -> None:
+    """Write one top-level setting, or remove it when `value` is None. Comments
+    and every other key keep their bytes. A comment after a one-line value stays."""
+    if key in MANAGED_KEYS or key == "rules":
+        raise RulesFileError(f"{key!r} is not a setting")
+    expected = load_document(path)
+    expected.pop(key, None)
+    if value is not None:
+        expected[key] = value
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    new = (
+        yaml.safe_dump({key: value}, sort_keys=False, default_flow_style=False, allow_unicode=True)
+        .splitlines(keepends=True)
+        if value is not None
+        else []
+    )
+    span = _key_span(lines, key)
+    if span is None:
+        # A new setting goes under `source:`, or at the top of the file.
+        anchor = _key_span(lines, "source")
+        at = anchor[1] + 1 if anchor else 0
+        if at and not lines[at - 1].endswith("\n"):
+            lines[at - 1] += "\n"
+        lines[at:at] = new
+    else:
+        first, last = span
+        comment = re.search(r"\s+#.*$", lines[first].rstrip("\n"))
+        if comment and first == last and len(new) == 1:
+            new = [new[0].rstrip("\n") + comment.group(0) + "\n"]
+        lines[first : last + 1] = new
+    _commit_edit(path, lines, lambda: load_document(path) == expected, f"the setting `{key}`")
+
+
 def _entry_span(path: Path, lines: list[str], rule_id: str) -> tuple[int, int, str]:
     """(first line, line after the last line, indent of the `-`) of one entry.
 
@@ -272,13 +305,17 @@ def _entry_span(path: Path, lines: list[str], rule_id: str) -> tuple[int, int, s
 
 
 def _rules_span(lines: list[str]) -> tuple[int, int] | None:
-    """(index of the `rules:` line, index of the last line of its list).
+    return _key_span(lines, "rules")
+
+
+def _key_span(lines: list[str], wanted: str) -> tuple[int, int] | None:
+    """(index of the line of a top-level key, index of the last line of its value).
 
     The span of a top-level key runs to the next key, so it includes trailing
-    blank lines and comments. The list ends at its last line that is neither.
+    blank lines and comments. The value ends at its last line that is neither.
     """
     for key, start, end in _top_level_spans(lines):
-        if key != "rules":
+        if key != wanted:
             continue
         key_line = next(i for i in range(start, end) if _TOP_KEY_RE.match(lines[i]))
         last = key_line
@@ -291,11 +328,19 @@ def _rules_span(lines: list[str]) -> tuple[int, int] | None:
 
 
 def _commit_rules_edit(path: Path, lines: list[str], expected: list[Any]) -> None:
+    _commit_edit(
+        path, lines, lambda: (load_document(path).get("rules") or []) == expected,
+        "the `rules:` list",
+    )
+
+
+def _commit_edit(path: Path, lines: list[str], is_right: Any, what: str) -> None:
+    """Write the file, read it back, and restore it when the result is wrong."""
     original = path.read_text(encoding="utf-8") if path.is_file() else None
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(lines), encoding="utf-8")
     try:
-        ok = (load_document(path).get("rules") or []) == expected
+        ok = is_right()
     except RulesFileError:
         ok = False
     if not ok:
@@ -304,7 +349,7 @@ def _commit_rules_edit(path: Path, lines: list[str], expected: list[Any]) -> Non
         else:
             path.write_text(original, encoding="utf-8")
         raise RulesFileError(
-            f"{path}: the `rules:` list has a layout that cdec cannot edit safely. "
+            f"{path}: {what} has a layout that cdec cannot edit safely. "
             f"The file is unchanged. Edit it by hand."
         )
 

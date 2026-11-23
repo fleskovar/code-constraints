@@ -41,6 +41,12 @@ cdec propose .cdec/proposals/<change>.json --focus pkg.ClassA,pkg.ClassB
 | Change | `pkg.ClassA.method(x: int) -> str` | |
 | Remove | `pkg.OldClass` | |
 
+**New couplings** (each new reference between two packages or two layers):
+
+| From | To | Layers | Why the change needs it |
+| --- | --- | --- | --- |
+| `pkg.NewClass` | `pkg.PortB` | `application` → `domain` | |
+
 **Proposed guardrails:**
 
 | Guardrail | Type | What it protects |

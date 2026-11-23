@@ -8,7 +8,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from code_constraints.core.xmi_reader import read_project
 from code_constraints.web.app import app
+
+
+def read_project_bytes(data: bytes):
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "m.xmi"
+        path.write_bytes(data)
+        return read_project(path)
 
 FIXTURE = (Path(__file__).parent / "fixtures" / "python_demo").resolve()
 MVC_DEMO = (Path(__file__).parent.parent / "examples" / "csharp_mvc_demo").resolve()
@@ -418,7 +428,15 @@ def test_set_reference_writes_cdec_dir(client: TestClient, tmp_path: Path) -> No
     assert r.status_code == 200, r.text
     ref = tmp_path / ".cdec" / "reference.xmi"
     assert ref.is_file()
-    assert ref.read_bytes() == xmi_bytes
+    # The classes are the uploaded ones. The default kind is a goal, so the
+    # model is now a design that starts from the snapshot that was uploaded.
+    sent, written = read_project_bytes(xmi_bytes), read_project(ref)
+    assert [c.qualified_name for c in written.iter_classes()] == [
+        c.qualified_name for c in sent.iter_classes()
+    ]
+    assert sent.info is not None and sent.info.kind == "snapshot"
+    assert written.info is not None and written.info.kind == "design"
+    assert written.info.based_on is not None and written.info.based_on.id == sent.info.id
     assert r.json()["path"].replace("\\", "/").endswith(".cdec/reference.xmi")
 
 
@@ -542,3 +560,29 @@ def test_diff_against_unavailable_history_is_a_client_error(
 
     assert r.status_code == 400, r.text
     assert "unshallow" in r.json()["detail"]
+
+
+def test_the_browser_gets_a_new_ui_build_on_a_normal_reload(tmp_path) -> None:
+    """The page and its assets are never stored, and a conditional request gets
+    the current file, so a rebuild shows with no hard refresh and no restart."""
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    from code_constraints.web.app import _NoCacheStaticFiles
+
+    (tmp_path / "assets").mkdir()
+    page, script = tmp_path / "index.html", tmp_path / "assets" / "app.js"
+    page.write_text("build 1", encoding="utf-8")
+    script.write_text("one()", encoding="utf-8")
+    ui = _NoCacheStaticFiles(directory=str(tmp_path), html=True)
+    browser = TestClient(Starlette(routes=[Mount("/", app=ui)]))
+
+    first = browser.get("/")
+    assert "no-store" in first.headers["cache-control"]
+    assert "no-store" in browser.get("/assets/app.js").headers["cache-control"]
+
+    page.write_text("build 2", encoding="utf-8")
+    again = browser.get("/", headers={"if-none-match": first.headers["etag"]})
+    assert (again.status_code, again.text) == (200, "build 2")
+    unchanged = browser.get("/", headers={"if-none-match": again.headers["etag"]})
+    assert unchanged.status_code == 200

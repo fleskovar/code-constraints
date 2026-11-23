@@ -11,7 +11,6 @@ from code_constraints.core.model import (
     Association,
     Attribute,
     Class,
-    DiffStatus,
     EdgeLayout,
     Layout,
     Lifeline,

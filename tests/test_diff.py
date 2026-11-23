@@ -12,14 +12,9 @@ from code_constraints.core.model import (
     Attribute,
     Class,
     DiffStatus,
-    Lifeline,
-    Message,
     Operation,
     Package,
-    Parameter,
     Project,
-    Sequence,
-    Visibility,
 )
 
 

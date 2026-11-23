@@ -22,8 +22,8 @@ own copy:
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from hashlib import sha256
-from typing import Callable, Sequence
 
 from tree_sitter import Node
 

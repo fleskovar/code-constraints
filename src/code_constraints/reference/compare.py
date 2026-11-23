@@ -321,12 +321,14 @@ def _compare_operation_modifiers(qn: str, ref: Operation, cur: Operation) -> lis
 
 # ---------- shared helpers ----------
 
-def _diff_fields(ref, cur, fields: list[tuple[str, str]]):
+def _diff_fields(
+    ref: object, cur: object, fields: list[tuple[str, str]]
+) -> list[tuple[str, str, str]]:
     """Return [(human_desc, old_str, new_str)] for each field that differs.
 
     `fields` is a list of (attr_name, label). Enum/None values are stringified.
     """
-    changes = []
+    changes: list[tuple[str, str, str]] = []
     for attr_name, label in fields:
         old_val = _scalar(getattr(ref, attr_name))
         new_val = _scalar(getattr(cur, attr_name))
@@ -335,7 +337,7 @@ def _diff_fields(ref, cur, fields: list[tuple[str, str]]):
     return changes
 
 
-def _scalar(value) -> str:
+def _scalar(value: object) -> str:
     if value is None:
         return "none"
     # Visibility / other str-enums carry a readable .value.

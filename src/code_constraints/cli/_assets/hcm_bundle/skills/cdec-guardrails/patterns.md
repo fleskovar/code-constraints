@@ -22,6 +22,12 @@ options of each rule type are in `./rules.md`.
 | 14 | [Guardrails that stay](#14-guardrails-that-stay) | `frozen-rules` |
 | 15 | [A fast set and a full set](#15-a-fast-set-and-a-full-set) | `.cdec/rules/*.yaml` |
 | 16 | [Closed set of building blocks](#16-closed-set-of-building-blocks) | `new-class-constraints` |
+| 17 | [Features with a folder for each layer](#17-features-with-a-folder-for-each-layer) | `forbidden-package-references` |
+| 18 | [Shared kernel](#18-shared-kernel) | `forbidden-package-references` |
+| 19 | [Composition root](#19-composition-root) | `layer` + `layer-dependencies` + `no-instantiation` |
+| 20 | [Sub-layers](#20-sub-layers) | `layer` with a dotted name + `layer-dependencies` |
+
+The guidance on how to choose a shape, the layers and the couplings is in `./shape.md`.
 
 ---
 
@@ -91,7 +97,9 @@ class PlaceOrder:
 **Fails:** a `domain` class that refers to an `infrastructure` class.
 
 **Traps:** a class with no `layer` tag is invisible to this rule. Tag each class of the
-subsystem. Write `domain: []` explicitly. A layer that is not a key has no constraint.
+subsystem. Write `domain: []` explicitly. A layer that is not a key has no constraint, and
+a misspelt tag such as `@layer("domian")` is such a layer. The matrix is not transitive:
+list each layer that a layer can use.
 
 ## 3. Ports and adapters
 
@@ -481,6 +489,9 @@ kind of class needs the approval of the architect."
 The rule examines only a class that is not in the baseline. A baseline class passes, also
 when it has no approved base. Thus the rule can start on old code with no exceptions.
 
+The rule examines each new class of the project. It has no option to select one package.
+Put the classes that are outside the subsystem in `ignore`, by name.
+
 Put a constraint that exists in one language in the block of that language. `cdec check`
 ignores the block of a different language. Keep only the block of the project language, or
 keep the two blocks when one entry serves projects in the two languages.
@@ -500,6 +511,174 @@ to `bases` also.
 or `--base-ref`. With no baseline, the rule is skipped. After a person approves
 `cdec reference set <model>`, each class of that model is a baseline class, and the rule
 does not examine it again. Correct the open issues before the reference changes.
+
+## 17. Features with a folder for each layer
+
+**Decision:** "The code is organised by feature. In each feature, the domain does not depend
+on the infrastructure. A feature uses a different feature only through its domain."
+
+The folders are `shop/orders/domain/`, `shop/orders/infrastructure/`,
+`shop/billing/domain/` and so on. A `*` in a glob matches any feature, so one entry covers
+each feature, also a feature that is added later. The rule needs no tags.
+
+```yaml
+  - id: domain-does-not-depend-on-infrastructure
+    type: forbidden-package-references
+    severity: error
+    from: ["shop.*.domain.**"]
+    to:   ["shop.*.infrastructure.**", "shop.*.presentation.**"]
+    message: |
+      Layering violation: '{source}' must not depend on '{target}'. A domain is
+      pure business rules. Define the interface in the domain of the feature,
+      and implement it in its infrastructure.
+
+  - id: billing-uses-orders-only-through-its-domain
+    type: forbidden-package-references
+    severity: error
+    from: ["shop.billing.**"]
+    to:   ["shop.orders.infrastructure.**", "shop.orders.presentation.**"]
+```
+
+Add `no-cyclic-package-dependencies` (recipe 5). Then two features cannot depend on each
+other.
+
+**Fails:** a class in `shop.billing.domain` that refers to a class in
+`shop.billing.infrastructure`, and a class in `shop.billing` that refers to
+`shop.orders.infrastructure`.
+
+**Passes:** a class in `shop.billing.domain` that refers to `shop.orders.domain.Order`.
+
+## 18. Shared kernel
+
+**Decision:** "The shared types are at the bottom. The shared package depends on no
+feature."
+
+A `common` or `utils` package collects edges in each direction. This recipe keeps the
+shared package a leaf, so that each feature can use it and it knows no feature.
+
+```yaml
+  - id: kernel-is-a-leaf
+    type: forbidden-package-references
+    severity: error
+    from: ["shop.kernel.**"]
+    to:   ["shop.orders.**", "shop.billing.**", "shop.app.**"]
+    message: |
+      '{source}' must not depend on '{target}'. The shared kernel is at the
+      bottom of the dependency graph. Move the code that needs '{target}' into
+      that feature.
+```
+
+Put only the types that two or more features use in the kernel. Value objects such as
+`Money` and ids are good kernel types. Tag them `immutable` and `sealed` (recipe 7).
+
+**Fails:** a class in `shop.kernel` that refers to a class in `shop.billing`.
+
+**Trap:** write each forbidden package in `to:`. The glob `shop.**` also matches the kernel
+and its sub-packages. An `ignore: ["shop.kernel.**"]` does not help, because `ignore`
+applies to the two ends of the edge: it exempts the kernel itself, and the rule checks
+nothing. Add each new top-level package to `to:`.
+
+## 19. Composition root
+
+**Decision:** "One class constructs the concrete classes and connects them. No other class
+knows it."
+
+```python
+from cdec_rules import layer, no_instantiation
+
+@layer("composition")
+class CompositionRoot:
+    def place_order(self) -> PlaceOrder:
+        return PlaceOrder(SqlOrderRepository())
+
+@layer("application")
+@no_instantiation(allow=["OrderPlaced"])
+class PlaceOrder:
+    def __init__(self, orders: OrderRepository) -> None:
+        self.orders = orders
+```
+
+```yaml
+  - id: layering
+    type: layer-dependencies
+    severity: error
+    allow:
+      composition:    [presentation, application, infrastructure, domain]
+      presentation:   [application, domain]
+      application:    [domain]
+      infrastructure: [domain]
+      domain:         []
+    message: |
+      Layering violation: '{source}' ({source_layer}) references '{target}'
+      ({target_layer}). Only the composition root constructs and connects the
+      objects. Get the collaborator through the constructor.
+
+  - id: bounded-class-fanout
+    type: max-class-fanout
+    severity: warning
+    limit: 8
+    ignore: ["shop.app.CompositionRoot"]
+```
+
+Add the `tag-conformance` entry of recipe 6.
+
+No layer lists `composition`. Thus a class that asks the composition root for an object (a
+service locator) fails. The composition root knows each class by design, so it is exempt
+from `max-class-fanout`. Add it to the `entry_points` of `dangling-classes` also.
+
+**Fails:** an `application` class with a `CompositionRoot` parameter, and
+`SqlOrderRepository()` in a method of `PlaceOrder`.
+
+In Python, keep the composition root in a class. The model has no module-level functions,
+so a `main()` function that connects the objects is not seen by any rule.
+
+## 20. Sub-layers
+
+**Decision:** "In the domain, billing and shipping do not know each other. Both use the
+shared kernel."
+
+The two contexts are in one layer, so one key cannot keep them apart. A sub-layer gives
+each context a key of its own.
+
+```python
+from cdec_rules import layer
+
+@layer("domain.shared")
+class Money: ...
+
+@layer("domain.billing")
+class Invoice: ...      # can use Money, not Parcel
+
+@layer("domain.shipping")
+class Parcel: ...       # can use Money, not Invoice
+```
+
+```yaml
+  - id: layering
+    type: layer-dependencies
+    severity: error
+    allow:
+      application:     [domain]          # covers each sub-layer of domain
+      domain:          []
+      domain.billing:  [domain.shared]
+      domain.shipping: [domain.shared]
+      domain.shared:   []
+      infrastructure:  [domain]
+    message: |
+      '{source}' ({source_layer}) must not use '{target}' ({target_layer}).
+      The rule of {rule_layer} applies. Move the shared type to domain.shared,
+      or let the two contexts talk through the application layer.
+```
+
+**Fails:** an `Invoice` attribute of type `Parcel`, and a class in `domain.billing.tax` that
+uses `Parcel`: the key `domain.billing` governs that sub-sub-layer.
+
+**Passes:** an `application` class that uses `Invoice` and `Parcel`, because `[domain]`
+covers the sub-layers.
+
+**Trap:** a sub-layer with no key follows the key of its layer. With `domain: []` only, the
+sub-layers of `domain` can use each other freely. Add a key for each sub-layer that has a
+rule of its own.
 
 ---
 

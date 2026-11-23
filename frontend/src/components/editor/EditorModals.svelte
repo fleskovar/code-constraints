@@ -15,6 +15,7 @@
     editorState,
     findClass,
     iterClasses,
+    layerState,
     modalState,
     openAssocModal,
     openClassModal,
@@ -28,6 +29,8 @@
   import ClassEditModal from "./ClassEditModal.svelte";
   import AssociationEditModal from "./AssociationEditModal.svelte";
   import EdgeKindPickerModal from "./EdgeKindPickerModal.svelte";
+  import LayerPickerModal from "./LayerPickerModal.svelte";
+  import LayerManagerModal from "./LayerManagerModal.svelte";
 
   const classQnames = $derived(
     Array.from(iterClasses(editorState.project)).map((c) => c.qualified_name),
@@ -91,6 +94,10 @@
   />
 {/if}
 
+{#if modalState.layerTargets.length > 0}
+  <LayerPickerModal targets={modalState.layerTargets} />
+{/if}
+
 {#if modalState.assocOpen && modalState.assocInitial}
   <AssociationEditModal
     open
@@ -111,4 +118,9 @@
     onpick={pickEdgeKind}
     onclose={closeEdgePicker}
   />
+{/if}
+
+<!-- Last, so it opens on top of the class dialog and of the layer picker. -->
+{#if layerState.managerOpen}
+  <LayerManagerModal />
 {/if}

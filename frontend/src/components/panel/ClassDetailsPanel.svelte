@@ -12,11 +12,16 @@
   } from "../../lib/state/diagram.svelte";
   import CollapsibleSection from "./CollapsibleSection.svelte";
 
-  let { xmi }: { xmi: XmiInfo } = $props();
+  let { xmi = null, source = null }: { xmi?: XmiInfo | null; source?: ClassGraph | null } = $props();
 
   let graph = $state<ClassGraph | null>(null);
 
   $effect(() => {
+    if (source) {
+      graph = source;
+      return;
+    }
+    if (!xmi) return;
     const xmiId = xmi.id;
     graph = null;
     api
@@ -73,6 +78,11 @@
       <p class="description">{selected.description}</p>
     {:else}
       <p class="description muted">No description.</p>
+    {/if}
+    {#if selected.note}
+      <p class="description note" title="The reason of this design for the class">
+        <strong>Why:</strong> {selected.note}
+      </p>
     {/if}
 
     {#if selected.attributes.length}
@@ -135,13 +145,11 @@
 </div>
 
 <style>
+  /* Placed by the overlay stack of DiagramViewer, below the Visibility card. */
   .inspector {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    z-index: 5;
+    flex: 0 1 auto;
+    min-height: 0;
     width: 300px;
-    max-height: calc(100% - 24px);
     display: flex;
     flex-direction: column;
     background: rgba(255, 255, 255, 0.97);
@@ -281,6 +289,10 @@
     line-height: 1.4;
     color: var(--fg);
     white-space: pre-wrap;
+  }
+  .description.note {
+    border-left: 3px solid var(--accent);
+    padding-left: 0.4rem;
   }
   .description.muted {
     color: var(--muted);

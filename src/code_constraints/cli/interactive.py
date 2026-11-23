@@ -82,7 +82,7 @@ def _ask_language(path: Path) -> str | None:
         choices=list(SUPPORTED_LANGS),
         default=detected if detected in SUPPORTED_LANGS else None,
     ).ask()
-    return choice  # None if the user cancels (Ctrl+C)
+    return None if choice is None else str(choice)  # None: the user cancelled
 
 
 # ---------- onboarding ----------
@@ -164,7 +164,7 @@ def _main_menu(path: Path) -> None:
                 _update_assets(path, lang)
         except KeyboardInterrupt:
             console.print("\n[yellow]Interrupted — back to the menu.[/]")
-        except Exception as exc:  # keep the session alive on any action failure
+        except Exception as exc:  # noqa: BLE001 - keep the session alive on any failure
             console.print(f"[red]Action failed:[/] {exc}")
 
         console.print()  # spacer before the menu repeats
@@ -177,7 +177,7 @@ def _resolve_language(path: Path) -> str:
         from code_constraints.lint.config import load_project_config
 
         return load_project_config(path / ".cdec").language
-    except Exception:
+    except Exception:  # noqa: BLE001 - any config fault falls back to detection
         return detect_language(path) or "python"
 
 
@@ -299,6 +299,6 @@ def _try_copy_shims(path: Path, lang: str, force: bool) -> None:
 
 def _run(cmd: list[str], cwd: Path) -> None:
     """Run a subprocess, streaming its output, without raising on non-zero."""
-    result = subprocess.run(cmd, cwd=str(cwd))
+    result = subprocess.run(cmd, cwd=str(cwd), check=False)
     if result.returncode != 0:
         console.print(f"[yellow]Command exited with code {result.returncode}.[/]")

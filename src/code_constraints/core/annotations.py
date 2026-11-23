@@ -86,7 +86,7 @@ def literal_set(source_text: str) -> set[str]:
     return {str(value)}
 
 
-def rules_before_node(node: "Node", source: bytes) -> list[RuleAnnotation]:
+def rules_before_node(node: Node, source: bytes) -> list[RuleAnnotation]:
     """Collect `@cdec` tags from the comment block directly above `node`.
 
     Walks previous siblings while they are `comment` nodes on consecutive lines,

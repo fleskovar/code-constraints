@@ -25,6 +25,7 @@ from code_constraints.core.model import (
     Layout,
     Lifeline,
     Message,
+    ModelInfo,
     Operation,
     Package,
     Parameter,
@@ -34,7 +35,7 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
-from code_constraints.core.xmi_writer import NS, UML, CDEC, XMI
+from code_constraints.core.xmi_writer import CDEC, INFO_ATTRS, UML, XMI
 
 _REVERSE_NODE_TYPE: dict[str, ActivityNodeKind] = {
     "uml:InitialNode": "initial",
@@ -63,6 +64,9 @@ def read_project(path: str | Path) -> Project:
         source_language=lang,  # type: ignore[arg-type]
         root_path=model.get(f"{CDEC}rootPath", ""),
     )
+    info_el = model.find(f"{CDEC}info")
+    if info_el is not None:
+        project.info = _read_info(info_el)
 
     for child in model.findall("packagedElement"):
         xmi_type = child.get(f"{XMI}type")
@@ -79,6 +83,24 @@ def read_project(path: str | Path) -> Project:
             _ensure_root_package(project).classes.append(_read_class(child))
 
     return project
+
+
+def _read_info(el: etree._Element) -> ModelInfo:
+    info = ModelInfo()
+    for name in INFO_ATTRS:  # each one is a text field
+        setattr(info, name, el.get(name, ""))
+    info.kind = info.kind or "snapshot"
+    info.dirty = el.get("dirty") == "true"
+    info.rationale = el.findtext(f"{CDEC}rationale") or ""
+    base = el.find(f"{CDEC}basedOn")
+    if base is not None:
+        info.based_on = _read_info(base)
+    info.notes = {
+        note.get("element", ""): note.text or ""
+        for note in el.findall(f"{CDEC}note")
+        if note.get("element")
+    }
+    return info
 
 
 def _read_association(el: etree._Element) -> Association:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, Violation
@@ -15,10 +15,10 @@ class NoCyclicPackageDependencies(Rule):
     package in the cycle."""
 
     def check(self, ctx: RuleContext) -> Iterable[Violation]:
-        graph = {src: set(t for t in tgts if t != src) for src, tgts in ctx.outgoing_pkg_refs.items()}
+        graph = {src: {t for t in tgts if t != src} for src, tgts in ctx.outgoing_pkg_refs.items()}
         reported: set[tuple[str, ...]] = set()
-        for cycle in _find_cycles(graph):
-            cycle = tuple(cycle)
+        for found in _find_cycles(graph):
+            cycle = tuple(found)
             # Canonicalise: rotate so the lex-smallest node is first, so
             # `[A,B,C]` and `[B,C,A]` collapse to one report.
             min_idx = min(range(len(cycle)), key=lambda i: cycle[i])

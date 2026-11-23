@@ -6,7 +6,7 @@ Example: every implementation of `IFactory` must end in `Factory`.
 from __future__ import annotations
 
 import re
-from typing import Iterable
+from collections.abc import Iterable
 
 from code_constraints.core.model import DiffStatus
 from code_constraints.lint.rules import register
@@ -40,9 +40,12 @@ class SubclassNaming(Rule):
                 continue
             if self.is_ignored(cls.qualified_name):
                 continue
-            if self.scope == "diff" and ctx.has_diff:
-                if cls.status not in (DiffStatus.ADDED, DiffStatus.CHANGED):
-                    continue
+            if (
+                self.scope == "diff"
+                and ctx.has_diff
+                and cls.status not in (DiffStatus.ADDED, DiffStatus.CHANGED)
+            ):
+                continue
             # Match if any of the class's bases matches the configured base.
             # We match both the literal base text and its short name (last
             # dotted segment) so callers can write either "IFactory" or

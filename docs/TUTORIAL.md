@@ -163,8 +163,9 @@ This parses the tree and opens your browser straight to the class diagram at
 - an interactive, draggable canvas (SvelteFlow + dagre auto-layout);
 - a side panel with search and a package tree of classes, with a visibility checkbox on
   each package, kind and class;
-- a toolbar to **Isolate** a class, reveal its **upstream** and **downstream** neighbours
-  one ring at a time, and **Re-layout** the canvas;
+- a toolbar to **Isolate** a class and reveal its **upstream** and **downstream** neighbours
+  one ring at a time;
+- a **Visibility** card with the line kinds, the members, the groups and **Re-layout**;
 - a floating inspector with the details and the related classes of the selected class;
 - **saved views** you can export to `.cdecview.json` and share with teammates;
 - diagram switching: **class**, **package**, **activity**, **sequence**.
@@ -982,10 +983,10 @@ re-snapshotting the whole model would say more than you mean.
 
 ### 7.3 A directional gotcha
 
-`cdec reference show` treats the reference as the **target** architecture and your code as
-the current state — so things present in the reference but missing from the code appear as
-**green additions** ("still to build"). That is deliberately the inverse of the
-`reference-architecture` rule and of `diff-vs-xmi`, where the reference is the *old* side.
+`cdec reference show` puts the later state on the new side. With a goal from
+`cdec reference set`, things that only the goal has appear as **green additions** ("still to
+build"). With a snapshot, things that the code gained since the snapshot appear as green
+additions.
 
 ### 7.4 Choosing your gate
 
@@ -1097,7 +1098,7 @@ cdec history
             to the goal: 1 to build, 0 to change, 0 unplanned
 ```
 
-Each entry keeps the model of that moment in `.cdec/history/`. The **Timeline** page of the
+Each entry keeps the model of that moment in `.cdec/history/`. The **Timeline** drawer of the
 viewer shows the entries on the diagram and plays them in order. When the code reaches the
 goal, run `cdec check --automatic-exceptions reference -m "Goal reached"`: the reference
 becomes a snapshot of the code, and the goal closes.
@@ -1261,9 +1262,8 @@ The agent configuration ships as an
 Claude Code, GitHub Copilot, OpenCode, Reasonix and Pi:
 
 ```bash
-cdec hcm init                                  # register the bundle with hcm
-hcm install code-constraints -t claude-code    # install it into this project
-cdec hcm update                                # after an upgrade of code-constraints
+.venv/Scripts/cdec hcm install -t claude-code  # the bundle of this .venv, into this project
+hcm update                                     # after an upgrade of code-constraints
 ```
 
 | Asset | Purpose |
@@ -1272,6 +1272,10 @@ cdec hcm update                                # after an upgrade of code-constr
 | `cdec-architecture-loop` (skill) | The propose → review → lock loop and the JSON model format. |
 | `cdec-guardrails` (skill) | Every rule type and tag, with a cookbook of patterns. |
 | `cdec-gate` (skill) | Running `cdec check` and resolving a failure without weakening a rule. |
+| `cdec-greenfield` (skill) | Starting a new codebase with a strict starter rule set. |
+| `cdec-brownfield` (skill) | Reviewing existing code and planning a refactor in reviewed steps. |
+| `cdec-clean-architecture` (skill) | Clean architecture principles, smells and their fixes. |
+| `cdec-design-patterns` (skill) | Patterns for the class hierarchy, with the rules that keep them. |
 | `cdec-architect` (subagent) | Writes the proposal and its guardrails; never approves its own proposal. |
 | `/cdec-plan` (command) | Writes an architecture-first work plan and stops for review. |
 

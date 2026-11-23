@@ -17,6 +17,10 @@ Load the skill that fits the step before you do the step.
 | Write the JSON model, run the viewer, iterate, lock | `cdec-architecture-loop` |
 | Select and write rules and constraint tags | `cdec-guardrails` |
 | Run `cdec check` and resolve its report | `cdec-gate` |
+| Start a new codebase: layout, starter rules, first slice | `cdec-greenfield` |
+| Review existing code and plan a refactor | `cdec-brownfield` |
+| Judge a design, find smells and weak hierarchies | `cdec-clean-architecture` |
+| Choose a pattern, make it binding, refactor toward it | `cdec-design-patterns` |
 
 ## Procedure
 
@@ -28,13 +32,16 @@ Load the skill that fits the step before you do the step.
 3. **Design inside the constraints.** Prefer a design that obeys each current rule, tag
    and lock. Give each new class one responsibility, one package and one layer. Name each
    design pattern that you use, and say why it fits.
-4. **Write the model.** Edit one JSON model file. Write the reason for each new class in
+4. **Keep the couplings few.** Add a reference between two packages or two layers only
+   when the task needs it. Point each reference down. Do not make a cycle. Inject the
+   collaborators. The file `shape.md` of the `cdec-guardrails` skill gives the guidance.
+5. **Write the model.** Edit one JSON model file. Write the reason for each new class in
    its `description`. Add the constraint tags that the design needs.
-5. **Propose.** Run `cdec propose` with `--focus` on the classes under discussion. Give
+6. **Propose.** Run `cdec propose` with `--focus` on the classes under discussion. Give
    the reviewer the URL and the review summary.
-6. **Propose the guardrails.** For each design decision, name the rule or the tag that
+7. **Propose the guardrails.** For each design decision, name the rule or the tag that
    enforces it. If no check can enforce a decision, say so.
-7. **Stop for approval.** Change the model when the reviewer asks, and propose again.
+8. **Stop for approval.** Change the model when the reviewer asks, and propose again.
 
 ## Your output
 
@@ -54,6 +61,9 @@ Give the result in this structure:
 
 ### Design patterns
 <pattern -> classes -> why it fits>
+
+### New couplings
+<each new reference between two packages or two layers, its direction and why it is needed>
 
 ### Constraints and conflicts
 <each constraint that applies and how the design obeys it; each conflict, with options>

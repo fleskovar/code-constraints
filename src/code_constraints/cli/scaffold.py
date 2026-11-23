@@ -7,6 +7,11 @@ no prompting, no `typer.Exit`. Callers decide how to surface results.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from code_constraints.core.model import Project
+
 import importlib.resources
 from pathlib import Path
 
@@ -202,7 +207,7 @@ def migrate_cdec_config(config_dir: Path) -> tuple[list[Path], list[Path]]:
     """
     import yaml
 
-    from code_constraints.core.rulesdoc import load_document, write_sections
+    from code_constraints.core.rulesdoc import load_document
     from code_constraints.lock.store import load_locks, write_locks
     from code_constraints.waivers.store import load_waivers, save_waivers
 
@@ -265,7 +270,7 @@ def migrate_cdec_config(config_dir: Path) -> tuple[list[Path], list[Path]]:
     return [rules_path], removed
 
 
-def _migrated_settings_header(old: dict, existing: dict) -> str:
+def _migrated_settings_header(old: dict[str, Any], existing: dict[str, Any]) -> str:
     """Render a legacy config.yaml's settings as rules.yaml top-level keys.
 
     Keys already present in rules.yaml win — that is the file the user has been
@@ -352,36 +357,15 @@ def write_ci_scripts(project_root: Path, lang: str, source: Path) -> list[Path]:
 
 # ---------- shared internals ----------
 
-def _parse_project(path: Path, lang: str):
-    if lang == "python":
-        from code_constraints.python import parse_project
+def _parse_project(path: Path, lang: str) -> Project:
+    """The model of the tree, as a snapshot: it is the first reference."""
+    from code_constraints.core.provenance import stamp_snapshot
+    from code_constraints.lint.pipeline import PipelineError, parse_source
 
-        return parse_project(path)
-    if lang == "csharp":
-        from code_constraints.csharp import parse_project
-
-        return parse_project(path)
-    if lang == "typescript":
-        from code_constraints.typescript import parse_project
-
-        return parse_project(path)
-    if lang == "svelte":
-        from code_constraints.svelte import parse_project
-
-        return parse_project(path)
-    if lang == "odin":
-        from code_constraints.odin import parse_project
-
-        return parse_project(path)
-    if lang == "lua":
-        from code_constraints.lua import parse_project
-
-        return parse_project(path)
-    if lang == "julia":
-        from code_constraints.julia import parse_project
-
-        return parse_project(path)
-    raise ScaffoldError(f"unsupported language: {lang}")
+    try:
+        return stamp_snapshot(parse_source(path, lang))
+    except PipelineError as exc:
+        raise ScaffoldError(str(exc)) from exc
 
 
 def _posix(p: Path) -> str:
@@ -423,7 +407,16 @@ _RULES_TEMPLATE = """\
 # ============================================================================
 
 language: {lang}    # python | csharp | typescript | svelte | odin | lua | julia
-source: {source}    # the source tree `cdec check` parses
+source: {source}    # the source tree that every step reads
+
+# Optional: one folder for one step. A step with no entry reads `source`.
+# The class names come from the folder, so two steps that compare their models
+# (check and snapshots, a proposal and the code) need matching folders.
+# scopes:
+#   diagrams: src/app     # the code on the Diagrams page
+#   snapshots: src/app    # the reference snapshot and the checkpoints
+#   proposals: src/app    # the code that a proposal is compared with
+#   check: src/app        # `cdec check`, the issues and the locks
 
 # The baseline every `scope: diff` rule compares against, and the model the
 # `reference-architecture` rule gates on. `cdec init` snapshots it for you;

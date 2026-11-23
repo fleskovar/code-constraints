@@ -1,0 +1,14 @@
+rules:
+  - id: layering
+    type: layer-dependencies
+    severity: error
+    scope: snapshot
+    allow:
+      application: [domain]
+      domain: []
+      domain.billing: [domain.shared]
+      domain.shared: []
+      infrastructure: [domain]
+    message: |
+      Layering violation: '{source}' ({source_layer}, the rule of {rule_layer})
+      references '{target}' ({target_layer}).

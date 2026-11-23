@@ -1,0 +1,20 @@
+[
+  {
+    "element": "billing.Invoice",
+    "member": "domain.billing->domain.shipping:shipping.Parcel",
+    "rule": "layering",
+    "severity": "error"
+  },
+  {
+    "element": "billing.TaxRule",
+    "member": "domain.billing.tax->domain.shipping:shipping.Parcel",
+    "rule": "layering",
+    "severity": "error"
+  },
+  {
+    "element": "services.BillingService",
+    "member": "application->infrastructure.db:db.InvoiceTable",
+    "rule": "layering",
+    "severity": "error"
+  }
+]

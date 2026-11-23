@@ -57,6 +57,9 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6",
     "mypy>=1.10",
+    # The stubs that `mypy src` needs for the two untyped runtime dependencies.
+    "types-PyYAML>=6.0",
+    "types-lxml>=2024.0",
     # starlette's TestClient (used by the web-API tests) needs an HTTP client:
     # httpx for starlette < 1.0, httpx2 from starlette 1.x on. Ship both so the
     # suite runs regardless of which starlette the resolver picked.
@@ -115,6 +118,13 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# The parser, lock and enforce tests read these files as source input. Their
+# unused imports, undefined names and import order are part of the test.
+extend-exclude = ["tests/cases/**/inputs", "tests/fixtures"]
+
+[tool.ruff.lint.flake8-bugbear]
+# typer and FastAPI declare a parameter with a call in its default.
+extend-immutable-calls = ["typer.Option", "typer.Argument", "fastapi.File"]
 
 [tool.mypy]
 python_version = "3.11"

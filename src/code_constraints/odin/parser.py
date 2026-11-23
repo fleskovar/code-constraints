@@ -88,7 +88,7 @@ def _should_skip(p: Path) -> bool:
 class _PendingProc:
     """A parsed procedure awaiting receiver resolution in phase 2."""
 
-    __slots__ = ("node", "source", "package_qn", "file", "stem")
+    __slots__ = ("file", "node", "package_qn", "source", "stem")
 
     def __init__(self, node: Node, source: bytes, package_qn: str, file: str, stem: str):
         self.node = node

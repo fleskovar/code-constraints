@@ -3,6 +3,7 @@
   import { api, type ClassGraph, type ClassGraphNode, type XmiInfo } from "../../lib/api";
   import { layerClassesPanel, closeLayerClasses } from "../../lib/state/layerClasses.svelte";
   import { layerName, rulePresentation } from "../../lib/rules";
+  import { within } from "../../lib/layers";
   import {
     diagramState,
     isVisible,
@@ -35,7 +36,8 @@
     if (!graph || !layerClassesPanel.layerName) return [];
     return graph.nodes.filter((n) => {
       const r = n.rules.find((x) => x.name === "layer");
-      return r ? layerName(r) === layerClassesPanel.layerName : false;
+      // A sub-layer is in its layer: `domain` lists the classes of `domain.billing` too.
+      return r ? within(layerName(r), layerClassesPanel.layerName!) : false;
     });
   });
 

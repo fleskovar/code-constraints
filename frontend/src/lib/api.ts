@@ -29,7 +29,32 @@ export interface ProposalInfo {
   focus: string[];
 }
 
+/** What a model is and where it comes from (`ModelInfo` in core/model.py). */
+export interface ModelInfo {
+  kind: "snapshot" | "design";
+  id: string;
+  title: string;
+  created: string;
+  author: string;
+  commit: string;
+  branch: string;
+  dirty: boolean;
+  /** The parsed folder, relative to the git repository. */
+  source: string;
+  /** Why the change is wanted (a design). */
+  rationale: string;
+  /** The model that a design starts from: a shallow copy. */
+  based_on: ModelInfo | null;
+  /** Why, per element: qualified name -> reason. */
+  notes: Record<string, string>;
+}
+
 export interface DiagramListing {
+  info: ModelInfo | null;
+  /** One line: what the model is, from the server. */
+  summary: string;
+  /** One line: the model that a design starts from. Empty for a snapshot. */
+  based_on: string;
   classes: boolean;
   packages: boolean;
   activities: string[];
@@ -102,6 +127,8 @@ export interface ClassGraphNode {
   package: string;
   status: DiffStatus;
   description: string | null;
+  /** The reason of a design for this class (`ModelInfo.notes`). */
+  note?: string | null;
   attributes: ClassGraphAttribute[];
   operations: ClassGraphOperation[];
   rules: ClassGraphRule[];
@@ -321,6 +348,8 @@ export interface ClassDraft {
   } | null;
   description: string | null;
   status: DiffStatus;
+  /** The constraint tags of the class. `args` are source text: `'domain'` keeps its quotes. */
+  rules?: { name: string; args: string[]; kwargs: Record<string, string> }[];
 }
 
 export interface PackageDraft {
@@ -353,6 +382,7 @@ export interface ProjectDraft {
   sequences: unknown[];
   associations: AssociationDraft[];
   root_path: string;
+  info?: ModelInfo | null;
 }
 
 export interface ServerViewListing {
@@ -385,6 +415,10 @@ export interface WorkspaceViewState {
     showInheritanceEdges: boolean;
     showReferenceEdges: boolean;
     revealVia: "all" | "inheritance" | "association";
+    /** Absent in a view saved before namespaces. */
+    namespaceMode?: "hide" | "node" | "area";
+    /** Absent in a view saved before the layer grouping. */
+    groupBy?: "namespace" | "layer";
   };
 }
 
@@ -520,12 +554,103 @@ export interface FolderListing {
   folders: { name: string; path: string; project: boolean }[];
 }
 
-/** A model that a page can show, check or compare. `ref` names it:
- *  `code`, `reference`, `history:<id>`, `git:<ref>` or `upload:<token>`. */
+/** A model that a page can show, check or compare. `ref` names it: `code`,
+ *  `reference`, `history:<id>`, `snapshot:<id>`, `proposal:<name>`, `file:<path in .cdec>`,
+ *  `git:<ref>` or `upload:<token>`. The client adds `view:<file>` for a saved
+ *  view, so the lists of assets show it with the models. */
 export interface ModelChoice {
   ref: string;
   label: string;
-  kind: "code" | "reference" | "history" | "file" | "git";
+  kind: "code" | "reference" | "proposal" | "history" | "snapshot" | "file" | "git" | "view";
+  /** `target`: where the code goes. `snapshot`: where the code came from. */
+  role: "target" | "snapshot" | "";
+  /** The reason of a design, or the note of a timeline step. */
+  detail: string;
+  /** ISO time. Empty when it is not known. */
+  created: string;
+  classes: number | null;
+  path: string;
+  /** A proposal that waits for a review. */
+  pending: boolean;
+  /** The model that a proposal is compared with, as a model reference. */
+  against: string;
+  /** The classes that a proposal shows first. */
+  focus: string[];
+  /** `accepted` or `dismissed`, after the review. */
+  decision: string;
+  /** Why the file cannot be read. */
+  error: string;
+}
+
+/** A proposal that waits. `modified` changes when the file changes. */
+export interface PendingProposal {
+  ref: string;
+  modified: string;
+}
+
+/** The folder of one step. `source` is the default of every step. */
+export interface ScopeRow {
+  step: "source" | "diagrams" | "snapshots" | "proposals" | "check";
+  folder: string;
+  /** False: the step reads the default folder. */
+  own: boolean;
+}
+
+/** One model of the code in the snapshot collection (`.cdec/snapshots/`).
+ *  Two snapshots with the same `fingerprint` have the same model. */
+export interface SnapshotInfo {
+  id: string;
+  name: string;
+  fingerprint: string;
+  /** ISO time, UTC. */
+  created: string;
+  author: string;
+  /** Empty outside git, or on a detached HEAD. */
+  branch: string;
+  commit: string;
+  /** The parsed folder had uncommitted changes. */
+  dirty: boolean;
+  source: string;
+  classes: number;
+  packages: number;
+  /** The start of the Timeline. One snapshot at most has it. */
+  epoch: boolean;
+  /** The rules in force then. null: the snapshot did not record them. */
+  rules: { id: string; type: string; severity: string }[] | null;
+  /** The approved lock digests then, by target. null: not recorded. */
+  locks: Record<string, string> | null;
+}
+
+/** A plan on the Timeline: a proposal that starts from one snapshot and can
+ *  end in a later one. `name` is the proposal file, `ref` its model reference. */
+export interface TimelinePlan extends ModelChoice {
+  name: string;
+  /** The snapshot that the plan starts from. Empty: the newest one before it. */
+  base: string;
+  /** The snapshot where the code reached the plan. Empty: not reached. */
+  merged: string;
+  /** The rule `locked-plan` holds the code to this plan. */
+  locked: boolean;
+  /** The plan that this plan revises. Empty for a first plan. */
+  parent: string;
+}
+
+/** The snapshots (oldest first) and the plans of a project. */
+export interface TimelineInfo {
+  snapshots: SnapshotInfo[];
+  plans: TimelinePlan[];
+  /** The project has a rules.yaml. A lock needs one. */
+  configured: boolean;
+  rules_editable: boolean;
+  /** The Stop hook of the coding agent runs `cdec check`. */
+  hook: boolean;
+  hook_file: string;
+  /** The git commit of the project now. "" outside git. */
+  head: string;
+  /** The newest snapshot does not have `head`. Until then it is the code of today. */
+  new_commit: boolean;
+  /** The rules or the locks changed after the newest snapshot. */
+  new_rules: boolean;
 }
 
 /** One recorded decision in `.cdec/history/`. `start` is where the journey
@@ -557,8 +682,13 @@ export type Journey = "greenfield" | "brownfield";
 export interface JourneyStatus {
   configured: boolean;
   config_dir: string;
+  /** The folder that holds `.cdec/`, or the folder that gets it. */
+  root: string;
   language: string | null;
   source: string | null;
+  scopes: ScopeRow[];
+  /** The folder that the Diagrams page reads now. */
+  diagrams_folder: string;
   journey: Journey | "";
   reference: boolean;
   /** Rules that are on. */
@@ -707,8 +837,30 @@ export const api = {
     return jsonFetch(`/api/projects/${projectId}/journey`);
   },
   /** `cdec init` for the open project. */
-  journeyInit(projectId: string, journey: Journey): Promise<JourneyStatus> {
-    return postJson(`/api/projects/${projectId}/journey/init`, { journey });
+  journeyInit(projectId: string, journey: Journey, source = ""): Promise<JourneyStatus> {
+    return postJson(`/api/projects/${projectId}/journey/init`, { journey, source });
+  },
+  /** Set the folder of one step. An empty folder: the step reads the default. */
+  setScope(projectId: string, step: string, folder: string): Promise<JourneyStatus> {
+    return postJson(`/api/projects/${projectId}/scope`, { step, folder }, "PUT");
+  },
+  /** The proposals that wait for a review. Reads the folder only. */
+  pendingProposals(projectId: string): Promise<PendingProposal[]> {
+    return jsonFetch(`/api/projects/${projectId}/proposals`);
+  },
+  /** `accepted` makes the proposal the goal. Both decisions end the wait. */
+  reviewProposal(
+    projectId: string,
+    name: string,
+    decision: "accepted" | "dismissed",
+    title = "",
+    note = "",
+  ): Promise<void> {
+    return voidFetch(`/api/projects/${projectId}/proposals/${encodeURIComponent(name)}/review`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ decision, title, note }),
+    });
   },
   ruleGallery(): Promise<RuleGallery> {
     return jsonFetch("/api/rule-starters");
@@ -840,16 +992,74 @@ export const api = {
   ): Promise<{ allowed: number; refused: { key: string; reason: string }[]; unknown: string[] }> {
     return postJson(`/api/projects/${projectId}/exceptions`, { keys, reason });
   },
+  snapshots(projectId: string): Promise<SnapshotInfo[]> {
+    return jsonFetch(`/api/projects/${projectId}/snapshots`);
+  },
+  /** Parse the code and keep the model. `created` is false when a snapshot
+   *  with the same fingerprint is in the collection already. */
+  takeSnapshot(
+    projectId: string,
+    name = "",
+  ): Promise<{ snapshot: SnapshotInfo; created: boolean; converged: string }> {
+    return postJson(`/api/projects/${projectId}/snapshots`, { name });
+  },
+  renameSnapshot(projectId: string, id: string, name: string): Promise<SnapshotInfo> {
+    return postJson(`/api/projects/${projectId}/snapshots/${encodeURIComponent(id)}`, { name }, "PATCH");
+  },
+  deleteSnapshot(projectId: string, id: string): Promise<void> {
+    return voidFetch(`/api/projects/${projectId}/snapshots/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+  /** `.cdec/history/`, oldest first. */
   history(projectId: string): Promise<HistoryEntry[]> {
     return jsonFetch(`/api/projects/${projectId}/history`);
   },
-  recordCheckpoint(projectId: string, title: string, note: string): Promise<HistoryEntry> {
-    return postJson(`/api/projects/${projectId}/history`, { title, note });
+  timeline(projectId: string): Promise<TimelineInfo> {
+    return jsonFetch(`/api/projects/${projectId}/timeline`);
   },
-  /** The model of one history entry as a diagram, with the diff colours of the
-   *  change from `against` when that is given. */
-  historyFrame(projectId: string, entry: string, against: string): Promise<XmiInfo> {
-    return postJson(`/api/projects/${projectId}/history/frame`, { entry, against });
+  /** Start the Timeline at one snapshot. "" starts it at the oldest. */
+  setEpoch(projectId: string, snapshot: string): Promise<TimelineInfo> {
+    return postJson(`/api/projects/${projectId}/timeline/epoch`, { snapshot }, "PUT");
+  },
+  /** Move the start or the end of a plan, or rename it. "" removes an end;
+   *  undefined keeps it. */
+  changePlan(
+    projectId: string,
+    name: string,
+    change: { base?: string; merged?: string; title?: string },
+  ): Promise<TimelineInfo> {
+    return postJson(`/api/projects/${projectId}/plan`, { name, ...change }, "PATCH");
+  },
+  /** Save the model of a plan. No `name` adds a new plan. Returns its name. */
+  savePlan(
+    projectId: string,
+    plan: { name?: string; title?: string; base?: string; model: ProjectDraft },
+  ): Promise<{ name: string }> {
+    return postJson(`/api/projects/${projectId}/plans`, plan);
+  },
+  deletePlan(projectId: string, name: string): Promise<TimelineInfo> {
+    return jsonFetch(`/api/projects/${projectId}/plan?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+  },
+  /** Go back to a snapshot: the snapshots after it go. */
+  rollback(projectId: string, snapshot: string, reference: boolean): Promise<TimelineInfo> {
+    return postJson(`/api/projects/${projectId}/timeline/rollback`, { snapshot, reference });
+  },
+  /** Delete every snapshot (and on request every plan and the decision log),
+   *  then take a snapshot of the code. */
+  restartTimeline(projectId: string, options: { plans: boolean; log: boolean }): Promise<TimelineInfo> {
+    return postJson(`/api/projects/${projectId}/timeline/restart`, options);
+  },
+  /** Make the plan the goal, add the rule `locked-plan`, and (with `hook`)
+   *  put the Stop hook of the coding agent in place. */
+  lockPlan(projectId: string, name: string, hook: boolean): Promise<TimelineInfo> {
+    return postJson(`/api/projects/${projectId}/plan/lock`, { name, hook });
+  },
+  unlockPlan(projectId: string, name: string): Promise<TimelineInfo> {
+    return postJson(`/api/projects/${projectId}/plan/unlock`, { name });
+  },
+  setAgentHook(projectId: string, on: boolean): Promise<TimelineInfo> {
+    return postJson(`/api/projects/${projectId}/agent-hook`, { on }, "PUT");
   },
   registerProject(path: string, lang: Lang): Promise<ProjectInfo> {
     return jsonFetch("/api/projects", {
@@ -971,10 +1181,16 @@ export const api = {
     const all = await api.listProjects();
     return all.find((p) => p.id === projectId) ?? null;
   },
-  async editFromXmi(file: File | Blob, filename = "diagram.xmi"): Promise<ProjectDraft> {
+  /** `design`: the draft is a new design that starts from the uploaded model. */
+  async editFromXmi(
+    file: File | Blob,
+    filename = "diagram.xmi",
+    design = false,
+  ): Promise<ProjectDraft> {
     const fd = new FormData();
     fd.append("file", file, filename);
-    const res = await fetch("/api/edit/from-xmi", { method: "POST", body: fd });
+    const url = design ? "/api/edit/from-xmi?design=true" : "/api/edit/from-xmi";
+    const res = await fetch(url, { method: "POST", body: fd });
     if (!res.ok) {
       throw await httpError(res);
     }

@@ -18,7 +18,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from code_constraints.core.model import Project
+from code_constraints.core.model import Project, RuleAnnotation
 from code_constraints.enforce.model import Finding
 from code_constraints.python.rules_extract import ImportMap, build_import_map, extract_rules
 
@@ -94,6 +94,7 @@ def _analyze_class(
         if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         frules = _rule_map(member.decorator_list, im)
+        noinst_allow: set[str] | None
         if CTOR_RULE in frules:
             noinst_allow = _allow_set(frules[CTOR_RULE])
         else:
@@ -186,11 +187,11 @@ def _factory_index(project: Project) -> dict[str, set[str]]:
     return idx
 
 
-def _rule_map(decorator_list, im: ImportMap) -> dict[str, object]:
+def _rule_map(decorator_list: list[ast.expr], im: ImportMap) -> dict[str, RuleAnnotation]:
     return {r.name: r for r in extract_rules(decorator_list, im)}
 
 
-def _allow_set(rule) -> set[str]:
+def _allow_set(rule: RuleAnnotation | None) -> set[str]:
     if rule is None:
         return set()
     return _str_list(rule.kwargs.get("allow", ""))
@@ -211,7 +212,7 @@ def _str_list(source_text: str) -> set[str]:
     return {str(value)}
 
 
-def _constructions(func) -> list[tuple[str, int]]:
+def _constructions(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
     for stmt in func.body:
         for node in ast.walk(stmt):
@@ -230,7 +231,7 @@ def _callee_name(func: ast.expr) -> str | None:
     return None
 
 
-def _self_assignments(func) -> list[tuple[str, int]]:
+def _self_assignments(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
     for stmt in func.body:
         for node in ast.walk(stmt):

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Optional
 
 # Directories never worth walking for language detection.
 IGNORE_DIRS = frozenset(
@@ -48,7 +47,7 @@ EXT_TO_LANG = {
 _PRIORITY = ("python", "csharp", "typescript", "odin", "lua", "julia")
 
 
-def detect_language(root: Path, max_files: Optional[int] = None) -> Optional[str]:
+def detect_language(root: Path, max_files: int | None = None) -> str | None:
     """Return the detected language for the tree at `root`, or None.
 
     `max_files` stops the walk after that many files and answers from the

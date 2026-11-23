@@ -24,9 +24,9 @@ is an absolute statement about the current source, not a drift signal.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
 
 from code_constraints.lock.model import (
     LOCK_RULE,
@@ -319,8 +319,8 @@ def update_locks(
     for name, entry in list(out.items()):
         if only and not match_any_glob(name, only):
             continue
-        target = by_name.get(name)
-        if target is not None and is_locked_target(target, opts.patterns):
+        current = by_name.get(name)
+        if current is not None and is_locked_target(current, opts.patterns):
             continue
         # The element is gone or its tag was deleted. Dropping the ledger entry
         # is privileged: an unforced run leaves it in place so `cdec check` keeps
@@ -361,8 +361,7 @@ def _entry_for(
 
 def _changed_message(name: str, entry: LockEntry, target: LockTarget) -> str:
     lines = [
-        f"'{name}' is a frozen {entry.kind or target.kind} and its implementation "
-        f"changed.",
+        f"'{name}' is a frozen {entry.kind or target.kind} and its implementation changed.",
     ]
     if entry.reason:
         lines.append(f"Lock reason: {entry.reason}")
@@ -389,7 +388,7 @@ def _default_owner() -> str:
     return ""
 
 
-def iter_locked(targets: Iterable[LockTarget], patterns: Sequence[str]):
+def iter_locked(targets: Iterable[LockTarget], patterns: Sequence[str]) -> Iterator[LockTarget]:
     for target in targets:
         if is_locked_target(target, patterns):
             yield target

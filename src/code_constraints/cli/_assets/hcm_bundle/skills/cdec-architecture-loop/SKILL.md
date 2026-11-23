@@ -39,14 +39,18 @@ If `cdec` is not on `PATH`, use `python -m code_constraints.cli <command>`.
 
 ## Start the viewer
 
-`cdec propose` uses a viewer that runs on port 8765. If no viewer runs, `cdec propose`
-starts one itself and does not return. That blocks your shell.
+`cdec propose` saves the model in `.cdec/proposals/`. The project in `cdec ui` then tells the
+reviewer that a proposal waits. No viewer has to run.
 
-- Start the viewer as a background process before the first push: `cdec ui --no-browser`.
-- Then each `cdec propose` returns immediately and prints the URL.
+- To leave the proposal for a later review, run `cdec propose target.json --no-browser`. The
+  command returns immediately.
+- To show the proposal now, start the viewer as a background process before the first push:
+  `cdec ui --no-browser`. Then each `cdec propose` returns immediately and prints the URL.
+  Give the URL to the reviewer after the first push.
+- Without `--no-browser` and with no viewer, `cdec propose` starts a viewer and does not
+  return. That blocks your shell.
 - If you have the MCP tools, `cdec_propose` starts the viewer for you and returns the URL.
-
-Give the URL to the reviewer after the first push.
+  With `start_viewer=false` it only saves the proposal.
 
 ## Options of `cdec propose`
 
@@ -56,8 +60,8 @@ Give the URL to the reviewer after the first push.
 | `--against source` | The diff baseline is the current code. This is the default. |
 | `--against reference` | The diff baseline is `.cdec/reference.xmi`. |
 | `--against none` | The viewer shows the proposal alone. Use it for a new project. |
-| `--no-browser` | Push without a new browser tab. |
-| `--source DIR`, `--lang L` | Set the source tree and the language. The default comes from `.cdec/rules.yaml`. |
+| `--no-browser` | Open no browser tab and start no viewer. |
+| `--source DIR`, `--lang L` | Set the source tree and the language. The default comes from `.cdec/rules.yaml`: `scopes.proposals`, then `source`. |
 | `--port N` | Use a viewer on a different port. |
 
 How to read the diff: the proposal is the new side.
@@ -121,6 +125,58 @@ edit the result.
 Each field, with its permitted values, is in `./model-format.md`. Read it before you add a
 constraint tag with arguments to the model. The form of the arguments is exact.
 
+## The Timeline: snapshots and plans
+
+The Timeline of the web app shows how the architecture moves. Its main line is the
+snapshot collection in `.cdec/snapshots/`. Each proposal is a plan below the snapshot that
+it starts from (`base`). A plan that the code reached has a solid line to that snapshot
+(`merged`). A plan with `parent` is a revision of that plan: the person saved a changed
+model in the web app. The decision `revised` means that a newer revision replaced the plan.
+Work from the newest revision.
+
+```bash
+cdec timeline                                    # the snapshots, the plans, the lock, the hook
+cdec timeline --format json                      # the same as JSON
+cdec snapshot take "<step name>"                 # keep the model of the code now
+cdec design plan.json --from snapshot:<id>       # start a design from a snapshot
+cdec design plan.json --from proposal:<plan>     # start a design from a plan
+cdec plan set <plan> --base <snapshot id>        # the snapshot that the plan starts from
+cdec plan lock <plan> --title "<goal>" -m "<why>"   # ONLY after approval
+```
+
+- `cdec propose` makes a plan. The plan name is the file name in `.cdec/proposals/`, for
+  example `target.json`. After a review, the name is `reviewed/target.json`.
+- Take a snapshot before you start a plan, and after each step that works. A snapshot
+  needs no approval. A snapshot with no change writes nothing.
+- The newest snapshot is the code of today on the Timeline. When `new_commit` is true in
+  `cdec timeline --format json`, git has a commit that the newest snapshot does not have.
+  Take a snapshot after you commit.
+- A snapshot also records the rules in force (`rules`) and the approved lock digests
+  (`locks`). `new_rules` is true when they changed after the newest snapshot. Take a snapshot
+  after a rule or a lock change too, so the Timeline shows when it happened.
+- `cdec plan lock` is a stronger form of `cdec reference set`. The plan becomes the goal,
+  the rule `locked-plan` makes `cdec check` fail until the code matches the plan, and a
+  Stop hook runs `cdec check` before you end a turn. Lock a plan only when the reviewer
+  asks for it.
+- When the code matches the locked plan, `cdec snapshot take` ends the plan and removes
+  the rule `locked-plan`.
+- `cdec plan accept <plan>` and `cdec plan dismiss <plan>` record the decision of the
+  reviewer on a waiting plan. `accept` is the same as `cdec reference set`.
+
+| Command | MCP tool |
+| --- | --- |
+| `cdec timeline` | `cdec_timeline` |
+| `cdec snapshot take` | `cdec_snapshot_take` |
+| `cdec snapshot rename`, `delete`, `epoch` | `cdec_snapshot_edit` |
+| `cdec plan set` | `cdec_plan_edit` |
+| `cdec plan accept`, `cdec plan dismiss` | `cdec_plan_review` |
+| `cdec plan lock`, `cdec plan unlock` | `cdec_plan_lock`, `cdec_plan_unlock` |
+| `cdec plan delete` | `cdec_plan_delete` |
+| `cdec timeline rollback`, `cdec timeline restart` | `cdec_timeline_rollback`, `cdec_timeline_restart` |
+| `cdec agent-hook on`, `off` | `cdec_agent_hook` |
+
+`cdec_propose` returns the plan name in `plan`.
+
 ## After the lock
 
 - The gate is `cdec check`. Use the `cdec-gate` skill to read its report and to decide what
@@ -138,7 +194,7 @@ constraint tag with arguments to the model. The form of the arguments is exact.
 
 | Problem | Cause and solution |
 | --- | --- |
-| `cdec propose` does not return. | No viewer was in operation, so the command started one. Start `cdec ui --no-browser` in the background first. |
+| `cdec propose` does not return. | No viewer was in operation, so the command started one. Use `--no-browser`, or start `cdec ui --no-browser` in the background first. |
 | The tab does not refresh. | You changed `--source` or `--lang` between pushes. Use the same values. |
 | A new class has no edge to its base. | `bases` must name a class of the model, as the source writes the name. An unknown name shows as an external node. |
 | The viewer does not start on port 8000. | The default port is 8765. Do not use 8000. Some Windows machines reserve it. |

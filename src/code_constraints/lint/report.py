@@ -98,10 +98,12 @@ class Report:
         # Quote a key that is actually in this report, so the line can be copied
         # rather than adapted.
         return [
-            "# To accept any of these as known-and-allowed, quote its key:\n"
-            f"#   cdec exceptions allow {example} --reason \"why\"\n"
-            "# Or mark them in bulk: add [ALLOW] to a line of this report and\n"
-            "# apply it with `cdec exceptions patch --file <report>`."
+            (
+                "# To accept any of these as known-and-allowed, quote its key:\n"
+                f"#   cdec exceptions allow {example} --reason \"why\"\n"
+                "# Or mark them in bulk: add [ALLOW] to a line of this report and\n"
+                "# apply it with `cdec exceptions patch --file <report>`."
+            )
         ]
 
     def to_json(self) -> dict[str, Any]:

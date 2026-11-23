@@ -19,7 +19,6 @@ from typer.testing import CliRunner
 
 from code_constraints.cli.__main__ import app
 
-
 FIXTURE_SRC = Path(__file__).parent / "fixtures" / "python_demo"
 
 

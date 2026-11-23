@@ -25,11 +25,17 @@ by `cdec init --migrate`.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterable
+from typing import Any
 
-from code_constraints.core.rulesdoc import RULES_FILENAME, RulesFileError, load_document, write_sections
+from code_constraints.core.rulesdoc import (
+    RULES_FILENAME,
+    RulesFileError,
+    load_document,
+    write_sections,
+)
 from code_constraints.lock.model import LockEntry
 
 LOCKS_FILENAME = "locks.yaml"  # legacy standalone ledger
@@ -48,7 +54,7 @@ def load_locks(config_dir: Path) -> dict[str, LockEntry]:
     nothing is locked yet — which is not an error.
     """
     rules_file, legacy_file = _ledger_paths(config_dir)
-    items: list = []
+    items: list[Any] = []
     path = rules_file
     for candidate in (rules_file, legacy_file):
         if candidate is None or not candidate.is_file():
@@ -121,7 +127,7 @@ def _ledger_paths(config_dir: Path) -> tuple[Path, Path | None]:
 
 
 def now_stamp() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _entry_to_dict(e: LockEntry) -> dict[str, object]:

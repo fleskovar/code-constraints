@@ -25,6 +25,7 @@ Three semantics worth pinning down:
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 
 from code_constraints.core.model import Fragment, Lifeline, Message, Sequence, SourceLocation
 from code_constraints.core.tags import TagInstance
@@ -188,7 +189,7 @@ def _emit_call(
     )
 
 
-def _calls_post_order(node: ast.AST):
+def _calls_post_order(node: ast.AST) -> Iterator[ast.Call]:
     """Yield Call nodes inside `node` in inner-first (post-order) order."""
     for child in ast.iter_child_nodes(node):
         yield from _calls_post_order(child)
@@ -199,7 +200,7 @@ def _calls_post_order(node: ast.AST):
 def _safe_unparse(node: ast.AST) -> str:
     try:
         return ast.unparse(node)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a parser never fails on its input
         return ""
 
 
@@ -239,7 +240,7 @@ def _resolve_call(call: ast.Call, root: str) -> tuple[str, str, str]:
         return root, "module", f"{func.id}()"
     try:
         return root, "module", f"{ast.unparse(func)}()"
-    except Exception:
+    except Exception:  # noqa: BLE001 - a parser never fails on its input
         return root, "module", "call()"
 
 
@@ -249,9 +250,9 @@ def _receiver_name(node: ast.AST, root: str) -> str:
     if isinstance(node, ast.Attribute):
         try:
             return ast.unparse(node)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a parser never fails on its input
             return node.attr
     try:
         return ast.unparse(node)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a parser never fails on its input
         return "obj"

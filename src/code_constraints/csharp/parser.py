@@ -127,7 +127,7 @@ def _visit_namespace(
     name_node = node.child_by_field_name("name")
     name = _text(name_node, source) if name_node else "anon"
     qn = name if not parent_qn else f"{parent_qn}.{name}"
-    pkg = _ensure_package(project, qn, package_index)
+    _ensure_package(project, qn, package_index)
 
     body = node.child_by_field_name("body")
     if body is None:
@@ -416,8 +416,7 @@ def _xml_doc_for(node: Node, source: bytes) -> str | None:
         if not raw.startswith("///"):
             break
         content = raw[3:]
-        if content.startswith(" "):
-            content = content[1:]
+        content = content.removeprefix(" ")
         lines.insert(0, content)
         sib = sib.prev_sibling
     if not lines:

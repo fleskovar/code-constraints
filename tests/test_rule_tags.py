@@ -6,7 +6,7 @@ from pathlib import Path
 
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.graph_model import build_class_graph
-from code_constraints.core.model import DiffStatus, RuleAnnotation
+from code_constraints.core.model import DiffStatus
 from code_constraints.core.xmi_reader import read_project
 from code_constraints.core.xmi_writer import write_project
 from code_constraints.csharp import parse_project as parse_csharp

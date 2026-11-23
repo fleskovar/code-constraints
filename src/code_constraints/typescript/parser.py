@@ -13,6 +13,7 @@ classes inside the directory-derived package.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import tree_sitter_typescript
@@ -57,7 +58,7 @@ def parse_project(root: str | Path) -> Project:
     return project
 
 
-def _iter_ts_files(root_path: Path):
+def _iter_ts_files(root_path: Path) -> Iterator[Path]:
     for suf in _TS_SUFFIXES:
         for f in root_path.rglob(f"*{suf}"):
             if _should_skip(f):
@@ -298,9 +299,7 @@ def _bases(node: Node, source: bytes) -> list[str]:
     for child in node.named_children:
         if child.type == "class_heritage":
             for sub in child.named_children:
-                if sub.type == "extends_clause":
-                    out.extend(_clause_types(sub, source))
-                elif sub.type == "implements_clause":
+                if sub.type == "extends_clause" or sub.type == "implements_clause":
                     out.extend(_clause_types(sub, source))
         elif child.type in ("extends_clause", "extends_type_clause", "implements_clause"):
             out.extend(_clause_types(child, source))
@@ -326,14 +325,9 @@ def _ingest_member(node: Node, cls: Class, source: bytes) -> None:
     elif t in ("method_definition", "method_signature", "abstract_method_signature"):
         op = _operation_from_method(node, source)
         if op.name == "constructor":
-            # TS allows `constructor(public name: string)` parameter properties.
-            for p in op.parameters:
-                # A parameter property is a constructor parameter that carried
-                # an `accessibility_modifier` or `readonly` — encoded in the
-                # parsed parameter via the leading marker in its name. We
-                # capture this directly from the tree below.
-                pass
-            # Re-walk the formal parameters for parameter properties.
+            # TS allows `constructor(public name: string)` parameter properties:
+            # a constructor parameter with an `accessibility_modifier` or
+            # `readonly`. Walk the formal parameters of the tree for them.
             params_node = node.child_by_field_name("parameters")
             if params_node is not None:
                 for p in params_node.named_children:
@@ -576,8 +570,7 @@ def _jsdoc_for(node: Node, source: bytes) -> str | None:
         return None
     # Strip /** ... */ and per-line " * " prefixes.
     body = raw[3:]
-    if body.endswith("*/"):
-        body = body[:-2]
+    body = body.removesuffix("*/")
     lines = []
     for line in body.splitlines():
         stripped = line.strip()

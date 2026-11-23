@@ -11,13 +11,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 import re
 import shutil
+import subprocess
 import tempfile
 import uuid
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, cast
 
 import yaml
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -26,13 +29,13 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from git import Commit, GitCommandError, InvalidGitRepositoryError, Repo
 from git.exc import ODBError
+from lxml import etree
 from pydantic import BaseModel
 
-from code_constraints.lint.config import REFERENCE_FILENAME, RULES_FILENAME
-
+from code_constraints import proposals, snapshots
+from code_constraints import timeline as timeline_ops
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.editor_io import project_from_json, project_to_json
-from code_constraints.core.model import SUPPORTED_LANGUAGES
 from code_constraints.core.graph_model import (
     build_activity_change_list,
     build_activity_graph,
@@ -42,12 +45,33 @@ from code_constraints.core.graph_model import (
     build_sequence_change_list,
     build_sequence_graph,
 )
+from code_constraints.core.model import SUPPORTED_LANGUAGES
+
+if TYPE_CHECKING:
+    from starlette.datastructures import Headers
+    from starlette.types import Scope
+
+    from code_constraints.core.model import Project
+from code_constraints.core.provenance import (
+    as_design,
+    revision_info,
+    stamp_snapshot,
+    start_design,
+    summary,
+)
 from code_constraints.core.xmi_reader import read_project
 from code_constraints.core.xmi_writer import build_tree as build_xmi_tree
 from code_constraints.core.xmi_writer import write_project
+from code_constraints.lint.config import (
+    REFERENCE_FILENAME,
+    RULES_FILENAME,
+    SCOPE_STEPS,
+    ConfigError,
+    find_config_dir,
+    load_project_config,
+)
+from code_constraints.timeline import LOCK_RULE_ID  # noqa: F401 - the tests import it here
 from code_constraints.web import desktop, workspace
-
-from lxml import etree
 
 CACHE_ROOT = Path(".cdec_cache").resolve()
 
@@ -97,6 +121,11 @@ class ProposalInfo(BaseModel):
 
 
 class DiagramListing(BaseModel):
+    # What the model is (`ModelInfo` as a dict), and the line for a person.
+    info: dict[str, Any] | None = None
+    summary: str = ""
+    # The line of the model that a design starts from. Empty for a snapshot.
+    based_on: str = ""
     classes: bool
     packages: bool
     activities: list[str]
@@ -116,16 +145,16 @@ class GitInfo(BaseModel):
     rather than the whole repo.
     """
     is_git: bool
-    branch: Optional[str] = None
-    head_sha: Optional[str] = None
-    head_short: Optional[str] = None
-    head_subject: Optional[str] = None
-    parent_sha: Optional[str] = None
-    parent_short: Optional[str] = None
-    parent_subject: Optional[str] = None
-    is_dirty: Optional[bool] = None
-    repo_root: Optional[str] = None
-    subpath: Optional[str] = None
+    branch: str | None = None
+    head_sha: str | None = None
+    head_short: str | None = None
+    head_subject: str | None = None
+    parent_sha: str | None = None
+    parent_short: str | None = None
+    parent_subject: str | None = None
+    is_dirty: bool | None = None
+    repo_root: str | None = None
+    subpath: str | None = None
 
 
 # ---------- registry (in-memory; backed by per-project cache dirs on disk) ----------
@@ -165,7 +194,7 @@ class _Registry:
         self._proposals[project_id] = info
         return info
 
-    def proposal(self, project_id: str) -> Optional[ProposalInfo]:
+    def proposal(self, project_id: str) -> ProposalInfo | None:
         return self._proposals.get(project_id)
 
 
@@ -186,36 +215,40 @@ def _xmi_path(xmi_id: str) -> Path:
 _SUPPORTED_LANGS = SUPPORTED_LANGUAGES
 
 
-def _parse(lang: str, path: Path):
-    if lang == "python":
-        from code_constraints.python import parse_project
+def _parse(lang: str, path: Path) -> Project:
+    """The model of a source tree. Not stamped: a check run is not a document.
+    `_snapshot` is the parse that a page shows or keeps."""
+    from code_constraints.lint.pipeline import PipelineError, parse_source
 
-        return parse_project(path)
-    if lang == "csharp":
-        from code_constraints.csharp import parse_project
+    try:
+        return parse_source(path, lang)
+    except PipelineError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        return parse_project(path)
-    if lang == "typescript":
-        from code_constraints.typescript import parse_project
 
-        return parse_project(path)
-    if lang == "svelte":
-        from code_constraints.svelte import parse_project
+def _snapshot(lang: str, path: Path) -> Project:
+    return stamp_snapshot(_parse(lang, path))
 
-        return parse_project(path)
-    if lang == "odin":
-        from code_constraints.odin import parse_project
 
-        return parse_project(path)
-    if lang == "lua":
-        from code_constraints.lua import parse_project
+def _scope_dir(info: ProjectInfo, step: str) -> Path:
+    """The folder that one step reads for this project.
 
-        return parse_project(path)
-    if lang == "julia":
-        from code_constraints.julia import parse_project
-
-        return parse_project(path)
-    raise HTTPException(status_code=400, detail=f"unsupported language: {lang}")
+    The project root and every folder above the source tree follow `source:`
+    and `scopes:` in rules.yaml. A folder inside the tree, or another folder,
+    is the choice of the person who opened it, and it stays.
+    """
+    opened = Path(info.path)
+    rules_file = _find_rules_yaml(opened)
+    if rules_file is None:
+        return opened
+    try:
+        cfg = load_project_config(rules_file.parent)
+    except ConfigError:
+        return opened  # The project page names the fault.
+    here = opened.resolve()
+    if here == rules_file.parent.parent.resolve() or cfg.source.resolve().is_relative_to(here):
+        return cfg.source_for(step)
+    return opened
 
 
 # ---------- endpoints ----------
@@ -227,7 +260,7 @@ def register_project(body: ProjectRegistration) -> ProjectInfo:
         raise HTTPException(status_code=400, detail=f"not a directory: {p}")
     if body.lang not in _SUPPORTED_LANGS:
         raise HTTPException(status_code=400, detail=f"unsupported language: {body.lang}")
-    project_id = hashlib.sha1(f"{p}|{body.lang}".encode("utf-8")).hexdigest()[:12]
+    project_id = hashlib.sha1(f"{p}|{body.lang}".encode()).hexdigest()[:12]
     info = ProjectInfo(id=project_id, path=str(p), lang=body.lang)
     _registry.register(info)
     return info
@@ -245,7 +278,7 @@ _DETECT_MAX_FILES = 20_000
 
 
 class DetectedLanguage(BaseModel):
-    lang: Optional[str] = None
+    lang: str | None = None
     is_dir: bool
 
 
@@ -259,12 +292,12 @@ class WorkspaceViewMeta(BaseModel):
 class WorkspaceView(WorkspaceViewMeta):
     """`state` is the canvas state. Only the frontend reads it."""
 
-    state: Optional[dict[str, Any]] = None
+    state: dict[str, Any] | None = None
 
 
 class WorkspaceViewUpdate(BaseModel):
-    name: Optional[str] = None
-    state: Optional[dict[str, Any]] = None
+    name: str | None = None
+    state: dict[str, Any] | None = None
 
 
 class RecentPath(BaseModel):
@@ -298,6 +331,11 @@ def detect_project_language(path: str) -> DetectedLanguage:
     p = Path(path).expanduser()
     if not path.strip() or not p.is_dir():
         return DetectedLanguage(lang=None, is_dir=False)
+    # A project root says its language. The files there can be another language.
+    try:
+        return DetectedLanguage(lang=load_project_config(p / ".cdec").language, is_dir=True)
+    except ConfigError:
+        pass
     return DetectedLanguage(lang=detect_language(p, max_files=_DETECT_MAX_FILES), is_dir=True)
 
 
@@ -337,7 +375,7 @@ def workspace_list_views(project_id: str) -> list[WorkspaceViewMeta]:
 
 
 @app.post("/api/projects/{project_id}/workspace/views", response_model=WorkspaceView)
-def workspace_create_view(project_id: str, body: Optional[WorkspaceViewUpdate] = None) -> WorkspaceView:
+def workspace_create_view(project_id: str, body: WorkspaceViewUpdate | None = None) -> WorkspaceView:
     """Create a view. Without a name it is the next `Untitled N`."""
     info = _registry.project(project_id)
     view = _workspace_call(workspace.create_view, info.id, body.name if body else None)
@@ -376,7 +414,7 @@ class LayerDependencies(BaseModel):
     when no such rule (or no `.cdec/`) is found."""
 
     allow: dict[str, list[str]]
-    source: Optional[str] = None
+    source: str | None = None
 
 
 class ViewListing(BaseModel):
@@ -403,20 +441,10 @@ def _find_cdec_dir(root: Path) -> Path:
     """
     if not root.is_dir():
         raise HTTPException(status_code=400, detail="project has no filesystem path")
-    current = root.resolve()
-    while True:
-        candidate = current / ".cdec"
-        if candidate.is_dir():
-            return candidate
-        if (current / ".git").exists():
-            break
-        if current.parent == current:
-            break
-        current = current.parent
-    return root.resolve() / ".cdec"
+    return find_config_dir(root)
 
 
-def _find_rules_yaml(root: Path) -> Optional[Path]:
+def _find_rules_yaml(root: Path) -> Path | None:
     """Locate `.cdec/rules.yaml` at `root` or walk up to an ancestor that has it
     (stopping at a `.git` boundary or the filesystem root)."""
     if not root.is_dir():
@@ -464,14 +492,14 @@ def list_views(project_id: str) -> list[ViewListing]:
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
             name = data.get("name") or f.stem
-        except Exception:
+        except (OSError, ValueError, AttributeError):  # unreadable, not JSON, not an object
             name = f.stem
         results.append(ViewListing(name=name, filename=f.name))
     return results
 
 
 @app.get("/api/projects/{project_id}/views/{filename}")
-def get_view(project_id: str, filename: str) -> dict:
+def get_view(project_id: str, filename: str) -> dict[str, Any]:
     """Return the raw JSON of a named view file."""
     if not _safe_view_filename(filename):
         raise HTTPException(status_code=400, detail=f"invalid filename: {filename!r}")
@@ -480,7 +508,7 @@ def get_view(project_id: str, filename: str) -> dict:
     path = cdec_dir / "views" / filename
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"view not found: {filename!r}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
 
 
 @app.put("/api/projects/{project_id}/views/{filename}", status_code=204)
@@ -570,16 +598,26 @@ async def set_reference(
             detail="this diagram is a comparison of two models. Show one model with "
             "nothing to compare, then set it as the reference.",
         )
-    cdec_dir = _find_cdec_dir(Path(info.path))
-    cdec_dir.mkdir(parents=True, exist_ok=True)
-    ref_path = cdec_dir / REFERENCE_FILENAME
-    ref_path.write_bytes(body)
-    if (cdec_dir / RULES_FILENAME).is_file():
-        from code_constraints import journal
+    return ReferenceResult(path=str(_write_reference(info, model, kind, title, note)))
 
-        default_title = "New goal" if kind == "goal" else "Reference re-snapshotted"
-        journal.record_reference(cdec_dir, kind, title or default_title, ref_path, note=note)
-    return ReferenceResult(path=str(ref_path))
+
+def _write_reference(info: ProjectInfo, model: Any, kind: str, title: str, note: str) -> Path:
+    """Make `model` the reference. A configured project records it in the history."""
+    return timeline_ops.write_reference(
+        _find_cdec_dir(Path(info.path)), model, kind, title, note, _scope_dir(info, "proposals")
+    )
+
+
+def _timeline_call(fn: Callable[[], Any]) -> Any:
+    """Run an edit of `timeline.py`, with its errors as HTTP errors."""
+    try:
+        return fn()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+    except timeline_ops.Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/projects/{project_id}/proposal", response_model=ProposalInfo)
@@ -621,14 +659,14 @@ async def push_proposal(
         ) from exc
 
     if against == "source":
-        source_dir = Path(info.path)
+        source_dir = _scope_dir(info, "proposals")
         if not source_dir.is_dir():
             raise HTTPException(
                 status_code=400,
                 detail=f"project path is not a directory: {info.path} "
                 "(use against=none for synthetic projects)",
             )
-        baseline = _parse(info.lang, source_dir)
+        baseline = _snapshot(info.lang, source_dir)
     elif against == "reference":
         ref_path = _find_cdec_dir(Path(info.path)) / REFERENCE_FILENAME
         if not ref_path.is_file():
@@ -641,6 +679,10 @@ async def push_proposal(
             status_code=400, detail=f"against must be source|reference|none, got {against!r}"
         )
 
+    # A proposal is a design. `cdec propose` without a server does the same.
+    proposal_proj.info = as_design(
+        proposal_proj.info, base=baseline.info if baseline is not None else None
+    )
     if baseline is not None:
         try:
             annotated = diff_projects(baseline, proposal_proj)
@@ -668,7 +710,7 @@ def latest_proposal(project_id: str) -> ProposalInfo:
 
 
 @app.get("/api/projects/{project_id}/reference-model")
-def reference_model(project_id: str) -> dict:
+def reference_model(project_id: str) -> dict[str, Any]:
     """The project's `.cdec/reference.xmi` as editor-JSON. Used by the editor's
     "Compare vs reference" mode to load a baseline without a file upload."""
     info = _registry.project(project_id)
@@ -687,7 +729,7 @@ def reference_model(project_id: str) -> dict:
 @app.post("/api/projects/{project_id}/parse", response_model=XmiInfo)
 def parse_project_endpoint(project_id: str) -> XmiInfo:
     info = _registry.project(project_id)
-    proj = _parse(info.lang, Path(info.path))
+    proj = _snapshot(info.lang, _scope_dir(info, "diagrams"))
     xmi_id = uuid.uuid4().hex[:12]
     write_project(proj, _project_cache(project_id) / f"{xmi_id}.xmi")
     xmi_info = XmiInfo(id=xmi_id, project_id=project_id)
@@ -695,7 +737,7 @@ def parse_project_endpoint(project_id: str) -> XmiInfo:
     return xmi_info
 
 
-def _commit_subject(commit: Optional[Commit]) -> Optional[str]:
+def _commit_subject(commit: Commit | None) -> str | None:
     """First line of a commit message, or None when the object is unavailable.
 
     A shallow clone knows HEAD's parent *hash* but does not have its object —
@@ -710,6 +752,8 @@ def _commit_subject(commit: Optional[Commit]) -> Optional[str]:
         message = commit.message
     except (ValueError, ODBError):
         return None
+    if isinstance(message, bytes):  # GitPython keeps a message it cannot decode as bytes
+        message = message.decode("utf-8", "replace")
     return message.splitlines()[0] if message else None
 
 
@@ -729,14 +773,17 @@ def git_info(project_id: str) -> GitInfo:
     except InvalidGitRepositoryError:
         return GitInfo(is_git=False)
 
-    branch: Optional[str] = None
+    branch: str | None = None
     try:
         branch = repo.active_branch.name
     except TypeError:
         # Detached HEAD — not on a branch.
         branch = None
 
-    head = repo.head.commit
+    try:
+        head = repo.head.commit
+    except ValueError:  # `git init` with no commit yet: HEAD names no object.
+        return GitInfo(is_git=True, branch=branch)
     parent = head.parents[0] if head.parents else None
     repo_root = Path(repo.working_tree_dir).resolve() if repo.working_tree_dir else None
     project_path = Path(info.path).resolve()
@@ -775,7 +822,7 @@ def list_refs(project_id: str) -> list[str]:
     # also the last 10 commit hashes for convenience
     try:
         refs.extend(c.hexsha[:10] for c in list(repo.iter_commits(max_count=10)))
-    except GitCommandError:
+    except (GitCommandError, ValueError):  # ValueError: no commit yet.
         pass
     # dedupe preserving order
     seen: set[str] = set()
@@ -805,6 +852,7 @@ def diff_endpoint(project_id: str, body: DiffRequest) -> XmiInfo:
         new_t = new_dir / body.subpath if body.subpath else new_dir
         old_proj = _parse_or_empty(info.lang, old_t)
         new_proj = _parse_or_empty(info.lang, new_t)
+        new_proj.info = revision_info(repo, body.new_ref, body.subpath)
         annotated = diff_projects(old_proj, new_proj)
         xmi_id = uuid.uuid4().hex[:12]
         write_project(annotated, _project_cache(project_id) / f"{xmi_id}.xmi")
@@ -849,7 +897,7 @@ async def diff_source_vs_xmi(
             raise HTTPException(
                 status_code=400, detail=f"could not parse reference XMI: {exc}"
             ) from exc
-        new_proj = _parse(lang, source_dir)
+        new_proj = _snapshot(lang, source_dir)
         try:
             annotated = diff_projects(old_proj, new_proj)
         except ValueError as exc:
@@ -923,7 +971,7 @@ async def diff_xmi_files(
     return xmi_info
 
 
-def _parse_or_empty(lang: str, path: Path):
+def _parse_or_empty(lang: str, path: Path) -> Project:
     """Parse `path` if it exists; otherwise return an empty Project.
 
     Used for git diffs where one side may not contain the requested subpath
@@ -977,7 +1025,8 @@ def node_desktop_action(
     if cls.location is None:
         raise HTTPException(status_code=400, detail=f"no source file is recorded for {cls.name}")
     try:
-        path = desktop.resolve_source_file(Path(info.path), cls.location.file)
+        # The model records a file relative to the folder that was parsed.
+        path = desktop.resolve_source_file(_scope_dir(info, "diagrams"), cls.location.file)
         if action == "reveal":
             desktop.reveal(path)
         else:
@@ -991,6 +1040,9 @@ def node_desktop_action(
 def list_diagrams(xmi_id: str) -> DiagramListing:
     proj = read_project(_xmi_path(xmi_id))
     return DiagramListing(
+        info=asdict(proj.info) if proj.info else None,
+        summary=summary(proj.info),
+        based_on=summary(proj.info.based_on) if proj.info and proj.info.based_on else "",
         classes=bool(list(proj.iter_classes())),
         packages=bool(proj.packages),
         activities=[a.name for a in proj.activities],
@@ -999,7 +1051,7 @@ def list_diagrams(xmi_id: str) -> DiagramListing:
 
 
 @app.get("/api/xmi/{xmi_id}/model")
-def xmi_model(xmi_id: str, diagram: str = "class", name: Optional[str] = None) -> dict:
+def xmi_model(xmi_id: str, diagram: str = "class", name: str | None = None) -> dict[str, Any]:
     """JSON graph payload (nodes + edges) for an interactive canvas.
 
     Supported diagrams: class, package, activity, sequence.
@@ -1030,7 +1082,7 @@ def xmi_model(xmi_id: str, diagram: str = "class", name: Optional[str] = None) -
 
 
 @app.get("/api/xmi/{xmi_id}/changes")
-def xmi_changes(xmi_id: str, kind: str = "class") -> list[dict]:
+def xmi_changes(xmi_id: str, kind: str = "class") -> list[dict[str, Any]]:
     """Ordered change list for the diff walkthrough.
 
     `kind=class` (default) → one entry per affected class.
@@ -1060,12 +1112,15 @@ def xmi_source(xmi_id: str) -> FileResponse:
 # ---------- editor bridge: pure XMI <-> JSON converters, no on-disk state ----------
 
 @app.post("/api/edit/from-xmi")
-async def edit_from_xmi(file: UploadFile = File(...)) -> dict:
+async def edit_from_xmi(file: UploadFile = File(...), design: bool = False) -> dict[str, Any]:
     """Parse an uploaded XMI file and return its Project as JSON.
 
     Stateless: the file isn't stored, no registry entry. The editor uses this
     both to open a downloaded .xmi and to bootstrap "Edit this parsed diagram"
     by re-uploading the XMI it just fetched from /api/xmi/{id}/source.
+
+    With `design`, the draft is a new design that starts from the uploaded
+    model: an edited diagram is a plan, not a snapshot of the code.
     """
     body = await file.read()
     if not body:
@@ -1084,13 +1139,15 @@ async def edit_from_xmi(file: UploadFile = File(...)) -> dict:
             raise HTTPException(
                 status_code=400, detail=f"could not parse XMI: {exc}"
             ) from exc
+        if design:
+            proj.info = start_design(proj.info)
         return project_to_json(proj)
     finally:
         tmp.unlink(missing_ok=True)
 
 
 @app.post("/api/edit/model")
-async def edit_model(request: Request, diagram: str = "class") -> dict:
+async def edit_model(request: Request, diagram: str = "class") -> dict[str, Any]:
     """Build the SvelteFlow graph for an in-progress editor draft.
 
     Takes the same JSON Project payload as `/api/edit/to-xmi`, runs it through
@@ -1123,7 +1180,7 @@ async def edit_model(request: Request, diagram: str = "class") -> dict:
 
 
 @app.post("/api/edit/diff-model")
-async def edit_diff_model(request: Request, diagram: str = "class") -> dict:
+async def edit_diff_model(request: Request, diagram: str = "class") -> dict[str, Any]:
     """Build the SvelteFlow graph for an editor draft diffed against a baseline.
 
     Body: `{"old": <ProjectJSON>, "new": <ProjectJSON>}`. The result is the
@@ -1249,14 +1306,28 @@ class HistoryEntry(BaseModel):
     distance: dict[str, int] = {}
 
 
+class ScopeRow(BaseModel):
+    """The folder of one step. `step` is `source` for the default of every step."""
+
+    step: str
+    folder: str
+    # False: the step has no folder of its own and reads `source`.
+    own: bool
+
+
 class JourneyStatus(BaseModel):
     """What the guide needs to decide which step is next. Read from the files
     only: no parse and no check, so the page opens at once."""
 
     configured: bool
     config_dir: str
-    language: Optional[str] = None
-    source: Optional[str] = None
+    # The folder that holds `.cdec/`, or the folder that gets it.
+    root: str = ""
+    language: str | None = None
+    source: str | None = None
+    scopes: list[ScopeRow] = []
+    # The folder that the Diagrams page reads now.
+    diagrams_folder: str = ""
     journey: str = ""
     reference: bool = False
     rules: int = 0
@@ -1266,7 +1337,7 @@ class JourneyStatus(BaseModel):
     history: int = 0
     goals: int = 0
     checkpoints: int = 0
-    goal: Optional[HistoryEntry] = None
+    goal: HistoryEntry | None = None
     # The types of the rules that are on, e.g. `tag-conformance`.
     rule_types: list[str] = []
     # The shim file of the language, and True when the project has it.
@@ -1279,13 +1350,27 @@ class JourneyStatus(BaseModel):
 
 class JourneyInit(BaseModel):
     journey: str  # greenfield | brownfield
+    # The source tree. Empty: the folder that is open.
+    source: str = ""
+
+
+class ScopeChange(BaseModel):
+    step: str  # `source`, or one of SCOPE_STEPS
+    # Empty: the step reads `source` again.
+    folder: str = ""
+
+
+class ProposalDecision(BaseModel):
+    decision: str  # accepted | dismissed
+    title: str = ""
+    note: str = ""
 
 
 class RuleDraft(BaseModel):
     """A rule entry as YAML text (`yaml`) or as a mapping (`entry`)."""
 
-    yaml: Optional[str] = None
-    entry: Optional[dict[str, Any]] = None
+    yaml: str | None = None
+    entry: dict[str, Any] | None = None
     accept_existing: bool = False
     # A preview of a changed rule: the id of the rule that the draft replaces,
     # so its own id is not "taken".
@@ -1306,11 +1391,6 @@ class CheckpointRequest(BaseModel):
     note: str = ""
 
 
-class FrameRequest(BaseModel):
-    entry: str
-    against: str = ""
-
-
 def _configured_dir(info: ProjectInfo) -> Path:
     """The `.cdec/` folder of a project that has a `rules.yaml`, or 409."""
     rules_file = _find_rules_yaml(Path(info.path))
@@ -1323,14 +1403,7 @@ def _configured_dir(info: ProjectInfo) -> Path:
 
 
 def _rules_editable(cfg_dir: Path) -> bool:
-    """True when the rules are in `rules.yaml`. The tool never writes into
-    `.cdec/rules/`."""
-    from code_constraints.lint.config import ConfigError, available_rule_files
-
-    try:
-        return available_rule_files(cfg_dir) in ([], [cfg_dir / RULES_FILENAME])
-    except ConfigError:
-        return False
+    return timeline_ops.rules_editable(cfg_dir)
 
 
 def _draft_entry(draft: Any) -> dict[str, Any]:
@@ -1338,7 +1411,7 @@ def _draft_entry(draft: Any) -> dict[str, Any]:
     one mapping."""
     if not isinstance(draft, str):
         if draft.entry is not None:
-            return draft.entry
+            return cast(dict[str, Any], draft.entry)
         draft = draft.yaml or ""
     text = draft
     try:
@@ -1387,16 +1460,36 @@ def journey_status(project_id: str) -> JourneyStatus:
     from code_constraints.core.rulesdoc import RulesFileError, load_document
 
     info = _registry.project(project_id)
-    rules_file = _find_rules_yaml(Path(info.path)) if Path(info.path).is_dir() else None
+    opened = Path(info.path)
+    rules_file = _find_rules_yaml(opened) if opened.is_dir() else None
     if rules_file is None:
-        return JourneyStatus(configured=False, config_dir="")
+        return JourneyStatus(
+            configured=False,
+            config_dir="",
+            root=str(_init_root(opened)) if opened.is_dir() else "",
+            diagrams_folder=str(opened),
+        )
     cfg_dir = rules_file.parent
-    out = JourneyStatus(configured=True, config_dir=str(cfg_dir))
+    root = cfg_dir.parent.resolve()
+    out = JourneyStatus(configured=True, config_dir=str(cfg_dir), root=str(root))
     try:
         document = load_document(rules_file)
-    except RulesFileError as exc:
+        cfg = load_project_config(cfg_dir)
+    except (RulesFileError, ConfigError) as exc:
         out.error = str(exc)
         return out
+    out.diagrams_folder = _relative_folder(root, _scope_dir(info, "diagrams"))
+    out.scopes = [
+        ScopeRow(step="source", folder=_relative_folder(root, cfg.source), own=True),
+        *(
+            ScopeRow(
+                step=step,
+                folder=_relative_folder(root, cfg.source_for(step)),
+                own=step in cfg.scopes,
+            )
+            for step in SCOPE_STEPS
+        ),
+    ]
     history = journal.entries(cfg_dir)
     goal = journal.open_goal(history)
     out.language = document.get("language")
@@ -1424,6 +1517,58 @@ def journey_status(project_id: str) -> JourneyStatus:
     return out
 
 
+def _init_root(source: Path) -> Path:
+    """The folder that gets `.cdec/`: the root of the git repository when there
+    is one, where `cdec check` looks for it."""
+    source = source.resolve()
+    return next((p for p in (source, *source.parents) if (p / ".git").exists()), source)
+
+
+def _relative_folder(root: Path, folder: Path) -> str:
+    """A folder as rules.yaml writes it: relative to the project root."""
+    try:
+        return folder.resolve().relative_to(root).as_posix()
+    except ValueError:
+        return str(folder)  # `source: ../other`, written by hand.
+
+
+def _project_folder(root: Path, value: str) -> Path:
+    """A folder that a request names. It must be in the project."""
+    folder = (root / Path(value).expanduser()).resolve()
+    if not folder.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {folder}")
+    if not folder.is_relative_to(root):
+        raise HTTPException(status_code=400, detail=f"the folder is outside the project: {folder}")
+    return folder
+
+
+@app.put("/api/projects/{project_id}/scope", response_model=JourneyStatus)
+def scope_set(project_id: str, body: ScopeChange, request: Request) -> JourneyStatus:
+    """Set the folder of one step in rules.yaml: `source:`, or one entry of
+    `scopes:`. An empty folder gives the step back to `source:`."""
+    from code_constraints.core.rulesdoc import load_document, set_setting
+
+    _require_local(request)
+    cfg_dir = _configured_dir(_registry.project(project_id))
+    root = cfg_dir.parent.resolve()
+    rules_file = cfg_dir / RULES_FILENAME
+    if body.step not in ("source", *SCOPE_STEPS):
+        raise HTTPException(status_code=400, detail=f"unknown step: {body.step}")
+    if body.step == "source" and not body.folder.strip():
+        raise HTTPException(status_code=400, detail="choose the source folder")
+    folder = (
+        _relative_folder(root, _project_folder(root, body.folder)) if body.folder.strip() else ""
+    )
+    if body.step == "source":
+        _journey_call(lambda: set_setting(rules_file, "source", folder))
+    else:
+        scopes = dict(_journey_call(lambda: load_document(rules_file)).get("scopes") or {})
+        scopes[body.step] = folder
+        kept = {s: scopes[s] for s in SCOPE_STEPS if scopes.get(s)}
+        _journey_call(lambda: set_setting(rules_file, "scopes", kept or None))
+    return journey_status(project_id)
+
+
 @app.post("/api/projects/{project_id}/journey/init", response_model=JourneyStatus)
 def journey_init(project_id: str, body: JourneyInit, request: Request) -> JourneyStatus:
     """`cdec init` for the open project: `.cdec/rules.yaml`, the reference
@@ -1437,12 +1582,13 @@ def journey_init(project_id: str, body: JourneyInit, request: Request) -> Journe
     info = _registry.project(project_id)
     if body.journey not in ("greenfield", "brownfield"):
         raise HTTPException(status_code=400, detail="journey must be greenfield or brownfield")
-    source = Path(info.path)
-    if not source.is_dir():
+    opened = Path(info.path)
+    if not opened.is_dir():
         raise HTTPException(status_code=400, detail="project has no filesystem path")
-    if _find_rules_yaml(source) is not None:
+    if _find_rules_yaml(opened) is not None:
         raise HTTPException(status_code=409, detail="this project has a .cdec/rules.yaml already")
-    root = next((p for p in (source, *source.parents) if (p / ".git").exists()), source)
+    root = _init_root(opened)
+    source = _project_folder(root, body.source) if body.source.strip() else opened.resolve()
     try:
         init_cdec_config(
             root / ".cdec",
@@ -1671,7 +1817,7 @@ def history_checkpoint(project_id: str, body: CheckpointRequest, request: Reques
     cfg_dir = _configured_dir(_registry.project(project_id))
     cfg = _journey_call(lambda: load_project_config(cfg_dir))
     entry = journal.record(
-        cfg_dir, "checkpoint", body.title, _parse(cfg.language, cfg.source), note=body.note
+        cfg_dir, "checkpoint", body.title, _parse(cfg.language, cfg.source_for("snapshots")), note=body.note
     )
     if entry is None:
         raise HTTPException(
@@ -1680,38 +1826,78 @@ def history_checkpoint(project_id: str, body: CheckpointRequest, request: Reques
     return HistoryEntry(**vars(entry))
 
 
-# (project id, entry, against) -> xmi id. An entry never changes, so a frame
-# that was built once is valid until the server stops.
-_history_frames: dict[tuple[str, str, str], str] = {}
+# ---------- the snapshot collection ----------
 
 
-@app.post("/api/projects/{project_id}/history/frame", response_model=XmiInfo)
-def history_frame(project_id: str, body: FrameRequest) -> XmiInfo:
-    """One frame of the history as a diagram: the model of `entry`, with the
-    diff colours of the change from `against` when that is given."""
-    from code_constraints import journal
+class SnapshotInfo(BaseModel):
+    id: str
+    name: str
+    fingerprint: str
+    created: str
+    author: str = ""
+    branch: str = ""
+    commit: str = ""
+    dirty: bool = False
+    source: str = ""
+    classes: int = 0
+    packages: int = 0
+    epoch: bool = False
+    # The rules in force and the lock digests then. None: not recorded.
+    rules: list[dict[str, str]] | None = None
+    locks: dict[str, str] | None = None
 
-    cfg_dir = _configured_dir(_registry.project(project_id))
-    cache_key = (project_id, body.entry, body.against)
-    if cache_key in _history_frames:
-        return _registry.xmi(_history_frames[cache_key])
-    # The ids come from the folder listing, so a request cannot name a path.
-    known = {e.id for e in journal.entries(cfg_dir)}
-    for entry_id in filter(None, (body.entry, body.against)):
-        if entry_id not in known:
-            raise HTTPException(status_code=404, detail=f"unknown history entry: {entry_id}")
-    model = journal.load_model(cfg_dir, body.entry)
-    if body.against:
-        try:
-            model = diff_projects(journal.load_model(cfg_dir, body.against), model)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    xmi_id = uuid.uuid4().hex[:12]
-    write_project(model, _project_cache(project_id) / f"{xmi_id}.xmi")
-    xmi_info = XmiInfo(id=xmi_id, project_id=project_id)
-    _registry.register_xmi(xmi_info)
-    _history_frames[cache_key] = xmi_id
-    return xmi_info
+
+class SnapshotTaken(BaseModel):
+    snapshot: SnapshotInfo
+    # False: a snapshot with the same fingerprint is in the collection already.
+    created: bool
+    # The locked plan that this snapshot reached, if any. The lock is off now.
+    converged: str = ""
+
+
+class SnapshotName(BaseModel):
+    name: str = ""
+
+
+def _snapshots_dir(project_id: str) -> Path:
+    # A snapshot can come before `cdec init`, like a proposal.
+    return _find_cdec_dir(Path(_registry.project(project_id).path))
+
+
+@app.get("/api/projects/{project_id}/snapshots", response_model=list[SnapshotInfo])
+def snapshot_list(project_id: str) -> list[SnapshotInfo]:
+    """The snapshot collection, newest first."""
+    return [SnapshotInfo(**vars(s)) for s in snapshots.listing(_snapshots_dir(project_id))]
+
+
+@app.post("/api/projects/{project_id}/snapshots", response_model=SnapshotTaken)
+def snapshot_take(project_id: str, body: SnapshotName, request: Request) -> SnapshotTaken:
+    """Parse the code and add the model to the collection, when no snapshot has
+    the same fingerprint."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    cfg_dir = _snapshots_dir(project_id)
+    model = _parse(info.lang, _scope_dir(info, "snapshots"))
+    snap, created, converged = _timeline_call(lambda: timeline_ops.take_snapshot(cfg_dir, model, body.name))
+    return SnapshotTaken(snapshot=SnapshotInfo(**vars(snap)), created=created, converged=converged)
+
+
+@app.patch("/api/projects/{project_id}/snapshots/{snapshot_id}", response_model=SnapshotInfo)
+def snapshot_rename(
+    project_id: str, snapshot_id: str, body: SnapshotName, request: Request
+) -> SnapshotInfo:
+    _require_local(request)
+    cfg_dir = _snapshots_dir(project_id)
+    snap = _timeline_call(lambda: timeline_ops.rename_snapshot(cfg_dir, snapshot_id, body.name))
+    return SnapshotInfo(**vars(snap))
+
+
+@app.delete("/api/projects/{project_id}/snapshots/{snapshot_id}", status_code=204)
+def snapshot_delete(project_id: str, snapshot_id: str, request: Request) -> Response:
+    _require_local(request)
+    cfg_dir = _snapshots_dir(project_id)
+    _timeline_call(lambda: timeline_ops.delete_snapshot(cfg_dir, snapshot_id))
+    return Response(status_code=204)
 
 
 # ---------- the journey: every other task of the CLI ----------
@@ -1727,8 +1913,8 @@ class RuleEntryText(BaseModel):
     """A rule entry as YAML text or as a mapping. The form of the page works
     on the mapping; its YAML view works on the text."""
 
-    yaml: Optional[str] = None
-    entry: Optional[dict[str, Any]] = None
+    yaml: str | None = None
+    entry: dict[str, Any] | None = None
 
 
 class KeysRequest(BaseModel):
@@ -1847,7 +2033,9 @@ def reference_compare(project_id: str) -> XmiInfo:
     from code_constraints.core.model_io import load_model
 
     try:
-        annotated = diff_projects(_parse(cfg.language, cfg.source), load_model(cfg.reference_path))
+        annotated = diff_projects(
+            _parse(cfg.language, cfg.source_for("check")), load_model(cfg.reference_path)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     xmi_id = uuid.uuid4().hex[:12]
@@ -1867,7 +2055,7 @@ def reference_snapshot(project_id: str, body: SnapshotRequest, request: Request)
     _require_local(request)
     cfg_dir = _configured_dir(_registry.project(project_id))
     cfg = _project_config(cfg_dir)
-    project = snapshot_reference(cfg.source, cfg.language, cfg.reference_path)
+    project = snapshot_reference(cfg.source_for("snapshots"), cfg.language, cfg.reference_path)
     entry = journal.record_reference(
         cfg_dir,
         "checkpoint",
@@ -1908,9 +2096,10 @@ def locks_overview(project_id: str) -> dict[str, Any]:
     options = rule.lock_options() if rule else LockOptions()
     out: dict[str, Any] = {"rule": rule.rule_id if rule else "", "supported": True, "targets": []}
     try:
-        found = collect_targets(cfg.source, cfg.language, options)
+        source = cfg.source_for("check")
+        found = collect_targets(source, cfg.language, options)
         entries = load_locks(cfg_dir)
-        report = check_locks(cfg.source, cfg.language, entries, options)
+        report = check_locks(source, cfg.language, entries, options)
     except UnsupportedLockLanguage as exc:
         return {**out, "supported": False, "reason": str(exc)}
     problems = {v.target: v for v in report.violations}
@@ -1978,7 +2167,7 @@ def locks_update(project_id: str, body: LockUpdate, request: Request) -> dict[st
     ctx = RuleContext(
         project=Project(source_language=cast(SourceLanguage, cfg.language)),
         has_diff=False,
-        source=cfg.source,
+        source=cfg.source_for("check"),
         language=cfg.language,
         config_dir=cfg_dir,
         reference_path=cfg.reference_path,
@@ -2077,6 +2266,8 @@ def journey_migrate(project_id: str, request: Request) -> JourneyStatus:
 #     code             the source tree, parsed now
 #     reference        .cdec/reference.xmi (the goal, when one is open)
 #     history:<id>     the model of one history entry
+#     proposal:<name>  a model of .cdec/proposals/
+#     file:<path>      another model file in .cdec/
 #     git:<ref>        the source tree at a git revision
 #     upload:<token>   a model file that the user opened in this session
 
@@ -2086,7 +2277,7 @@ class StartInfo(BaseModel):
     # The source folder and the language to open, from rules.yaml when the
     # folder is a cdec project, else the folder itself and a detection.
     path: str
-    lang: Optional[str] = None
+    lang: str | None = None
     configured: bool
 
 
@@ -2098,7 +2289,7 @@ class FolderEntry(BaseModel):
 
 class FolderListing(BaseModel):
     path: str
-    parent: Optional[str] = None
+    parent: str | None = None
     roots: list[str]
     folders: list[FolderEntry]
 
@@ -2107,6 +2298,26 @@ class ModelChoice(BaseModel):
     ref: str
     label: str
     kind: str
+    # `target`: where the code goes (a goal, a design). `snapshot`: where it came
+    # from. A comparison puts a target on the new side, a snapshot on the old one.
+    role: str = ""
+    # What the lists of assets show. The dropdowns read `label` only.
+    detail: str = ""
+    created: str = ""
+    classes: int | None = None
+    path: str = ""
+    # A proposal: True while it waits, the model to compare it with, the classes
+    # to show first, and the decision after the review.
+    pending: bool = False
+    against: str = ""
+    focus: list[str] = []
+    decision: str = ""
+    error: str = ""
+
+
+class PendingProposal(BaseModel):
+    ref: str
+    modified: str
 
 
 class ShowRequest(BaseModel):
@@ -2115,6 +2326,11 @@ class ShowRequest(BaseModel):
 
 
 _MAX_FOLDERS = 500
+_MAX_MODEL_FILES = 300
+# Folders of `.cdec/` whose files are not "other model files": another listing
+# covers them, or they are no models.
+_NOT_MODEL_FILES = ("history", "proposals", "snapshots", "views", "rules", "cache")
+_AGAINST_REF = {"source": "code", "reference": "reference", "none": ""}
 # (project id, token) -> (file, name). The files are in the cache folder.
 _uploads: dict[tuple[str, str], tuple[Path, str]] = {}
 
@@ -2244,25 +2460,150 @@ def _model_file(info: ProjectInfo, ref: str) -> Path:
         if name not in {e.id for e in journal.entries(cfg_dir)}:
             raise HTTPException(status_code=404, detail=f"unknown history entry: {name}")
         return journal.model_path(cfg_dir, name)
+    if kind == "snapshot":
+        cfg_dir = _find_cdec_dir(Path(info.path))
+        if snapshots.find(cfg_dir, name) is None:
+            raise HTTPException(status_code=404, detail=f"unknown snapshot: {name}")
+        return snapshots.model_path(cfg_dir, name)
+    if kind == "proposal":
+        item = proposals.find(_find_cdec_dir(Path(info.path)), name)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"unknown proposal: {name}")
+        return item.path
+    if kind == "file":
+        cfg_dir = _find_cdec_dir(Path(info.path))
+        found = next((p for p in _model_files(cfg_dir) if _in_config(cfg_dir, p) == name), None)
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"unknown model file: {name}")
+        return found
     if kind == "upload" and (info.id, name) in _uploads:
         return _uploads[(info.id, name)][0]
     raise HTTPException(status_code=404, detail=f"unknown model: {ref}")
 
 
-def _model_of(info: ProjectInfo, ref: str) -> Any:
-    """The model behind a model reference."""
+def _in_config(cfg_dir: Path, path: Path) -> str:
+    return path.relative_to(cfg_dir).as_posix()
+
+
+def _model_files(cfg_dir: Path) -> list[Path]:
+    """The other model files in `.cdec/`: a snapshot or a target that a person
+    or an agent put there. A `.json` file counts when it has `packages`."""
+    if not cfg_dir.is_dir():
+        return []
+    found: list[Path] = []
+    for path in sorted(cfg_dir.rglob("*")):
+        relative = path.relative_to(cfg_dir)
+        if (
+            path.suffix.lower() not in (".xmi", ".json")
+            or not path.is_file()
+            or relative.parts[0] in _NOT_MODEL_FILES
+            or relative.as_posix() == REFERENCE_FILENAME
+        ):
+            continue
+        if path.suffix.lower() == ".json" and not _is_model_json(path):
+            continue
+        found.append(path)
+        if len(found) == _MAX_MODEL_FILES:
+            break  # ponytail: a cap, not paging. A folder with more is not a list to read.
+    return found
+
+
+def _is_model_json(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and "packages" in data
+
+
+def _modified(path: Path) -> str:
+    from datetime import datetime
+
+    moment = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    return moment.replace(microsecond=0).isoformat()
+
+
+def _proposal_choice(cfg_dir: Path, item: proposals.Proposal) -> ModelChoice:
+    """One proposal for the lists. A file that cannot be read stays in the list
+    with the reason, so the user can see it and set it aside."""
+    choice = ModelChoice(
+        ref=f"proposal:{item.name}",
+        label=item.path.stem,
+        kind="proposal",
+        role="target",
+        created=item.modified,
+        path=item.path.relative_to(cfg_dir.parent).as_posix(),
+        pending=not item.reviewed,
+        against=_AGAINST_REF[item.against],
+        focus=item.focus,
+        decision=item.decision,
+    )
+    try:
+        model = _load_model_file(item.path)
+    except HTTPException as exc:
+        choice.error = str(exc.detail)
+        return choice
+    choice.classes = sum(1 for _ in model.iter_classes())
+    if model.info is not None:
+        choice.label = model.info.title or choice.label
+        choice.detail = model.info.rationale
+    return choice
+
+
+def _snapshot_choice(cfg_dir: Path, snap: snapshots.Snapshot) -> ModelChoice:
+    where = " · ".join(x for x in (snap.branch, snap.commit[:7]) if x)
+    return ModelChoice(
+        ref=f"snapshot:{snap.id}",
+        label=snap.name,
+        kind="snapshot",
+        role="snapshot",
+        detail=f"{where} · fingerprint {snap.fingerprint}" if where else f"fingerprint {snap.fingerprint}",
+        created=snap.created,
+        classes=snap.classes,
+        path=snapshots.model_path(cfg_dir, snap.id).relative_to(cfg_dir.parent).as_posix(),
+    )
+
+
+def _file_choice(cfg_dir: Path, path: Path) -> ModelChoice:
+    name = _in_config(cfg_dir, path)
+    choice = ModelChoice(
+        ref=f"file:{name}",
+        label=name,
+        kind="file",
+        role="snapshot",
+        created=_modified(path),
+        path=path.relative_to(cfg_dir.parent).as_posix(),
+    )
+    try:
+        model = _load_model_file(path)
+    except HTTPException as exc:
+        choice.error = str(exc.detail)
+        return choice
+    choice.classes = sum(1 for _ in model.iter_classes())
+    if model.info is not None and model.info.kind == "design":
+        choice.role = "target"
+        choice.detail = model.info.rationale
+    return choice
+
+
+def _model_of(info: ProjectInfo, ref: str, step: str = "diagrams") -> Any:
+    """The model behind a model reference. `step` is the step that asks for the
+    code: its folder is the one to parse."""
     if ref == "code":
-        return _parse(info.lang, Path(info.path))
+        return _snapshot(info.lang, _scope_dir(info, step))
     if ref.startswith("git:"):
+        source = _scope_dir(info, step)
         try:
-            repo = Repo(info.path, search_parent_directories=True)
+            repo = Repo(source, search_parent_directories=True)
         except InvalidGitRepositoryError as exc:
-            raise HTTPException(status_code=400, detail=f"not a git repo: {info.path}") from exc
+            raise HTTPException(status_code=400, detail=f"not a git repo: {source}") from exc
         # The project can be a folder inside the repository.
-        subpath = Path(info.path).resolve().relative_to(Path(repo.working_tree_dir or info.path).resolve())
+        subpath = source.resolve().relative_to(Path(repo.working_tree_dir or source).resolve())
         with tempfile.TemporaryDirectory(prefix="cdec-model-") as tmp:
             tree = _checkout(repo, ref[4:], Path(tmp) / "tree")
-            return _parse_or_empty(info.lang, tree / subpath)
+            model = _parse_or_empty(info.lang, tree / subpath)
+            model.info = revision_info(repo, ref[4:], subpath.as_posix())
+            return model
     return _load_model_file(_model_file(info, ref))
 
 
@@ -2272,30 +2613,69 @@ def model_choices(project_id: str) -> list[ModelChoice]:
     from code_constraints import journal
 
     info = _registry.project(project_id)
-    out = [ModelChoice(ref="code", label="The code of today", kind="code")]
-    rules_file = _find_rules_yaml(Path(info.path)) if Path(info.path).is_dir() else None
+    opened = Path(info.path)
+    out = [
+        ModelChoice(
+            ref="code",
+            label="The code of today",
+            kind="code",
+            path=str(_scope_dir(info, "diagrams")) if opened.is_dir() else "",
+        )
+    ]
+    rules_file = _find_rules_yaml(opened) if opened.is_dir() else None
     if rules_file is not None:
         cfg_dir = rules_file.parent
         history = journal.entries(cfg_dir)
-        if (cfg_dir / REFERENCE_FILENAME).is_file():
+        reference = cfg_dir / REFERENCE_FILENAME
+        if reference.is_file():
             goal = journal.open_goal(history)
-            label = f"The goal: {goal.title}" if goal else "The reference model"
-            out.append(ModelChoice(ref="reference", label=label, kind="reference"))
+            recorded = next((e for e in reversed(history) if e.reference), None)
+            out.append(
+                ModelChoice(
+                    ref="reference",
+                    label=f"The goal: {goal.title}" if goal else "The reference model",
+                    kind="reference",
+                    role="target" if journal.reference_is_target(cfg_dir, reference) else "snapshot",
+                    detail=goal.note if goal else "",
+                    created=_modified(reference),
+                    classes=recorded.stats.get("classes") if recorded else None,
+                    path=reference.relative_to(cfg_dir.parent).as_posix(),
+                )
+            )
         out.extend(
             ModelChoice(
                 ref=f"history:{e.id}",
                 label=f"{e.created[:10]} {e.kind}: {e.title}",
                 kind="history",
+                role="target" if e.kind == "goal" else "snapshot",
+                detail=e.note,
+                created=e.created,
+                classes=e.stats.get("classes"),
+                path=journal.model_path(cfg_dir, e.id).relative_to(cfg_dir.parent).as_posix(),
             )
             for e in reversed(history)
         )
+    if opened.is_dir():
+        # A proposal and a snapshot can come before `cdec init`, so this needs
+        # no rules.yaml.
+        cfg_dir = _find_cdec_dir(opened)
+        out.extend(_snapshot_choice(cfg_dir, s) for s in snapshots.listing(cfg_dir))
+        for reviewed in (False, True):
+            out.extend(
+                _proposal_choice(cfg_dir, item)
+                for item in proposals.listing(cfg_dir, reviewed=reviewed)
+            )
+        out.extend(_file_choice(cfg_dir, path) for path in _model_files(cfg_dir))
     out.extend(
         ModelChoice(ref=f"upload:{token}", label=f"File: {name}", kind="file")
         for (pid, token), (_path, name) in _uploads.items()
         if pid == project_id
     )
     try:
-        out.extend(ModelChoice(ref=f"git:{r}", label=f"git: {r}", kind="git") for r in list_refs(project_id))
+        out.extend(
+            ModelChoice(ref=f"git:{r}", label=f"git: {r}", kind="git", role="snapshot")
+            for r in list_refs(project_id)
+        )
     except HTTPException:
         pass  # Not in a git repository: no revision to offer.
     return out
@@ -2325,13 +2705,297 @@ def model_show(project_id: str, body: ShowRequest) -> XmiInfo:
     colours of the change from that model: green is in `show` only, red is in
     `against` only."""
     info = _registry.project(project_id)
-    model = _model_of(info, body.show)
+    # A proposal is compared with the code of the step that proposes.
+    step = "proposals" if "proposal:" in (body.show[:9], body.against[:9]) else "diagrams"
+    model = _model_of(info, body.show, step)
     if body.against:
         try:
-            model = diff_projects(_model_of(info, body.against), model)
+            model = diff_projects(_model_of(info, body.against, step), model)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _register_model(project_id, model)
+
+
+@app.get("/api/projects/{project_id}/proposals", response_model=list[PendingProposal])
+def pending_proposals(project_id: str) -> list[PendingProposal]:
+    """The proposals that wait for a review. The viewer polls this while a
+    project is open, so it reads the folder and no model."""
+    opened = Path(_registry.project(project_id).path)
+    if not opened.is_dir():
+        return []
+    return [
+        PendingProposal(ref=f"proposal:{p.name}", modified=f"{p.mtime_ns}")
+        for p in proposals.listing(_find_cdec_dir(opened))
+    ]
+
+
+@app.post("/api/projects/{project_id}/proposals/{name}/review", status_code=204)
+def review_proposal(
+    project_id: str, name: str, body: ProposalDecision, request: Request
+) -> Response:
+    """Decide on a waiting proposal. `accepted` makes it the goal, as "Set as
+    goal" does. Both decisions move the file to `.cdec/proposals/reviewed/`."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    cfg_dir = _find_cdec_dir(Path(info.path))
+    _timeline_call(
+        lambda: timeline_ops.review(
+            cfg_dir, name, body.decision, title=body.title, note=body.note,
+            code=_scope_dir(info, "proposals"),
+        )
+    )
+    return Response(status_code=204)
+
+
+# ---------- the Timeline: snapshots, plans, and the plan lock ----------
+#
+# The main line of the Timeline is the snapshot collection. A plan is a
+# proposal: it starts from a snapshot (`base`) and ends in the snapshot where
+# the code reached it (`merged`). A locked plan is the goal, and the rule
+# `locked-plan` makes `cdec check` fail until the code matches it. The Stop
+# hook of the coding agent (`agent_hook.py`) runs that check.
+
+# The lock rule and every edit below are in `timeline.py`, shared with the CLI
+# and the MCP server.
+
+
+class TimelinePlan(ModelChoice):
+    # The name of the proposal file, as `proposals.find` accepts it.
+    name: str = ""
+    base: str = ""
+    merged: str = ""
+    locked: bool = False
+    # The plan that this plan revises. "" for a first plan.
+    parent: str = ""
+
+
+class TimelineInfo(BaseModel):
+    # Oldest first.
+    snapshots: list[SnapshotInfo]
+    plans: list[TimelinePlan]
+    # True when the project has a rules.yaml: a lock needs one.
+    configured: bool
+    # False when the rules are in `.cdec/rules/`: the tool cannot add the lock rule.
+    rules_editable: bool
+    # The Stop hook of the coding agent is in `.claude/settings.local.json`.
+    hook: bool
+    hook_file: str
+    # The git commit of the project now, and True when the newest snapshot
+    # does not have it. Until then the newest snapshot is the code of today.
+    head: str = ""
+    new_commit: bool = False
+    # True when the rules or the locks changed after the newest snapshot.
+    new_rules: bool = False
+
+
+class EpochRequest(BaseModel):
+    # A snapshot id, or "" to start at the oldest snapshot.
+    snapshot: str = ""
+
+
+class PlanChange(BaseModel):
+    name: str
+    # A snapshot id. "" removes the field; None keeps it.
+    base: str | None = None
+    merged: str | None = None
+    # A new name of the plan. None keeps it.
+    title: str | None = None
+
+
+class PlanSave(BaseModel):
+    # The plan that the draft revises. "" adds a new plan.
+    name: str = ""
+    title: str = ""
+    # The snapshot that a new plan starts from.
+    base: str = ""
+    # The editor JSON of the model.
+    model: dict[str, Any]
+
+
+class PlanSaved(BaseModel):
+    name: str
+
+
+class Rollback(BaseModel):
+    snapshot: str
+    # Also make the snapshot the reference.
+    reference: bool = False
+
+
+class Restart(BaseModel):
+    # Also delete every plan.
+    plans: bool = True
+    # Also clear the decision log (`.cdec/history/`).
+    log: bool = False
+
+
+class PlanLock(BaseModel):
+    name: str
+    title: str = ""
+    note: str = ""
+    # Also put the Stop hook in place.
+    hook: bool = True
+
+
+class HookSwitch(BaseModel):
+    on: bool
+
+
+def _timeline_dir(info: ProjectInfo) -> Path:
+    return _find_cdec_dir(Path(info.path))
+
+
+def _timeline(info: ProjectInfo) -> TimelineInfo:
+    from code_constraints import agent_hook
+
+    cfg_dir = _timeline_dir(info)
+    state = timeline_ops.state(cfg_dir)
+    plans = []
+    for item in state.plans:
+        choice = _proposal_choice(cfg_dir, item)
+        if item.proposed:
+            choice.created = item.proposed
+        plans.append(
+            TimelinePlan(
+                **choice.model_dump(),
+                name=item.name,
+                base=item.base,
+                merged=item.merged,
+                locked=item.locked,
+                parent=item.parent,
+            )
+        )
+    return TimelineInfo(
+        snapshots=[SnapshotInfo(**vars(s)) for s in state.snapshots],
+        plans=plans,
+        configured=state.configured,
+        rules_editable=state.rules_editable,
+        hook=state.hook,
+        hook_file=agent_hook.SETTINGS.as_posix(),
+        head=state.head,
+        new_commit=state.new_commit,
+        new_rules=state.new_rules,
+    )
+
+
+@app.get("/api/projects/{project_id}/timeline", response_model=TimelineInfo)
+def timeline(project_id: str) -> TimelineInfo:
+    """The snapshots and the plans of the project. Reads files only."""
+    return _timeline(_registry.project(project_id))
+
+
+@app.put("/api/projects/{project_id}/timeline/epoch", response_model=TimelineInfo)
+def timeline_epoch(project_id: str, body: EpochRequest, request: Request) -> TimelineInfo:
+    """Start the Timeline at one snapshot. The older snapshots stay."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    _timeline_call(lambda: timeline_ops.set_epoch(_timeline_dir(info), body.snapshot))
+    return _timeline(info)
+
+
+@app.patch("/api/projects/{project_id}/plan", response_model=TimelineInfo)
+def plan_change(project_id: str, body: PlanChange, request: Request) -> TimelineInfo:
+    """Move the start (`base`) or the end (`merged`) of a plan to a snapshot."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    _timeline_call(
+        lambda: timeline_ops.edit_plan(
+            _timeline_dir(info), body.name, base=body.base, merged=body.merged, title=body.title
+        )
+    )
+    return _timeline(info)
+
+
+@app.post("/api/projects/{project_id}/plans", response_model=PlanSaved)
+def plan_save(project_id: str, body: PlanSave, request: Request) -> PlanSaved:
+    """Save a plan that the editor drew: a new plan, or a revision of a plan.
+    The lock of a locked plan moves to its revision."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    try:
+        model = project_from_json(body.model)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"invalid model JSON: {exc}") from exc
+    saved = _timeline_call(
+        lambda: timeline_ops.save_plan(
+            _timeline_dir(info), model, name=body.name, title=body.title, base=body.base,
+            code=_scope_dir(info, "proposals"),
+        )
+    )
+    return PlanSaved(name=saved.name)
+
+
+@app.delete("/api/projects/{project_id}/plan", response_model=TimelineInfo)
+def plan_delete(project_id: str, name: str, request: Request) -> TimelineInfo:
+    """Delete a plan. The lock of a locked plan goes with it; the goal stays."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    _timeline_call(lambda: timeline_ops.delete_plan(_timeline_dir(info), name))
+    return _timeline(info)
+
+
+@app.post("/api/projects/{project_id}/timeline/rollback", response_model=TimelineInfo)
+def timeline_rollback(project_id: str, body: Rollback, request: Request) -> TimelineInfo:
+    """Go back to a snapshot: the snapshots after it go. A plan that started or
+    ended in one of them falls back to the line as it is now."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    _timeline_call(
+        lambda: timeline_ops.rollback(_timeline_dir(info), body.snapshot, reference=body.reference)
+    )
+    return _timeline(info)
+
+
+@app.post("/api/projects/{project_id}/timeline/restart", response_model=TimelineInfo)
+def timeline_restart(project_id: str, body: Restart, request: Request) -> TimelineInfo:
+    """Start the tracking again: delete every snapshot, and on request every
+    plan and the decision log. The code of today is then the first snapshot.
+    The reference and the rules stay."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    model = _parse(info.lang, _scope_dir(info, "snapshots"))
+    _timeline_call(
+        lambda: timeline_ops.restart(_timeline_dir(info), model, plans=body.plans, log=body.log)
+    )
+    return _timeline(info)
+
+
+@app.post("/api/projects/{project_id}/plan/lock", response_model=TimelineInfo)
+def plan_lock(project_id: str, body: PlanLock, request: Request) -> TimelineInfo:
+    """Lock a plan: it becomes the goal, the rule `locked-plan` holds the code
+    to it, and the Stop hook makes the coding agent run `cdec check`. One plan
+    is locked at a time, because the goal is one model."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    cfg_dir = _configured_dir(info)
+    _timeline_call(
+        lambda: timeline_ops.lock_plan(
+            cfg_dir, body.name, title=body.title, note=body.note, hook=body.hook,
+            code=_scope_dir(info, "proposals"),
+        )
+    )
+    return _timeline(info)
+
+
+@app.post("/api/projects/{project_id}/plan/unlock", response_model=TimelineInfo)
+def plan_unlock(project_id: str, body: PlanChange, request: Request) -> TimelineInfo:
+    """Unlock a plan. The rule `locked-plan` goes. The plan stays the goal,
+    and the Stop hook stays: it runs every rule, not only the plan."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    cfg_dir = _configured_dir(info)
+    _timeline_call(lambda: timeline_ops.unlock_plan(cfg_dir, body.name))
+    return _timeline(info)
+
+
+@app.put("/api/projects/{project_id}/agent-hook", response_model=TimelineInfo)
+def agent_hook_switch(project_id: str, body: HookSwitch, request: Request) -> TimelineInfo:
+    """Put the Stop hook of the coding agent in place, or remove it."""
+    _require_local(request)
+    info = _registry.project(project_id)
+    cfg_dir = _configured_dir(info)
+    _timeline_call(lambda: timeline_ops.set_hook(cfg_dir, body.on))
+    return _timeline(info)
 
 
 class CheckRun(BaseModel):
@@ -2376,7 +3040,7 @@ def check_run(project_id: str, body: CheckRun) -> dict[str, Any]:
     code. It writes nothing. `subject` and `baseline` are model references:
     the code against the reference is the run of the CLI."""
     import time
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from code_constraints.lint.config import available_rule_files, load_rules
     from code_constraints.lint.pipeline import run_check
@@ -2394,7 +3058,8 @@ def check_run(project_id: str, body: CheckRun) -> dict[str, Any]:
     reference = None if base_ref or body.baseline == "reference" else _model_file(info, body.baseline)
     started = time.perf_counter()
     if body.subject == "code":
-        head, source = _parse(cfg.language, cfg.source), cfg.source
+        source = cfg.source_for("check")
+        head = _parse(cfg.language, source)
     else:
         head, source = _model_of(info, body.subject), None
     try:
@@ -2432,22 +3097,12 @@ def check_run(project_id: str, body: CheckRun) -> dict[str, Any]:
         ],
         "rule_files": [p.stem for p in available_rule_files(cfg_dir)],
         "duration_ms": round((time.perf_counter() - started) * 1000),
-        "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "finished": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
 
 def _record_rule_change(cfg_dir: Path, title: str) -> None:
-    """A rule change of the web app, as an entry of the history. The rule is
-    written already: a fault here must not make the request fail."""
-    from code_constraints import journal
-
-    try:
-        cfg = _project_config(cfg_dir)
-        journal.record(cfg_dir, "rules", title, _parse(cfg.language, cfg.source))
-    except Exception:  # the history is a record, not a gate
-        import logging
-
-        logging.getLogger(__name__).exception("the history did not record: %s", title)
+    timeline_ops.record_rule_change(cfg_dir, title)
 
 
 # ---------- static SPA mount ----------
@@ -2464,11 +3119,11 @@ class _NoCacheStaticFiles(StaticFiles):
     is negligible; we force a fresh fetch every time.
     """
 
-    def is_not_modified(self, response_headers, request_headers) -> bool:  # type: ignore[override]
+    def is_not_modified(self, response_headers: Headers, request_headers: Headers) -> bool:
         # Never answer with a 304 — always send the current bytes.
         return False
 
-    async def get_response(self, path, scope):  # type: ignore[override]
+    async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-store, max-age=0"
         return response

@@ -9,9 +9,9 @@ granted from a reviewed report and one recorded by
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
 
 from code_constraints.lint.rules.base import Violation
 from code_constraints.waivers.store import (

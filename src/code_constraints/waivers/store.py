@@ -39,10 +39,11 @@ reviewed act — and routing it through an exception would quietly undo that.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from code_constraints.core.keys import make_key
 from code_constraints.core.rulesdoc import (
@@ -86,7 +87,7 @@ class Waiver:
     def key(self) -> str:
         return make_key(self.engine, self.rule, self.qualified_name, self.detail)
 
-    def with_metadata(self, reason: str, actor: str) -> "Waiver":
+    def with_metadata(self, reason: str, actor: str) -> Waiver:
         return Waiver(
             engine=self.engine,
             rule=self.rule,
@@ -286,15 +287,11 @@ def save_waivers(config_dir: Path, store: WaiverStore) -> Path:
 
 
 def now_stamp() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def default_actor() -> str:
     """Best-effort identity for the person granting an exception."""
-    import os
+    from code_constraints.core.provenance import actor
 
-    for var in ("CDEC_ACTOR", "GIT_AUTHOR_NAME", "USERNAME", "USER"):
-        value = os.environ.get(var, "").strip()
-        if value:
-            return value
-    return ""
+    return actor()

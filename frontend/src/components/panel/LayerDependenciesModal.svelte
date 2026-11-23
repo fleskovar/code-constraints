@@ -2,6 +2,7 @@
   import Modal from "../editor/Modal.svelte";
   import { api, type LayerDependencies } from "../../lib/api";
   import { layersPanel, closeLayers } from "../../lib/state/layers.svelte";
+  import { governingLayer, layerLeaf } from "../../lib/layers";
 
   let { projectId }: { projectId: string } = $props();
 
@@ -24,11 +25,13 @@
       .catch((e: Error) => (error = e.message));
   });
 
-  const layers = $derived(data ? Object.keys(data.allow) : []);
+  // Sorted by name, so a sub-layer follows its layer.
+  const layers = $derived(data ? Object.keys(data.allow).sort() : []);
   const hasMatrix = $derived(layers.length > 0);
-  const focusKnown = $derived(
-    !layersPanel.focus || layers.includes(layersPanel.focus),
-  );
+  // The key whose rule governs the clicked layer: the layer itself, or the
+  // nearest layer above it that is a key.
+  const governing = $derived(layersPanel.focus ? governingLayer(layersPanel.focus, layers) : null);
+  const depth = (name: string) => name.split(".").length - 1;
 </script>
 
 <Modal
@@ -49,12 +52,14 @@
   {:else}
     <p class="hint">
       Declared in <code>rules.yaml</code> — each layer and the layers it may
-      reference. Same-layer references are always allowed.
+      reference. A reference inside the layer of the row is always allowed. A
+      sub-layer (<code>domain.billing</code>) with no row of its own follows the row
+      of its layer, and a listed layer also allows its sub-layers.
     </p>
     <ul class="matrix">
       {#each layers as layer (layer)}
-        <li class:focused={layer === layersPanel.focus}>
-          <span class="layer">{layer}</span>
+        <li class:focused={layer === governing} style:margin-left="{depth(layer) * 1.1}rem">
+          <span class="layer" title={layer}>{depth(layer) ? "↳ " + layerLeaf(layer) : layer}</span>
           <span class="arrow">→</span>
           {#if data.allow[layer].length}
             <span class="targets">
@@ -68,9 +73,14 @@
         </li>
       {/each}
     </ul>
-    {#if !focusKnown}
+    {#if layersPanel.focus && !governing}
       <p class="muted note">
         Layer <code>{layersPanel.focus}</code> has no declared constraints.
+      </p>
+    {:else if layersPanel.focus && governing !== layersPanel.focus}
+      <p class="muted note">
+        Layer <code>{layersPanel.focus}</code> has no row of its own. The row of
+        <code>{governing}</code> governs it.
       </p>
     {/if}
   {/if}

@@ -206,6 +206,8 @@ export function snapshotWorkspaceState(
       showInheritanceEdges: diagramState.showInheritanceEdges,
       showReferenceEdges: diagramState.showReferenceEdges,
       revealVia: diagramState.revealVia,
+      namespaceMode: diagramState.namespaceMode,
+      groupBy: diagramState.groupBy,
     },
   };
 }

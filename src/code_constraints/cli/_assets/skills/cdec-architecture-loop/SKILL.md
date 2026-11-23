@@ -13,8 +13,8 @@ medium — the diagram diff *is* the review medium; chat is for reasoning and de
 ## The loop
 
 ```bash
-# 0. Nothing to start manually — `cdec propose` reuses a running `cdec ui`
-#    (port 8765) or boots one itself.
+# 0. Nothing to start manually — `cdec propose` saves the model in
+#    .cdec/proposals/, then reuses a running `cdec ui` (port 8765) or boots one.
 
 # 1. Get an editable model (pick ONE starting point):
 cdec parse <src> --lang <lang> --out target.json        # start from the code as-is
@@ -27,7 +27,8 @@ cdec propose target.json --focus pkg.ClassA,pkg.ClassB
 #    green = code still needs to grow this; red = proposal removes this.
 #    --against reference   → diff vs the locked design instead of the code
 #    --against none        → render the proposal standalone (greenfield)
-#    --no-browser          → push without opening a tab (tab already open)
+#    --no-browser          → open no tab and start no viewer: the proposal
+#                            waits for the next `cdec ui`
 
 # 4. Discuss → edit target.json → `cdec propose` again. The open tab refreshes
 #    in place (it polls; positions and filters survive). Repeat until agreed.

@@ -62,4 +62,4 @@ def save_model(project: Project, path: Path | str) -> None:
     write_project(project, path)
 
 
-__all__ = ["load_model", "save_model", "MODEL_SUFFIXES", "UnsupportedModelFormat"]
+__all__ = ["MODEL_SUFFIXES", "UnsupportedModelFormat", "load_model", "save_model"]

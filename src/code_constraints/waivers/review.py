@@ -16,8 +16,8 @@ without deleting the evidence.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable
 
 from code_constraints.core.keys import find_keys
 from code_constraints.waivers.model import Issue

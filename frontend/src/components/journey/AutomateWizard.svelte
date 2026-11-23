@@ -62,8 +62,7 @@ repos:
         pass_filenames: false`;
 
   const HCM = `npm install -g harness-config-manager
-cdec hcm init
-hcm install code-constraints -t claude-code`;
+cdec hcm install -t claude-code`;
 
   const MCP = `{
   "mcpServers": {

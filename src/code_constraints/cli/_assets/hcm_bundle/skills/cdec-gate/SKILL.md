@@ -33,6 +33,28 @@ Run the gate at these times:
 With the MCP tools, `cdec_check` runs the gate and `cdec_issues` gives the issues as a
 list. The keys are the same as the keys of the command line.
 
+## The Stop hook and a locked plan
+
+A person can lock a plan in the Timeline drawer of the web app, or with
+`cdec plan lock <plan>`. Then three things are true:
+
+- The plan is the goal in `.cdec/reference.xmi`.
+- The rule `locked-plan` fails for each class, base, attribute or method of the plan that
+  the code does not have, and for each class that the plan does not have.
+- A Stop hook in `.claude/settings.local.json` runs `cdec check` before you end a turn.
+  While the check fails, you get the report and you continue.
+
+To see the locked plan, run `cdec timeline`. The MCP tool is `cdec_timeline`, and its
+field `locked_plan` names the plan.
+
+Build the plan until `cdec check` passes. Then run `cdec snapshot take "<what you built>"`
+(MCP: `cdec_snapshot_take`). When the code matches the plan, the snapshot ends the plan:
+the plan gets the snapshot as its end, and the rule `locked-plan` goes.
+
+Do not remove the rule, the hook or the lock: the person unlocks the plan. If a fix needs
+a decision of the person, stop and ask. The hook lets you stop when one more attempt gives
+the same report.
+
 ## Read the report
 
 ```
@@ -165,9 +187,18 @@ These commands change what the gate accepts. Do not run them on your own initiat
 | `cdec check --automatic-exceptions locks --target <glob> --force` | The change to the named elements only. Only a lead approves this. |
 | `cdec check --bypass-locks` | A run that ignores lock issues. It prints an audit banner. |
 | `cdec reference set` | A new target architecture. |
+| `cdec plan lock`, `cdec plan accept` | A plan as the new target. The lock also adds the rule `locked-plan` and the Stop hook. |
+| `cdec plan unlock`, `cdec plan delete` | The end of the lock on a plan. |
+| `cdec agent-hook off` | A turn that ends with no `cdec check`. |
+| `cdec timeline rollback`, `cdec timeline restart`, `cdec snapshot delete` | The loss of snapshots. They do not come back. |
 
-The MCP tools `cdec_allow`, `cdec_accept` and `cdec_reference_set` have the same effects
-and need the same approval.
+The MCP tools `cdec_allow`, `cdec_accept`, `cdec_reference_set`, `cdec_plan_lock`,
+`cdec_plan_review`, `cdec_plan_unlock`, `cdec_plan_delete`, `cdec_agent_hook`,
+`cdec_timeline_rollback`, `cdec_timeline_restart` and `cdec_snapshot_edit` (delete) have
+the same effects and need the same approval.
+
+`cdec snapshot take` (MCP: `cdec_snapshot_take`) needs no approval. It only adds a
+snapshot, and it writes nothing when the code did not change.
 
 ## Things that you must not do
 

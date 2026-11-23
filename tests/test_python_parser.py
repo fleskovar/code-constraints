@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from code_constraints.core.model import DiffStatus, Visibility
+from code_constraints.core.model import Visibility
 from code_constraints.python import parse_project
 
 FIXTURE = Path(__file__).parent / "fixtures" / "python_demo"
@@ -101,6 +101,42 @@ def test_class_keywords_become_modifiers(tmp_path) -> None:
     classes = {c.name: c for c in project.iter_classes()}
     assert classes["Registered"].modifiers == ["metaclass=Registry"]
     assert classes["Plain"].modifiers == []
+
+
+def test_class_kind_follows_the_imports_of_the_file(tmp_path) -> None:
+    """Enums and data classes get their own kind; a look-alike name of another module does not."""
+    (tmp_path / "mod.py").write_text(
+        "import enum, enum as e, dataclasses, attrs\n"
+        "from abc import ABC\n"
+        "from enum import StrEnum, Flag, IntFlag\n"
+        "from dataclasses import dataclass\n"
+        "from typing import NamedTuple, Protocol, TypedDict\n"
+        "from pydantic import BaseModel\n"
+        "from mylib import define\n"
+        "class StrE(StrEnum): ...\n"
+        "class FlagE(Flag): ...\n"
+        "class IntFlagE(IntFlag): ...\n"
+        "class MixedE(str, enum.Enum): ...\n"
+        "class AliasE(e.StrEnum): ...\n"
+        "@dataclass(frozen=True)\nclass DC: ...\n"
+        "@dataclasses.dataclass\nclass DC2: ...\n"
+        "@attrs.define\nclass AT: ...\n"
+        "class NT(NamedTuple): ...\n"
+        "class TD(TypedDict, total=False): ...\n"
+        "class PM(BaseModel): ...\n"
+        "@dataclass\nclass AbstractDC(ABC): ...\n"
+        "class P(Protocol[T]): ...\n"
+        "@define\nclass NotAttrs: ...\n"
+        "class OwnModel(models.BaseModel): ...\n",
+        encoding="utf-8",
+    )
+    kinds = {c.name: c.kind for c in parse_project(tmp_path).iter_classes()}
+    assert kinds == {
+        "StrE": "enum", "FlagE": "enum", "IntFlagE": "enum", "MixedE": "enum", "AliasE": "enum",
+        "DC": "record", "DC2": "record", "AT": "record", "NT": "record", "TD": "record", "PM": "record",
+        "AbstractDC": "abstract", "P": "interface",
+        "NotAttrs": "class", "OwnModel": "class",
+    }
 
 
 def test_sequence_call_order_is_inner_first(tmp_path) -> None:

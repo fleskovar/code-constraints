@@ -10,7 +10,9 @@ Removed elements are *kept* in the output so renderers can show strikethrough.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
+from typing import TypeVar
 
 from code_constraints.core.model import (
     Activity,
@@ -19,11 +21,16 @@ from code_constraints.core.model import (
     Attribute,
     Class,
     DiffStatus,
+    Fragment,
+    Message,
     Operation,
     Package,
     Project,
     Sequence,
 )
+
+Member = TypeVar("Member", Attribute, Operation)
+Named = TypeVar("Named", Activity, Sequence)
 
 
 def diff_projects(old: Project, new: Project) -> Project:
@@ -35,7 +42,11 @@ def diff_projects(old: Project, new: Project) -> Project:
             f"cannot diff across languages: {old.source_language} -> {new.source_language}"
         )
 
-    result = Project(source_language=new.source_language, root_path=new.root_path)
+    # The diagram shows `new` in the colours of the change, so it is `new`
+    # that the info describes.
+    result = Project(
+        source_language=new.source_language, root_path=new.root_path, info=new.info
+    )
     result.packages = _diff_package_lists(old.packages, new.packages)
     result.activities = _diff_named_list(old.activities, new.activities, _diff_activity)
     result.sequences = _diff_named_list(old.sequences, new.sequences, _diff_sequence)
@@ -139,7 +150,7 @@ def _mark_class(cls: Class, status: DiffStatus) -> Class:
     return cls
 
 
-def _diff_members(old_members, new_members):
+def _diff_members(old_members: list[Member], new_members: list[Member]) -> list[Member]:
     """Generic member differ for attributes and operations.
 
     Match by signature so a renamed-but-same-signature member counts as the
@@ -149,7 +160,7 @@ def _diff_members(old_members, new_members):
     """
     old_by_sig = {m.signature(): m for m in old_members}
     new_by_sig = {m.signature(): m for m in new_members}
-    out = []
+    out: list[Member] = []
 
     for sig, new_m in new_by_sig.items():
         if sig in old_by_sig:
@@ -176,10 +187,12 @@ def _diff_members(old_members, new_members):
 
 # ---------- activities / sequences ----------
 
-def _diff_named_list(old_list, new_list, diff_one):
+def _diff_named_list(
+    old_list: list[Named], new_list: list[Named], diff_one: Callable[[Named, Named], Named]
+) -> list[Named]:
     old_by_name = {x.name: x for x in old_list}
     new_by_name = {x.name: x for x in new_list}
-    out = []
+    out: list[Named] = []
     for name, new_item in new_by_name.items():
         if name in old_by_name:
             out.append(diff_one(old_by_name[name], new_item))
@@ -225,7 +238,7 @@ def _diff_activity(old: Activity, new: Activity) -> Activity:
     old_node_by_id = {n.id: n for n in old.nodes}
     merged_node_by_id = {n.id: n for n in merged.nodes}
 
-    def edge_key(e: ActivityEdge, node_index: dict[str, ActivityNode]) -> tuple:
+    def edge_key(e: ActivityEdge, node_index: dict[str, ActivityNode]) -> tuple[object, ...]:
         src = node_index.get(e.source)
         tgt = node_index.get(e.target)
         sk = (src.kind, src.label) if src else (None, e.source)
@@ -241,9 +254,9 @@ def _diff_activity(old: Activity, new: Activity) -> Activity:
 
     for e in old.edges:
         if edge_key(e, old_node_by_id) not in new_edge_keys:
-            ghost = deepcopy(e)
-            ghost.status = DiffStatus.REMOVED
-            merged.edges.append(ghost)
+            ghost_edge = deepcopy(e)
+            ghost_edge.status = DiffStatus.REMOVED
+            merged.edges.append(ghost_edge)
 
     any_changed = any(n.status != DiffStatus.UNCHANGED for n in merged.nodes) or any(
         e.status != DiffStatus.UNCHANGED for e in merged.edges
@@ -255,12 +268,12 @@ def _diff_activity(old: Activity, new: Activity) -> Activity:
 def _diff_sequence(old: Sequence, new: Sequence) -> Sequence:
     merged = deepcopy(new)
 
-    def _msg_key(m):
+    def _msg_key(m: Message) -> tuple[object, ...]:
         # Include guard + is_return so changing only the surrounding
         # condition or swapping a call for a return is correctly diffed.
         return (m.sender, m.receiver, m.label, m.guard, m.is_return)
 
-    def _frag_key(f):
+    def _frag_key(f: Fragment) -> tuple[object, ...]:
         return (f.kind, f.label, f.start_row, f.end_row)
 
     new_msgs = {_msg_key(m) for m in new.messages}

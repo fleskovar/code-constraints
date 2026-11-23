@@ -38,15 +38,17 @@ from code_constraints.lint.rules.base import Rule, Severity
 __all__ = [
     "BASELINE_FILENAME",
     "CONFIG_FILENAME",
-    "ConfigError",
     "LOCKS_FILENAME",
-    "LoadedRules",
-    "ProjectConfig",
     "REFERENCE_FILENAME",
     "RULES_DIRNAME",
     "RULES_FILENAME",
+    "SCOPE_STEPS",
+    "ConfigError",
+    "LoadedRules",
+    "ProjectConfig",
     "available_rule_files",
     "build_rule",
+    "find_config_dir",
     "legacy_files",
     "load_project_config",
     "load_rules",
@@ -65,6 +67,9 @@ REFERENCE_FILENAME = "reference.xmi"
 # when present so an existing project doesn't break on upgrade.
 BASELINE_FILENAME = "baseline.yaml"
 LOCKS_FILENAME = "locks.yaml"
+#: The steps that read the source tree. `scopes:` in rules.yaml can give each
+#: one its own folder. A step with no entry reads `source:`.
+SCOPE_STEPS = ("diagrams", "snapshots", "proposals", "check")
 
 
 class ConfigError(ValueError):
@@ -81,6 +86,11 @@ class ProjectConfig:
     reference: Path | None = None
     json_out: Path | None = None
     log_out: Path | None = None
+    scopes: dict[str, Path] = field(default_factory=dict)
+
+    def source_for(self, step: str) -> Path:
+        """The folder that one step of the process reads."""
+        return self.scopes.get(step, self.source)
 
     @property
     def rules_path(self) -> Path:
@@ -97,6 +107,18 @@ class LoadedRules:
 
     def of_type(self, type_name: str) -> list[Rule]:
         return [r for r in self.rules if r.type_name == type_name]
+
+
+def find_config_dir(root: Path) -> Path:
+    """The `.cdec/` folder of `root`: there, or in a folder above it, up to the
+    root of the git repository. With none, the place where one goes."""
+    start = root.resolve()
+    for current in (start, *start.parents):
+        if (current / ".cdec").is_dir():
+            return current / ".cdec"
+        if (current / ".git").exists():
+            break
+    return start / ".cdec"
 
 
 def rules_path(config_dir: Path) -> Path:
@@ -224,6 +246,16 @@ def load_project_config(config_dir: Path) -> ProjectConfig:
     if not isinstance(output, dict):
         raise ConfigError(f"{where}: 'output' must be a mapping")
 
+    scopes = merged.get("scopes") or {}
+    if not isinstance(scopes, dict):
+        raise ConfigError(f"{where}: 'scopes' must be a mapping of step to folder")
+    unknown = sorted(str(step) for step in scopes if step not in SCOPE_STEPS)
+    if unknown:
+        raise ConfigError(
+            f"{where}: unknown step in 'scopes': {', '.join(unknown)}. "
+            f"The steps are: {', '.join(SCOPE_STEPS)}"
+        )
+
     return ProjectConfig(
         language=language,
         source=_resolve(source, config_dir.parent),
@@ -231,6 +263,7 @@ def load_project_config(config_dir: Path) -> ProjectConfig:
         reference=_resolve(reference_value, config_dir.parent) if reference_value else None,
         json_out=_resolve(output.get("json"), config_dir.parent) if output.get("json") else None,
         log_out=_resolve(output.get("log"), config_dir.parent) if output.get("log") else None,
+        scopes={step: _resolve(str(folder), config_dir.parent) for step, folder in scopes.items()},
     )
 
 

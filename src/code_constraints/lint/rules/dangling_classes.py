@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from code_constraints.core.model import Class, DiffStatus
 from code_constraints.lint.rules import register
@@ -55,9 +55,12 @@ class DanglingClasses(Rule):
             qn = cls.qualified_name
             if self.is_ignored(qn):
                 continue
-            if self.scope == "diff" and ctx.has_diff:
-                if cls.status not in (DiffStatus.ADDED, DiffStatus.CHANGED):
-                    continue
+            if (
+                self.scope == "diff"
+                and ctx.has_diff
+                and cls.status not in (DiffStatus.ADDED, DiffStatus.CHANGED)
+            ):
+                continue
             # Skip removed ghost classes — they're already gone.
             if cls.status == DiffStatus.REMOVED:
                 continue

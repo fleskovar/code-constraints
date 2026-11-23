@@ -208,16 +208,19 @@ the web UI). `--branch` targets a specific branch; `--no-frontend` skips the UI 
 
 code-constraints ships an [hcm](https://github.com/fleskovar/harness_config_manager) bundle
 with the agent configuration: four skills, the `cdec-architect` subagent, the `/cdec-plan`
-command and a context section. These two commands give the bundle to hcm. hcm then
-installs it into a harness with `hcm install code-constraints -t <harness>`.
+command and a context section. These commands give the bundle to hcm.
 
 ```
+cdec hcm install [-t HARNESS]...
+cdec hcm uninstall
 cdec hcm init [--dev]
 cdec hcm update [HCM UPDATE OPTIONS...]
 ```
 
 | Command | What it does |
 |---------|--------------|
+| `cdec hcm install -t claude-code` | Installs the bundle of this environment into the current project, with `hcm install <bundle folder> --track source`. The project follows that folder, not the registry, so each project gets the bundle of its own `code-constraints` version. Run it with the `cdec` of the project `.venv`. With no `-t`, it points the harnesses that have the bundle at this folder (`hcm update --from`). After an upgrade, run `hcm update`. The command needs an hcm with `--track`. |
+| `cdec hcm uninstall` | Removes the bundle from every harness of the current project. |
 | `cdec hcm init` | Registers the bundle of this installation in the hcm registry. You can run it again at any time. The registry entry keeps its id. |
 | `cdec hcm init --dev` | Registers the working copy in place, for the development of the bundle. hcm then reads each edit on the next `hcm update`. |
 | `cdec hcm update` | Registers the bundle again, then runs `hcm update code-constraints` in the current folder. Run it after an upgrade of code-constraints. It sends its options to `hcm update`, for example `-t claude-code`, `-s user`, `--no-prompt` and `--dry-run`. |
@@ -650,11 +653,10 @@ Parse the current code, diff it against the reference, and open the web viewer s
 the diff — added/removed/changed elements highlighted, with the change walkthrough
 populated.
 
-Here the reference model is treated as the **target** architecture and the codebase as the
-**current** state. So elements present in the reference but missing from the code show as
-green additions ("the code still needs to grow this"), and elements in the code but absent
-from the reference show as red removals. This is intentionally the inverse of the
-`reference-architecture` rule and of `diff-vs-xmi`, where the reference is the *old* side.
+The later state is the new side. A **goal** (`cdec reference set`) is ahead of the code, so
+elements that only the goal has show as green additions ("the code still needs to grow
+this"). A **snapshot** (`-A reference`, `cdec init`) is behind the code, so elements that the
+code gained since the snapshot show as green additions.
 
 ```
 cdec reference show [SOURCE] [--reference MODEL] [--lang L] [--config .cdec] \
@@ -716,14 +718,15 @@ The viewer has five pages for an open folder:
 
 | Page | Purpose |
 |---|---|
-| **Project** | The home of the project: the codebase, the next step of the journey (greenfield or brownfield), and one card for each task. For a folder with no `.cdec/` folder, it creates the project config. A folder opens on this page. |
-| **Diagrams** | The class, package, activity and sequence diagrams. **Show** chooses the model. **compared with** adds the diff colours of the change from a second model. In **Edit** mode, **Set as goal…** writes the edited diagram to `.cdec/reference.xmi` and records a goal. |
+| **Project** | The home of the project: every diagram and model file, the proposals to review, the folder of each step, a progress bar of the journey (greenfield or brownfield), and one button for each task. For a folder with no `.cdec/` folder, it creates the project config. A folder opens on this page. |
+| **Diagrams** | The class, package, activity and sequence diagrams. **Open…** lists every model and file. **New** chooses the model. **Original** adds an earlier model, and **Original / Changes / New** switches between the two models and their differences. In **Edit** mode, **Set as goal…** writes the edited diagram to `.cdec/reference.xmi` and records a goal. |
 | **Rules** | What the project demands, in three tabs. **Rules**: each entry of `rules.yaml`, with its severity, **Change…** and **Remove**. **Constraints in the code**: each constraint tag, with the class or the method that has it. **Locks**: each locked element with the state of its digest. |
 | **Checks** | `cdec check`, in two tabs. **Run cdec check**: the options of the CLI (**Fail on**, the rule files, the baseline, the bypass of the locks), the command line, the verdict and the exit code, the issues to filter and group, and the change since the run before. Each issue has **Diagram**, **Editor** (the file at the line) and **Accept…**. **Text output** is the text of the CLI; **Download JSON** is `--format json`. **Accepted issues**: the `exceptions:` list, with **Withdraw** and the removal of stale entries. |
-| **Timeline** | The entries of `.cdec/history/` in a row, oldest first, then **The code of today**. Each step shows its model on the diagram, the rules that were on, and what changed since the step before. **Play** shows the steps in order. The left and right arrow keys move along the row. |
+| **Diagrams**, the **Timeline** drawer | A drawer at the bottom of the Diagrams page. A step shows on the diagram of the page. The snapshots of `.cdec/snapshots/` are on one line, oldest first from the epoch; the newest is the code of today. Two lanes above the line mark the changes of the rules and of the locks. Each plan (a proposal) is a branch below the line, from the snapshot that it starts from to the snapshot where the code reached it. A right click on a snapshot sets the epoch, renames or deletes it. A right click on a plan locks it: the plan becomes the goal, the rule `locked-plan` makes `cdec check` fail until the code matches it, and a Stop hook in `.claude/settings.local.json` makes Claude Code run `cdec check` before it ends a turn. **Decision log** lists `.cdec/history/`. |
 
-A page names a model in one of five ways: the code of today, the target (the reference
-model), a step of the timeline, a git revision, or a model file (`.xmi` or `.json`). The
+A page names a model in one of these ways: the code of today, the target (the reference
+model), a proposal, a step of the timeline, a git revision, a model file in `.cdec/`, or a
+model file that you add (`.xmi` or `.json`). The
 **Diagrams** page shows one model, or the change between two. The **Checks** page runs the
 rules on one model against another.
 
@@ -758,10 +761,18 @@ Each task of the CLI has a place in the viewer:
 | Accept one issue, or all open issues | **Checks** | `cdec exceptions allow`, `cdec check -A rules` |
 | Withdraw an accepted issue, remove the stale ones | **Checks**, **Accepted issues** | `cdec exceptions remove`, `cdec exceptions prune` |
 | Plan a change | **Diagrams**, **Edit**, **Set as goal…** | `cdec reference set` |
-| Show a model, or compare two models | **Diagrams**, **Show** and **compared with** | `cdec diff`, `cdec diff-vs-xmi`, `cdec diff-xmi`, `cdec reference show` |
-| See the code against the goal | **Timeline**, **The code of today** | `cdec reference show` |
-| See the rules that were on at each step | **Timeline** | `cdec history` |
-| Record progress | **Timeline**, **Record a checkpoint…** | `cdec history add` |
+| Show a model, or compare two models | **Diagrams**, **Original** and **New** | `cdec diff`, `cdec diff-vs-xmi`, `cdec diff-xmi`, `cdec reference show` |
+| See the code against the goal | **Diagrams**, Timeline drawer, the newest snapshot | `cdec reference show` |
+| See the rules that were on at each step | **Diagrams**, Timeline drawer, **Decision log** | `cdec history` |
+| Record progress | **Diagrams**, Timeline drawer, **Take a snapshot** | `cdec snapshot take`; `cdec history add` (a checkpoint of the decision log) |
+| See the snapshots and the plans | **Diagrams**, Timeline drawer | `cdec timeline` |
+| Rename or delete a snapshot, set the epoch | **Diagrams**, Timeline drawer, right-click a snapshot | `cdec snapshot rename`, `cdec snapshot delete`, `cdec snapshot epoch` |
+| Add or edit a plan | **Diagrams**, Timeline drawer, right-click a snapshot or a plan; **Diagrams**, **Edit**, **Save as plan** | `cdec propose MODEL`, `cdec plan set`, `cdec design --from snapshot:ID` |
+| Accept or dismiss a waiting plan | **Project**, the proposal | `cdec plan accept`, `cdec plan dismiss` |
+| Delete a plan | **Diagrams**, Timeline drawer, right-click the plan | `cdec plan delete` |
+| Go back to a snapshot, or restart the timeline | **Diagrams**, Timeline drawer, **Go back to this snapshot…** or **Restart…** | `cdec timeline rollback`, `cdec timeline restart` |
+| Lock a plan for the coding agent | **Diagrams**, Timeline drawer, right-click the plan, **Lock the plan…** | `cdec plan lock`, `cdec plan unlock` |
+| Turn the agent hook on or off | Timeline drawer or **Checks**, **Agent hook** | `cdec agent-hook on`, `cdec agent-hook off` |
 | Accept the code as the reference | **Accept the code as the reference** wizard | `cdec check -A reference` |
 | Run the check in CI, set up a coding agent | **Run the check automatically** wizard | writes `cdec-ci.sh` / `cdec-ci.bat`; shows the CI, pre-commit, hcm and MCP texts |
 
@@ -797,7 +808,7 @@ cdec ui parse [PATH] [--lang L] [--host 127.0.0.1] [--port 8765]
 
 #### `cdec propose`
 
-Push a **proposed** architecture to the viewer, diffed against a baseline. This is the
+Put a **proposed** architecture up for review, diffed against a baseline. This is the
 interactive half of the design loop: green = still to build, red = to be removed.
 
 ```
@@ -809,16 +820,23 @@ cdec propose MODEL [--source DIR] [--lang L] [--config .cdec] \
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `MODEL` | — | Proposed architecture (`.json` is easiest to author). |
-| `--source` | from config | Source tree the proposal is for. |
+| `--source` | `scopes.proposals`, then `source` | Source tree the proposal is for. |
 | `--lang` | from config / auto | Language. |
 | `--against` | `source` | Baseline: `source` (current code) · `reference` (`.cdec/reference.xmi`) · `none`. |
 | `--focus` | — | Comma-separated qualified class names; the viewer pre-filters to these. |
-| `--no-browser` | off | Push and print the URL without opening a tab. |
+| `--no-browser` | off | Open no tab and start no viewer. The command returns at once. |
+
+**Every proposal is saved in `.cdec/proposals/`.** The project in `cdec ui` then shows that
+it waits for a review, also when no viewer ran at the time of the push. A second push of one
+file replaces the first. A file that an agent writes directly into the folder counts too.
+**Set as goal…** and **Dismiss** in the viewer move the file to `.cdec/proposals/reviewed/`.
+`cdec reference set` does the same for the proposal of that file.
 
 **Re-running `propose` refreshes an already-open viewer tab in place** — no new tabs, no
 manual reload — which is what makes it usable as a conversation loop: edit the model,
 re-propose, discuss, repeat. If a `cdec ui` instance is already listening on the port it
-is reused; otherwise a server is started (blocking) with the proposal pre-loaded.
+is reused. If none runs, a server is started (blocking) with the proposal pre-loaded, unless
+you pass `--no-browser`.
 
 Once the design is agreed, freeze it with `cdec reference set MODEL`.
 
@@ -843,6 +861,55 @@ Three other commands write an entry:
 | `cdec init` | `start` |
 | `cdec reference set MODEL` | `goal` |
 | `cdec check --automatic-exceptions reference` | `checkpoint`. The model became the reference, so an open goal closes. |
+
+### 2.8 The Timeline (`cdec snapshot`, `cdec timeline`, `cdec plan`)
+
+These commands make the same edits as the **Timeline** drawer of `cdec ui`. The web app,
+the CLI and the MCP server call one library, `code_constraints.timeline`.
+
+```
+cdec timeline [--format text|json] [--config .cdec]
+cdec timeline rollback SNAPSHOT [--reference]
+cdec timeline restart [--keep-plans] [--clear-log] [--source DIR] [--lang L]
+
+cdec snapshot take [NAME] [--source DIR] [--lang L]
+cdec snapshot rename SNAPSHOT NAME
+cdec snapshot delete SNAPSHOT
+cdec snapshot epoch [SNAPSHOT]
+
+cdec plan set PLAN [--base SNAPSHOT] [--merged SNAPSHOT] [--title T]
+cdec plan accept PLAN [--title T] [-m TEXT]
+cdec plan dismiss PLAN
+cdec plan lock PLAN [--title T] [-m TEXT] [--no-hook]
+cdec plan unlock PLAN
+cdec plan delete PLAN
+
+cdec agent-hook [on|off]
+```
+
+| Command | Effect |
+|---|---|
+| `cdec timeline` | Lists the snapshots (oldest first, `*` marks the epoch), the plans with their state, and the agent hook. It writes nothing. |
+| `cdec snapshot take` | Parses the code (`scopes.snapshots`, then `source`) and adds the model to `.cdec/snapshots/`. When the newest snapshot has the same structure, it writes nothing. When the code matches the locked plan, the plan ends at the new snapshot and the rule `locked-plan` goes. A snapshot needs no `rules.yaml`. |
+| `cdec snapshot epoch` | Starts the line at one snapshot. With no id, the line starts at the oldest. The older snapshots stay. |
+| `cdec snapshot delete` | Deletes one snapshot. A plan that starts or ends in it loses that end. |
+| `cdec timeline rollback` | Deletes the snapshots after `SNAPSHOT`. `--reference` also makes `SNAPSHOT` the reference. The code does not change. |
+| `cdec timeline restart` | Deletes every snapshot and every plan, then takes a snapshot of the code. `--keep-plans` keeps the plans. `--clear-log` also deletes `.cdec/history/`. The reference and the rules stay. |
+| `cdec plan set` | Sets the snapshot that a plan starts from (`--base`) or ends in (`--merged`), or renames the plan. `""` removes an end. |
+| `cdec plan accept` | Makes a waiting plan the goal, as `cdec reference set` does. |
+| `cdec plan dismiss` | Moves a waiting plan to `.cdec/proposals/reviewed/` with no other change. |
+| `cdec plan lock` | Makes the plan the goal and adds the rule `locked-plan` to `rules.yaml`. Then `cdec check` fails until the code matches the plan. A waiting plan is accepted, and the plan that was locked before is unlocked. Without `--no-hook`, it also adds the Stop hook (below). It needs `rules.yaml`, and it refuses a project with the folder layout `.cdec/rules/`. |
+| `cdec plan unlock` | Removes the rule `locked-plan`. The goal and the hook stay. |
+| `cdec plan delete` | Deletes a plan. A locked plan takes its rule with it; the goal stays. |
+| `cdec agent-hook` | Shows the Stop hook in `.claude/settings.local.json`, or adds (`on`) or removes (`off`) it. The hook runs `cdec check` before Claude Code ends a turn. Do not commit that file: the command names the Python of this install. |
+
+`PLAN` is the name of a proposal file, as `cdec timeline` lists it: `billing.json` while
+it waits, `reviewed/billing.json` after a decision. `SNAPSHOT` is an id from
+`cdec timeline`. The model names `snapshot:ID` and `proposal:PLAN` also work in
+`cdec design --from` and `cdec info`.
+
+An unknown snapshot or plan, or a project that cannot take the edit, prints the reason
+and exits with code `2`.
 
 ---
 
@@ -898,6 +965,8 @@ Top-level keys that say what to check and where.
 ```yaml
 language: python                 # python | csharp | odin | lua | julia | typescript | svelte
 source: .                        # source tree, relative to the project root
+scopes:                          # optional: one folder for one step
+  snapshots: src/app
 reference: .cdec/reference.xmi   # default baseline model; omit to require --base-ref
 output:
   json: null                     # optional default for --json-out
@@ -907,10 +976,15 @@ output:
 | Key | Required | Meaning |
 |-----|----------|---------|
 | `language` | yes | Parser to use: `python`, `csharp`, `odin`, `lua`, `julia`, `typescript` or `svelte`. |
-| `source` | yes | Directory parsed by `cdec check`, resolved relative to the project root. |
+| `source` | yes | The code folder: cdec analyzes this folder and ignores the rest of the project. It is resolved relative to the project root. |
+| `scopes` | no | One folder for one step: `diagrams` (the code in the viewer), `snapshots` (`-A reference`, `cdec history add`), `proposals` (`cdec propose`, `cdec design --from code`), `check` (`cdec check`, `cdec exceptions`). A step with no entry reads `source`. Another key is an error. `--source` overrides both. |
 | `reference` | no | Default baseline model. Omit it and `scope: diff` rules need `--base-ref`. |
 | `output.json` | no | Default path for the JSON report (`--json-out` overrides). |
 | `output.log` | no | Default path for the teed human log (`--log-out` overrides). |
+
+Class names come from the parsed folder. Two steps that compare their models need matching
+folders: `check` with `snapshots`, and `proposals` with the folder that the proposal was
+written for.
 
 The legacy nesting `baseline: {reference: …}` still resolves, for projects that have not
 migrated.

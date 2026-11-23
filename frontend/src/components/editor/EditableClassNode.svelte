@@ -9,6 +9,8 @@
     setOperations,
   } from "../../lib/state/editor.svelte";
   import type { ClassFlowNode } from "../diagram/types";
+  import { kindPresentation } from "../../lib/kinds";
+  import { ruleBadgeLabel, rulePresentation, ruleTooltip } from "../../lib/rules";
 
   let { data, id, selected }: NodeProps<ClassFlowNode> = $props();
 
@@ -50,7 +52,16 @@
                 : "",
   );
 
-  const isHighlighted = $derived(diagramState.selectedClassId === id);
+  // The same selection and the same visibility options as ClassNode, so view
+  // mode and edit mode show the class in the same way.
+  const isHighlighted = $derived(
+    diagramState.selectedClassId === id || diagramState.highlightedNodeIds.has(id),
+  );
+  const compact = $derived(diagramState.lodEnabled && diagramState.lodTier !== "full");
+  // The colour of the kind, as in ClassNode: a stripe on the left, and a header
+  // tint only while the class has no diff status, so the diff colours win.
+  const kp = $derived(kindPresentation(data.kind));
+  const headerStyle = $derived(data.status === "unchanged" ? `background:${kp.tint}` : "");
 
   // Trigger custom DOM events so the canvas can open the right modal without
   // a tight coupling to the parent. The canvas listens for these via the
@@ -64,9 +75,12 @@
   class="class-node status-{data.status} editable"
   class:selected
   class:highlighted={isHighlighted}
+  class:compact
+  style="border-left: 5px solid {kp.color}"
 >
   <Handle type="target" position={Position.Top} />
   <header
+    style={headerStyle}
     ondblclick={() =>
       emit("edit-class", { qualifiedName: data.qualifiedName })}
     role="button"
@@ -83,7 +97,18 @@
         emit("edit-class", { qualifiedName: data.qualifiedName });
       }}>✎</button
     >
+    <!-- The tags of the class, as in ClassNode. Labels only: a click edits the class. -->
+    {#if !compact && data.rules?.length}
+      <span class="rule-badges">
+        {#each data.rules as r, i (i + "|" + r.name)}
+          <span class="rule-badge" style="background:{rulePresentation(r.name).color}" title={ruleTooltip(r)}
+            >{ruleBadgeLabel(r)}</span
+          >
+        {/each}
+      </span>
+    {/if}
   </header>
+  {#if !compact && diagramState.showAttributes}
   <ul
     class="members attributes"
     ondblclick={() =>
@@ -105,6 +130,8 @@
       >
     </li>
   </ul>
+  {/if}
+  {#if !compact && diagramState.showOperations}
   <ul
     class="members operations"
     ondblclick={() =>
@@ -130,6 +157,7 @@
       <button title="Add method" onclick={quickAddOperation}>+ method</button>
     </li>
   </ul>
+  {/if}
   <Handle type="source" position={Position.Bottom} />
 </div>
 
@@ -171,6 +199,20 @@
   }
   .name {
     font-weight: 600;
+  }
+  .rule-badges {
+    display: block;
+    margin-top: 3px;
+  }
+  .rule-badge {
+    display: inline-block;
+    color: #fff;
+    font-size: 9px;
+    line-height: 1.2;
+    padding: 0 4px;
+    border-radius: 3px;
+    margin: 1px 2px 0 0;
+    vertical-align: middle;
   }
   .pencil {
     position: absolute;

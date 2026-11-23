@@ -6,10 +6,11 @@ All parsers (Python AST, C# tree-sitter) produce a `Project`; all consumers
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from hashlib import sha1
-from typing import Iterator, Literal, get_args
+from typing import Literal, get_args
 
 
 class DiffStatus(str, Enum):
@@ -270,6 +271,32 @@ SUPPORTED_LANGUAGES: tuple[str, ...] = get_args(SourceLanguage)
 
 
 @dataclass
+class ModelInfo:
+    """What a model file is, and where it comes from (`core/provenance.py`).
+
+    A `snapshot` records the code: `commit`, `branch` and `dirty` are the git
+    state of the parsed folder, and `source` is that folder relative to the
+    repository. A `design` records a target: `based_on` is the model that the
+    design started from, `rationale` is why the change is wanted, and `notes`
+    gives the reason per element (key: a qualified name).
+    """
+
+    kind: str = "snapshot"  # snapshot | design
+    id: str = ""
+    title: str = ""
+    created: str = ""
+    author: str = ""
+    commit: str = ""
+    branch: str = ""
+    dirty: bool = False
+    source: str = ""
+    rationale: str = ""
+    # A shallow copy: its own `based_on`, `notes` and `rationale` are empty.
+    based_on: ModelInfo | None = None
+    notes: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class Project:
     source_language: SourceLanguage
     packages: list[Package] = field(default_factory=list)
@@ -277,6 +304,9 @@ class Project:
     sequences: list[Sequence] = field(default_factory=list)
     associations: list[Association] = field(default_factory=list)
     root_path: str = ""
+    # None for a model that no front end stamped: a model of an older cdec,
+    # or the parse inside a `cdec check` run, which is not a document.
+    info: ModelInfo | None = None
 
     def iter_classes(self) -> Iterator[Class]:
         for pkg in _walk_packages(self.packages):
@@ -295,5 +325,5 @@ def _stable_id(kind: str, qualified_name: str) -> str:
     sha1 is used purely as a hash (no security implications); the prefix keeps
     IDs readable in the XMI.
     """
-    h = sha1(f"{kind}|{qualified_name}".encode("utf-8")).hexdigest()[:16]
+    h = sha1(f"{kind}|{qualified_name}".encode()).hexdigest()[:16]
     return f"{kind.lower()}-{h}"

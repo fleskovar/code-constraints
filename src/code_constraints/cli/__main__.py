@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import quote
 
 import typer
 from git import Repo
 
 from code_constraints.cli.detect import detect_language
-
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.model import SUPPORTED_LANGUAGES, SourceLanguage
 from code_constraints.core.model_io import UnsupportedModelFormat, load_model, save_model
@@ -32,7 +31,8 @@ if TYPE_CHECKING:
     # doesn't pay for any of it.
     from collections.abc import Callable
 
-    from code_constraints.lint.config import LoadedRules
+    from code_constraints.core.model import Project
+    from code_constraints.lint.config import LoadedRules, ProjectConfig
     from code_constraints.lint.engine import SourceContext
     from code_constraints.lint.report import Report
     from code_constraints.lint.rules.base import RuleContext
@@ -70,8 +70,14 @@ def parse(
     lang: str = typer.Option(..., "--lang", help="python | csharp | typescript | svelte | odin | lua | julia"),
     out: Path = typer.Option(..., "--out", help="Destination model file (.xmi or .json)"),
 ) -> None:
-    """Parse a source tree and write a model file (XMI 2.1 or editor JSON)."""
-    project = _parse_project(path, lang)
+    """Parse a source tree and write a model file (XMI 2.1 or editor JSON).
+
+    The file is a snapshot: it records the git commit and branch of the tree,
+    and whether the tree had uncommitted changes (`cdec info FILE`).
+    """
+    from code_constraints.core.provenance import stamp_snapshot
+
+    project = stamp_snapshot(_parse_project(path, lang))
     _save_model_cli(project, out)
     typer.echo(f"wrote {out}")
 
@@ -93,6 +99,130 @@ def convert(
     typer.echo(f"wrote {dest}")
 
 
+_MODEL_NAME_HELP = (
+    "code (parse the source now) | reference (.cdec/reference.xmi) | "
+    "history:<entry id> | snapshot:<snapshot id> | proposal:<plan name> | "
+    "a model file (.json or .xmi)"
+)
+
+
+@app.command()
+def design(
+    out: Path = typer.Argument(..., help="The design file to write (.json or .xmi)."),
+    start: str = typer.Option("code", "--from", help=f"The starting point: {_MODEL_NAME_HELP}."),
+    title: str = typer.Option("", "--title", help="A short name for the design."),
+    message: str = typer.Option("", "--message", "-m", help="Why the change is wanted."),
+    source: Path | None = typer.Option(None, "--source", help="Override the source tree."),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Start a design: a copy of a model that records where it starts from.
+
+    Edit the file into the target architecture, then show it with
+    `cdec propose`. The file keeps `info.based_on` (the snapshot or the design
+    it started from, with its git commit), `info.rationale` (why) and
+    `info.notes` (why, per element), so the plan and its starting point travel
+    together.
+    """
+    from code_constraints.core.provenance import start_design, summary
+
+    project = _model_by_name(start, source, lang, config_dir)
+    project.info = start_design(project.info, title=title, rationale=message)
+    _save_model_cli(project, out)
+    typer.echo(f"wrote {out}")
+    typer.echo(f"  {summary(project.info)}")
+    typer.echo(f"edit it, then review it with: cdec propose {out}")
+
+
+@app.command()
+def info(
+    model: str = typer.Argument(..., help=_MODEL_NAME_HELP),
+    fmt: str = typer.Option("text", "--format", help="text | json"),
+    source: Path | None = typer.Option(None, "--source", help="Override the source tree."),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Show what a model is: a snapshot or a design, its starting point, why.
+
+    For a design, it also compares the code of today with it (class level):
+    the classes still to build, to change, and in the code but not planned.
+    This command writes nothing.
+    """
+    import json
+    from dataclasses import asdict
+
+    from code_constraints import journal
+    from code_constraints.core.provenance import DESIGN, summary
+
+    project = _model_by_name(model, source, lang, config_dir)
+    meta = project.info
+    distance: dict[str, int] | None = None
+    if meta is not None and meta.kind == DESIGN and model != "code":
+        try:
+            code = _model_by_name("code", source, lang, config_dir)
+            distance = journal.distance(code, project)
+        except (typer.BadParameter, ValueError):
+            distance = None  # No source tree resolves, or another language.
+    if fmt == "json":
+        typer.echo(json.dumps(
+            {"info": asdict(meta) if meta else None, "summary": summary(meta),
+             "classes": sum(1 for _ in project.iter_classes()), "distance": distance},
+            indent=2,
+        ))
+        return
+    typer.echo(summary(meta))
+    if meta is None:
+        return
+    rows = [("kind", meta.kind), ("id", meta.id), ("title", meta.title),
+            ("created", meta.created), ("author", meta.author), ("commit", meta.commit),
+            ("branch", meta.branch), ("source", meta.source)]
+    for label, value in rows:
+        if value:
+            typer.echo(f"  {label:<9} {value}")
+    if meta.dirty:
+        typer.echo("  dirty     yes: the parsed folder had uncommitted changes")
+    if meta.based_on is not None:
+        typer.echo(f"  from      {summary(meta.based_on)} [{meta.based_on.id}]")
+    for line in meta.rationale.splitlines():
+        typer.echo(f"  why       {line}")
+    for element, note in meta.notes.items():
+        typer.echo(f"  note      {element}: {note}")
+    if distance is not None:
+        typer.echo(f"  the code  {_distance_text(distance)}")
+
+
+def _model_by_name(
+    name: str, source: Path | None, lang: str | None, config_dir: Path
+) -> Project:
+    """The model that a model name names: the same names as the web app."""
+    from code_constraints import journal
+    from code_constraints.core.provenance import stamp_snapshot
+
+    if name == "code":
+        # A design starts from this model, so it reads the folder of proposals.
+        source_path, chosen_lang, _ref = _resolve_reference_inputs(
+            source, lang, None, config_dir, step="proposals"
+        )
+        return stamp_snapshot(_parse_project(source_path, chosen_lang))
+    if name == "reference":
+        try:
+            path = load_project_config(config_dir).reference_path
+        except ConfigError:
+            path = config_dir / REFERENCE_FILENAME
+    elif name.startswith("history:"):
+        path = journal.model_path(config_dir, name.partition(":")[2])
+    else:
+        from code_constraints import timeline
+
+        try:
+            path = timeline.model_file(config_dir, name) or Path(name)
+        except KeyError as exc:
+            raise typer.BadParameter(str(exc.args[0])) from exc
+    if not path.is_file():
+        raise typer.BadParameter(f"no model at {path}")
+    return _load_model_cli(path)
+
+
 @app.command()
 def diff(
     old_ref: str = typer.Argument(...),
@@ -105,6 +235,8 @@ def diff(
     ),
 ) -> None:
     """Diff two git revisions and emit an annotated XMI."""
+    from code_constraints.core.provenance import revision_info
+
     repo_path = repo.resolve()
     git_repo = Repo(str(repo_path))
     with tempfile.TemporaryDirectory(prefix="cdec-diff-") as tmp:
@@ -114,6 +246,7 @@ def diff(
         target_new = new_dir / subpath if subpath else new_dir
         old_proj = _parse_project(target_old, lang)
         new_proj = _parse_project(target_new, lang)
+        new_proj.info = revision_info(git_repo, new_ref, subpath)
         annotated = diff_projects(old_proj, new_proj)
         _save_model_cli(annotated, out)
     typer.echo(f"wrote {out}")
@@ -139,8 +272,10 @@ def diff_vs_xmi(
     it. The reference XMI is treated as the OLD side; the freshly-parsed
     source is the NEW. Both must share the same `source_language`.
     """
+    from code_constraints.core.provenance import stamp_snapshot
+
     old_proj = _load_model_cli(reference_xmi)
-    new_proj = _parse_project(source_path, lang)
+    new_proj = stamp_snapshot(_parse_project(source_path, lang))
     try:
         annotated = diff_projects(old_proj, new_proj)
     except ValueError as exc:
@@ -239,7 +374,7 @@ def update_assets(
     ),
     no_agents: bool = typer.Option(False, "--no-agents", help="Skip updating Claude agent files."),
     no_shims: bool = typer.Option(False, "--no-shims", help="Skip updating language shims."),
-    lang: Optional[str] = typer.Option(
+    lang: str | None = typer.Option(
         None, "--lang", help="Language for shims (read from .cdec/rules.yaml if omitted)."
     ),
 ) -> None:
@@ -285,7 +420,7 @@ def update_assets(
 
 @app.command()
 def update(
-    branch: Optional[str] = typer.Option(
+    branch: str | None = typer.Option(
         None, "--branch", help="Branch to update to (default: the currently checked-out branch)."
     ),
     no_frontend: bool = typer.Option(
@@ -324,10 +459,10 @@ def check(
     config_dir: Path = typer.Option(
         Path(".cdec"), "--config", help="`.cdec/` folder holding rules.yaml."
     ),
-    source: Optional[Path] = typer.Option(
+    source: Path | None = typer.Option(
         None, "--source", help="Override the source tree from rules.yaml."
     ),
-    lang: Optional[str] = typer.Option(
+    lang: str | None = typer.Option(
         None, "--lang", help="Override the language from rules.yaml."
     ),
     rules_file: list[str] = typer.Option(
@@ -338,16 +473,16 @@ def check(
             "`.cdec/rules/`. Repeatable or comma-separated."
         ),
     ),
-    base_ref: Optional[str] = typer.Option(
+    base_ref: str | None = typer.Option(
         None, "--base-ref", help="Git ref to use as the diff baseline (parsed live)."
     ),
-    reference: Optional[Path] = typer.Option(
+    reference: Path | None = typer.Option(
         None, "--reference", help="Override the reference model (default: .cdec/reference.xmi)."
     ),
     repo: Path = typer.Option(Path("."), "--repo", help="Git repo root (only used with --base-ref)."),
     format: str = typer.Option("human", "--format", help="human | json"),
-    json_out: Optional[Path] = typer.Option(None, "--json-out", help="Also write a JSON report."),
-    log_out: Optional[Path] = typer.Option(None, "--log-out", help="Also tee the human report to a file."),
+    json_out: Path | None = typer.Option(None, "--json-out", help="Also write a JSON report."),
+    log_out: Path | None = typer.Option(None, "--log-out", help="Also tee the human report to a file."),
     fail_on: str = typer.Option("error", "--fail-on", help="error | warning | none"),
     automatic_exceptions: list[str] = typer.Option(
         [], "--automatic-exceptions", "-A", metavar="WHAT",
@@ -408,7 +543,8 @@ def check(
         raise typer.BadParameter("--target applies to `--automatic-exceptions locks`")
 
     cfg = _load_config_cli(config_dir)
-    source_path = source.resolve() if source else cfg.source
+    source_path = source.resolve() if source else cfg.source_for("check")
+    snapshot_source = source.resolve() if source else cfg.source_for("snapshots")
     language = lang or cfg.language
     if language not in SUPPORTED_LANGUAGES:
         raise typer.BadParameter(f"unsupported language: {language}")
@@ -425,7 +561,7 @@ def check(
         reference_path=reference or cfg.reference_path,
     )
 
-    def run(*, filtered: bool) -> "Report":
+    def run(*, filtered: bool) -> Report:
         """Parse, resolve the baseline, and run every rule. `filtered` applies
         the recorded exceptions; the grandfathering pass needs the raw set."""
         from code_constraints.lint.pipeline import PipelineError, run_check
@@ -451,7 +587,8 @@ def check(
 
     if accept:
         _apply_automatic_exceptions(
-            accept, loaded, ctx_info, config_dir, run, force=force, only=only, note=message
+            accept, loaded, ctx_info, config_dir, run,
+            force=force, only=only, note=message, snapshot_source=snapshot_source,
         )
         return
 
@@ -503,14 +640,15 @@ def _parse_auto_accept(values: list[str]) -> set[str]:
 
 def _apply_automatic_exceptions(
     accept: set[str],
-    loaded: "LoadedRules",
-    ctx_info: "SourceContext",
+    loaded: LoadedRules,
+    ctx_info: SourceContext,
     config_dir: Path,
-    run: "Callable[..., Report]",
+    run: Callable[..., Report],
     *,
     force: bool,
     only: list[str],
     note: str = "",
+    snapshot_source: Path | None = None,
 ) -> None:
     """Record the current state as approved, instead of failing on it.
 
@@ -520,6 +658,8 @@ def _apply_automatic_exceptions(
     it the other way round and you would write exceptions for issues the
     re-snapshot was about to erase.
     """
+    from dataclasses import replace
+
     from code_constraints.lint.rules.base import RuleSkipped
 
     ordered = (
@@ -530,10 +670,16 @@ def _apply_automatic_exceptions(
         if what not in accept:
             continue
         rules = loaded.of_type(type_name)
+        # A reference is a snapshot, so it reads the folder of the snapshots.
+        step_info = (
+            replace(ctx_info, source=snapshot_source)
+            if what == "reference" and snapshot_source is not None
+            else ctx_info
+        )
         if not rules and what == "reference":
             # The reference is also the baseline of every `scope: diff` rule,
             # so it is re-snapshotted without a `reference-architecture` rule.
-            _snapshot_project_reference(ctx_info, config_dir, note)
+            _snapshot_project_reference(step_info, config_dir, note)
             continue
         if not rules:
             typer.echo(
@@ -545,7 +691,7 @@ def _apply_automatic_exceptions(
             typer.echo(f"[{rule.rule_id}] recording the current state:")
             try:
                 lines = rule.accept_current_state(
-                    _auto_accept_context(ctx_info),
+                    _auto_accept_context(step_info),
                     force=force,
                     # `--target` names locked elements. The reference is one
                     # snapshot, so it has nothing to narrow.
@@ -561,7 +707,7 @@ def _apply_automatic_exceptions(
                     config_dir,
                     "checkpoint",
                     "Reference re-snapshotted",
-                    rule.reference_path(_auto_accept_context(ctx_info)),  # type: ignore[attr-defined]
+                    rule.reference_path(_auto_accept_context(step_info)),  # type: ignore[attr-defined]
                     note,
                 )
 
@@ -585,7 +731,7 @@ def _apply_automatic_exceptions(
 
 
 def _snapshot_project_reference(
-    ctx_info: "SourceContext", config_dir: Path, note: str
+    ctx_info: SourceContext, config_dir: Path, note: str
 ) -> None:
     from code_constraints.lint.pipeline import snapshot_reference
 
@@ -610,7 +756,7 @@ def _record_history(
         typer.echo(f"history: recorded {entry.kind} {entry.id}")
 
 
-def _auto_accept_context(source_context: "SourceContext") -> "RuleContext":
+def _auto_accept_context(source_context: SourceContext) -> RuleContext:
     """A minimal `RuleContext` for `accept_current_state`.
 
     The baselining hooks re-read the source themselves and never look at the
@@ -731,12 +877,12 @@ app.add_typer(exceptions_app, name="baseline", hidden=True)
 @exceptions_app.command("review")
 def exceptions_review(
     config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
-    out: Optional[Path] = typer.Option(
+    out: Path | None = typer.Option(
         None, "--out", "-o", help="Write the review file here (default: stdout)."
     ),
-    source: Optional[Path] = typer.Option(None, "--source", help="Override source tree."),
-    reference: Optional[Path] = typer.Option(None, "--reference", help="Override the reference model."),
-    base_ref: Optional[str] = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
+    source: Path | None = typer.Option(None, "--source", help="Override source tree."),
+    reference: Path | None = typer.Option(None, "--reference", help="Override the reference model."),
+    base_ref: str | None = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
     repo: Path = typer.Option(Path("."), "--repo", help="Git repo root (only used with --base-ref)."),
     include_waived: bool = typer.Option(
         False, "--all", help="Include already-accepted issues (mark them [REMOVE] to withdraw)."
@@ -786,9 +932,9 @@ def exceptions_patch(
     reason: str = typer.Option(
         "", "--reason", help="Reason applied to lines that don't carry [ALLOW: …]."
     ),
-    source: Optional[Path] = typer.Option(None, "--source", help="Override source tree."),
-    reference: Optional[Path] = typer.Option(None, "--reference", help="Override the reference model."),
-    base_ref: Optional[str] = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
+    source: Path | None = typer.Option(None, "--source", help="Override source tree."),
+    reference: Path | None = typer.Option(None, "--reference", help="Override the reference model."),
+    base_ref: str | None = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
     repo: Path = typer.Option(Path("."), "--repo", help="Git repo root (only used with --base-ref)."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would change; write nothing."),
     ignore_unknown: bool = typer.Option(
@@ -831,9 +977,9 @@ def exceptions_allow(
     keys: list[str] = typer.Argument(..., help="Issue keys, e.g. V-1A2B3C4D."),
     config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
     reason: str = typer.Option("", "--reason", help="Why this issue is acceptable."),
-    source: Optional[Path] = typer.Option(None, "--source", help="Override source tree."),
-    reference: Optional[Path] = typer.Option(None, "--reference", help="Override the reference model."),
-    base_ref: Optional[str] = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
+    source: Path | None = typer.Option(None, "--source", help="Override source tree."),
+    reference: Path | None = typer.Option(None, "--reference", help="Override the reference model."),
+    base_ref: str | None = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
     repo: Path = typer.Option(Path("."), "--repo", help="Git repo root (only used with --base-ref)."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would change; write nothing."),
 ) -> None:
@@ -880,7 +1026,7 @@ def exceptions_remove(
 @exceptions_app.command("list")
 def exceptions_list(
     config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
-    engine: Optional[str] = typer.Option(
+    engine: str | None = typer.Option(
         None, "--engine", help="Only show one engine's exceptions: check | enforce | reference."
     ),
     format: str = typer.Option("human", "--format", help="human | json"),
@@ -937,9 +1083,9 @@ def exceptions_list(
 @exceptions_app.command("prune")
 def exceptions_prune(
     config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
-    source: Optional[Path] = typer.Option(None, "--source", help="Override source tree."),
-    reference: Optional[Path] = typer.Option(None, "--reference", help="Override the reference model."),
-    base_ref: Optional[str] = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
+    source: Path | None = typer.Option(None, "--source", help="Override source tree."),
+    reference: Path | None = typer.Option(None, "--reference", help="Override the reference model."),
+    base_ref: str | None = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
     repo: Path = typer.Option(Path("."), "--repo", help="Git repo root (only used with --base-ref)."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would change; write nothing."),
 ) -> None:
@@ -1007,7 +1153,7 @@ def ui_parse(
         dir_okay=True,
         help="Source tree to parse (defaults to the current directory).",
     ),
-    lang: Optional[str] = typer.Option(
+    lang: str | None = typer.Option(
         None,
         "--lang",
         help="python | csharp | typescript | svelte | odin | lua | julia. Auto-detected if omitted.",
@@ -1042,11 +1188,11 @@ def propose(
         ..., exists=True, dir_okay=False,
         help="Proposed target architecture (.json or .xmi), e.g. authored by an agent.",
     ),
-    source: Optional[Path] = typer.Option(
+    source: Path | None = typer.Option(
         None, "--source", exists=True, file_okay=False, dir_okay=True,
         help="Source tree the proposal is for (falls back to .cdec/config.yaml).",
     ),
-    lang: Optional[str] = typer.Option(
+    lang: str | None = typer.Option(
         None, "--lang", help="python | csharp | typescript | svelte | odin | lua | julia (auto-detected if omitted)."
     ),
     config_dir: Path = typer.Option(
@@ -1066,10 +1212,12 @@ def propose(
     host: str = typer.Option("127.0.0.1", "--host"),
     port: int = typer.Option(8765, "--port"),
     no_browser: bool = typer.Option(
-        False, "--no-browser", help="Don't open a browser tab; just push and print the URL."
+        False, "--no-browser",
+        help="Don't open a browser tab and don't start a viewer. The proposal waits "
+             "in .cdec/proposals/ for the next `cdec ui`.",
     ),
 ) -> None:
-    """Push a proposed architecture to the web viewer, diffed against a baseline.
+    """Put a proposed architecture up for review, diffed against a baseline.
 
     The review loop this enables: an agent writes/edits a model file (JSON is
     easiest), runs `cdec propose model.json --focus Billing,Invoice`, and the
@@ -1078,19 +1226,34 @@ def propose(
     viewer tab in place — no new tabs, no manual reload. Once agreed, lock it
     with `cdec reference set model.json`.
 
-    If a `cdec ui` instance is already running on the port it is reused;
-    otherwise a server is started (blocking) with the proposal pre-loaded.
+    The model is also saved in `.cdec/proposals/`. The project in `cdec ui`
+    then shows that a proposal waits, also when no viewer runs at this moment.
+
+    If a `cdec ui` instance is already running on the port it is reused. If
+    none runs, a server is started (blocking) with the proposal pre-loaded;
+    with `--no-browser` the command returns instead.
     """
     if against not in ("source", "reference", "none"):
         raise typer.BadParameter("--against must be source|reference|none")
 
     source_path, chosen_lang, ref_path = _resolve_reference_inputs(
-        source, lang, None, config_dir
+        source, lang, None, config_dir, step="proposals"
     )
+    if against == "reference" and not ref_path.is_file():
+        typer.echo(f"reference XMI not found: {ref_path}", err=True)
+        raise typer.Exit(code=2)
     proposal_proj = _load_model_cli(model)
     focus_q = quote(focus) if focus else ""
+    focus_list = [f.strip() for f in focus.split(",") if f.strip()]
 
+    from code_constraints import proposals
     from code_constraints.core.editor_io import project_to_json
+
+    saved = proposals.save(
+        proposals.home(config_dir, source_path), model, proposal_proj,
+        against=against, focus=focus_list,
+    )
+    typer.echo(f"saved for review: {saved.path}")
 
     base_url = f"http://{host}:{port}"
 
@@ -1129,20 +1292,27 @@ def propose(
         typer.echo(f"when agreed, lock it with: cdec reference set {model}")
         return
 
+    if no_browser:
+        typer.echo("no viewer runs. Run `cdec ui` and open the project to review the proposal.")
+        return
+
     # --- no server yet: compute the diff in-process, pre-register it, and
     # start the server with the browser deep-linked to the proposal.
     import hashlib
     import uuid
 
+    from code_constraints.core.provenance import as_design, stamp_snapshot
+
     if against == "source":
-        baseline = _parse_project(source_path, chosen_lang)
+        baseline = stamp_snapshot(_parse_project(source_path, chosen_lang))
     elif against == "reference":
-        if not ref_path.is_file():
-            typer.echo(f"reference XMI not found: {ref_path}", err=True)
-            raise typer.Exit(code=2)
         baseline = _load_model_cli(ref_path)
     else:
         baseline = None
+    # A proposal is a design. The server does the same for the fast path.
+    proposal_proj.info = as_design(
+        proposal_proj.info, base=baseline.info if baseline is not None else None
+    )
 
     if baseline is not None:
         try:
@@ -1156,7 +1326,7 @@ def propose(
     from code_constraints.web.app import ProjectInfo, XmiInfo, _project_cache, _registry
 
     project_id = hashlib.sha1(
-        f"{source_path}|{chosen_lang}".encode("utf-8")
+        f"{source_path}|{chosen_lang}".encode()
     ).hexdigest()[:12]
     xmi_id = uuid.uuid4().hex[:12]
     write_project(annotated, _project_cache(project_id) / f"{xmi_id}.xmi")
@@ -1164,7 +1334,6 @@ def propose(
         ProjectInfo(id=project_id, path=str(source_path), lang=chosen_lang)
     )
     _registry.register_xmi(XmiInfo(id=xmi_id, project_id=project_id))
-    focus_list = [f.strip() for f in focus.split(",") if f.strip()]
     _registry.record_proposal(project_id, xmi_id, focus_list)
 
     view_url = (
@@ -1194,7 +1363,7 @@ def reference_set(
         ..., exists=True, dir_okay=False,
         help="Model file to promote (.json or .xmi) — e.g. an agreed proposal.",
     ),
-    reference: Optional[Path] = typer.Option(
+    reference: Path | None = typer.Option(
         None, "--reference", help="Destination reference file (default: .cdec/reference.xmi)."
     ),
     config_dir: Path = typer.Option(
@@ -1214,41 +1383,52 @@ def reference_set(
     constraining development against it immediately. This is the "accept the
     proposal" step of the propose -> review -> lock workflow.
 
+    The file becomes a design (`cdec info`). A design keeps its id and its
+    starting point. A snapshot, or a file with no info, becomes a new design
+    that starts from that snapshot, or from the code of today. `--title` and
+    `-m` are the title and the rationale of the design, too.
+
     The other way to produce a reference is to snapshot the code as it stands:
     `cdec check --automatic-exceptions reference`. The distinction is the point.
     `set` declares what the code *should become*; the snapshot records what it
     *is*.
     """
+    from code_constraints.core.provenance import declare_goal, summary
+
     proj = _load_model_cli(model)
-    if reference is not None:
-        ref_path = reference
-    else:
-        try:
-            cfg = load_project_config(config_dir)
-            ref_path = cfg.reference_path
-        except ConfigError:
-            ref_path = config_dir / REFERENCE_FILENAME
+    try:
+        cfg = load_project_config(config_dir)
+    except ConfigError:
+        cfg = None
+    ref_path = reference or (cfg.reference_path if cfg else config_dir / REFERENCE_FILENAME)
+    proj.info = declare_goal(proj.info, cfg.source_for("proposals") if cfg else None, title, message)
     ref_path.parent.mkdir(parents=True, exist_ok=True)
     _save_model_cli(proj, ref_path)
     n_classes = sum(1 for _ in proj.iter_classes())
     typer.echo(f"locked {model} as target architecture -> {ref_path} ({n_classes} classes)")
+    typer.echo(f"  {summary(proj.info)}")
     if (config_dir / RULES_FILENAME).is_file():
-        _record_history(config_dir, "goal", title or f"Goal: {model.stem}", ref_path, message)
+        goal_title = proj.info.title or f"Goal: {model.stem}"
+        _record_history(config_dir, "goal", goal_title, ref_path, message or proj.info.rationale)
+    from code_constraints import proposals
+
+    if proposals.settle(config_dir, model) is not None:
+        typer.echo("the proposal of this file is reviewed: it waits no more")
 
 
 @reference_app.command("show")
 def reference_show(
-    source: Optional[Path] = typer.Argument(
+    source: Path | None = typer.Argument(
         None,
         exists=True,
         file_okay=False,
         dir_okay=True,
         help="Source tree to compare (falls back to the `source` in rules.yaml).",
     ),
-    reference: Optional[Path] = typer.Option(
+    reference: Path | None = typer.Option(
         None, "--reference", help="Reference model (default: .cdec/reference.xmi)."
     ),
-    lang: Optional[str] = typer.Option(
+    lang: str | None = typer.Option(
         None, "--lang", help="python | csharp | typescript | svelte | odin | lua | julia (auto-detected if omitted)."
     ),
     config_dir: Path = typer.Option(
@@ -1257,8 +1437,14 @@ def reference_show(
     host: str = typer.Option("127.0.0.1", "--host"),
     port: int = typer.Option(8765, "--port"),
 ) -> None:
-    """Open the web viewer on a diff of the current code against the reference."""
+    """Open the web viewer on a diff of the current code against the reference.
+
+    A goal is the new side: green is what the code must still build. A snapshot
+    is the old side: green is what the code gained since the snapshot.
+    """
     import uuid
+
+    from code_constraints import journal
 
     source_path, chosen_lang, ref_path = _resolve_reference_inputs(
         source, lang, reference, config_dir
@@ -1275,15 +1461,10 @@ def reference_show(
 
     reference_proj = _load_model_cli(ref_path)
     current = _parse_project(source_path, chosen_lang)
+    target = journal.reference_is_target(config_dir, ref_path)
+    old, new = (current, reference_proj) if target else (reference_proj, current)
     try:
-        # The reference is the *target* architecture and the codebase is the
-        # *current* state, so the codebase is the old side and the reference the
-        # new side: elements only in the reference render as green additions
-        # ("the code still needs to grow this"), elements only in the code as
-        # red removals. This is intentionally the inverse of `diff-vs-xmi` and of
-        # the `reference-architecture` rule, where the reference is the old
-        # baseline.
-        annotated = diff_projects(current, reference_proj)
+        annotated = diff_projects(old, new)
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc
@@ -1398,7 +1579,7 @@ def history_add(
     title: str = typer.Argument(..., help="A short name for this checkpoint."),
     message: str = typer.Option("", "--message", "-m", help="What changed, and why."),
     config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
-    source: Optional[Path] = typer.Option(
+    source: Path | None = typer.Option(
         None, "--source", help="Override the source tree from rules.yaml."
     ),
 ) -> None:
@@ -1410,7 +1591,9 @@ def history_add(
     from code_constraints import journal
 
     cfg = _load_config_cli(config_dir)
-    project = _parse_project(source.resolve() if source else cfg.source, cfg.language)
+    project = _parse_project(
+        source.resolve() if source else cfg.source_for("snapshots"), cfg.language
+    )
     entry = journal.record(config_dir, "checkpoint", title, project, note=message)
     if entry is None:
         typer.echo("the history is off (`history: false` in rules.yaml); nothing recorded.")
@@ -1420,13 +1603,385 @@ def history_add(
         typer.echo(f"to the goal: {_distance_text(entry.distance)}")
 
 
+# ---------------------------------------------------------------------------
+# The Timeline: `cdec snapshot`, `cdec timeline`, `cdec plan`, `cdec agent-hook`.
+# Every edit is one call of `code_constraints.timeline`, like the Timeline page
+# of the web app.
+# ---------------------------------------------------------------------------
+
+_CONFIG_OPTION = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder.")
+
+
+_T = TypeVar("_T")
+
+
+def _timeline_cli(fn: Callable[[], _T]) -> _T:
+    """Run an edit of `timeline.py`. An error is a message and exit code 2."""
+    from code_constraints import timeline
+    from code_constraints.lint.pipeline import PipelineError
+
+    try:
+        return fn()
+    except KeyError as exc:
+        typer.echo(str(exc.args[0]), err=True)
+    except (timeline.Refused, ValueError, PipelineError) as exc:
+        typer.echo(str(exc), err=True)
+    raise typer.Exit(code=2)
+
+
+def _goal_source(config_dir: Path) -> Path | None:
+    """The folder that a goal starts from: `scopes.proposals`, then `source`."""
+    try:
+        return load_project_config(config_dir).source_for("proposals")
+    except ConfigError:
+        return None
+
+
+def _parse_snapshot_source(
+    source: Path | None, lang: str | None, config_dir: Path
+) -> Project:
+    source_path, chosen_lang, _ref = _resolve_reference_inputs(
+        source, lang, None, config_dir, step="snapshots"
+    )
+    return _parse_project(source_path, chosen_lang)
+
+
+snapshot_app = typer.Typer(
+    help=(
+        "The snapshot collection in `.cdec/snapshots/`: the models of the code that "
+        "you keep. The Timeline shows them on its main line. A snapshot needs no "
+        "rules.yaml."
+    )
+)
+app.add_typer(snapshot_app, name="snapshot")
+
+
+@snapshot_app.command("take")
+def snapshot_take(
+    name: str = typer.Argument("", help="A name for the snapshot (default: branch @ commit)."),
+    source: Path | None = typer.Option(None, "--source", help="Override the source tree."),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Parse the code and add its model to the collection.
+
+    Nothing is written when the newest snapshot has the same structure. When
+    the code matches the locked plan, the plan ends at this snapshot and the
+    rule `locked-plan` goes.
+    """
+    from code_constraints import timeline
+
+    model = _parse_snapshot_source(source, lang, config_dir)
+    snap, created, converged = _timeline_cli(lambda: timeline.take_snapshot(config_dir, model, name))
+    if not created:
+        typer.echo(f"no change since snapshot {snap.id} ({snap.name}); nothing written")
+        return
+    typer.echo(f"snapshot {snap.id}: {snap.name} ({snap.classes} classes)")
+    if converged:
+        typer.echo(f"the code reached the locked plan {converged}: the plan ends here, the lock is off")
+
+
+@snapshot_app.command("rename")
+def snapshot_rename(
+    snapshot: str = typer.Argument(..., help="The snapshot id (`cdec timeline`)."),
+    name: str = typer.Argument(..., help="The new name."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Give a snapshot a new name."""
+    from code_constraints import timeline
+
+    _timeline_cli(lambda: timeline.rename_snapshot(config_dir, snapshot, name))
+    typer.echo(f"snapshot {snapshot}: {name.strip()}")
+
+
+@snapshot_app.command("delete")
+def snapshot_delete(
+    snapshot: str = typer.Argument(..., help="The snapshot id (`cdec timeline`)."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Delete one snapshot. A plan that starts or ends in it falls back to the line."""
+    from code_constraints import timeline
+
+    _timeline_cli(lambda: timeline.delete_snapshot(config_dir, snapshot))
+    typer.echo(f"deleted snapshot {snapshot}")
+
+
+@snapshot_app.command("epoch")
+def snapshot_epoch(
+    snapshot: str = typer.Argument("", help="The snapshot id. Omit it to start at the oldest."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Start the Timeline at one snapshot. The older snapshots stay in the collection."""
+    from code_constraints import timeline
+
+    _timeline_cli(lambda: timeline.set_epoch(config_dir, snapshot))
+    typer.echo(f"the timeline starts at {snapshot or 'the oldest snapshot'}")
+
+
+timeline_app = typer.Typer(
+    help=(
+        "The Timeline: the snapshots on one line, oldest first, and each plan from "
+        "the snapshot that it starts from to the snapshot where the code reached it."
+    ),
+    invoke_without_command=True,
+)
+app.add_typer(timeline_app, name="timeline")
+
+
+@timeline_app.callback()
+def timeline_show(
+    ctx: typer.Context,
+    fmt: str = typer.Option("text", "--format", help="text | json"),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """List the snapshots, the plans, the lock and the agent hook. Writes nothing."""
+    if ctx.invoked_subcommand is not None:
+        return
+    import json
+
+    from code_constraints import agent_hook, timeline
+
+    state = timeline.state(config_dir)
+    if fmt == "json":
+        typer.echo(json.dumps(timeline.as_json(state), indent=2))
+        return
+    typer.echo("snapshots (oldest first, * = epoch):" if state.snapshots else "no snapshots. `cdec snapshot take` takes one.")
+    for s in state.snapshots:
+        typer.echo(f" {'*' if s.epoch else ' '} {s.id}  {s.name}  ({s.classes} classes)")
+    if state.new_commit:
+        typer.echo(f"   git has a new commit ({state.head[:7]}). `cdec snapshot take` puts it on the line.")
+    if state.new_rules:
+        typer.echo("   the rules or the locks changed. `cdec snapshot take` puts the change on the line.")
+    typer.echo("plans:" if state.plans else "no plans. `cdec propose MODEL` adds one.")
+    for p in state.plans:
+        status = "LOCKED" if p.locked else (p.decision or "waits for a review")
+        ends = "".join(f"  {k}={v}" for k, v in (("base", p.base), ("merged", p.merged)) if v)
+        typer.echo(f"   {p.name}  [{status}]{ends}")
+    typer.echo(f"agent hook: {'on' if state.hook else 'off'} ({agent_hook.SETTINGS.as_posix()})")
+
+
+@timeline_app.command("rollback")
+def timeline_rollback(
+    snapshot: str = typer.Argument(..., help="The snapshot to go back to."),
+    reference: bool = typer.Option(
+        False, "--reference", help="Also make the snapshot the reference model."
+    ),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Go back to a snapshot: delete the snapshots after it.
+
+    A plan that started or ended in a deleted snapshot falls back to the line.
+    The code does not change.
+    """
+    from code_constraints import timeline
+
+    gone = _timeline_cli(lambda: timeline.rollback(config_dir, snapshot, reference=reference))
+    typer.echo(f"deleted {len(gone)} snapshot(s) after {snapshot}")
+    if reference:
+        typer.echo(f"the reference is snapshot {snapshot}")
+
+
+@timeline_app.command("restart")
+def timeline_restart(
+    keep_plans: bool = typer.Option(False, "--keep-plans", help="Keep every plan."),
+    clear_log: bool = typer.Option(
+        False, "--clear-log", help="Also delete the decision log (`.cdec/history/`)."
+    ),
+    source: Path | None = typer.Option(None, "--source", help="Override the source tree."),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Start the tracking again: delete every snapshot and every plan.
+
+    The code of today becomes the first snapshot. The reference and the rules stay.
+    """
+    from code_constraints import timeline
+
+    model = _parse_snapshot_source(source, lang, config_dir)
+    snap = _timeline_cli(
+        lambda: timeline.restart(config_dir, model, plans=not keep_plans, log=clear_log)
+    )
+    typer.echo(f"the timeline starts again at snapshot {snap.id}")
+
+
+plan_app = typer.Typer(
+    help=(
+        "The plans of the Timeline: the proposals in `.cdec/proposals/`. "
+        "`cdec propose MODEL` adds a plan. A locked plan is the goal, and the rule "
+        "`locked-plan` makes `cdec check` fail until the code matches it."
+    )
+)
+app.add_typer(plan_app, name="plan")
+
+
+@plan_app.command("lock")
+def plan_lock(
+    name: str = typer.Argument(..., help="The plan (`cdec timeline` lists the names)."),
+    title: str = typer.Option("", "--title", help="The name of the goal (default: the plan title)."),
+    message: str = typer.Option("", "--message", "-m", help="Why the plan is locked."),
+    no_hook: bool = typer.Option(
+        False, "--no-hook", help="Do not put the Stop hook of the coding agent in place."
+    ),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Lock a plan: the plan becomes the goal, and `cdec check` fails until the code matches it.
+
+    The lock adds the rule `locked-plan` to rules.yaml. A waiting plan is
+    accepted. A plan that was locked before is unlocked. The Stop hook in
+    `.claude/settings.local.json` makes Claude Code run `cdec check` before it
+    ends a turn.
+    """
+    from code_constraints import agent_hook, timeline
+
+    locked = _timeline_cli(lambda: timeline.lock_plan(
+        config_dir, name, title=title, note=message, hook=not no_hook,
+        code=_goal_source(config_dir),
+    ))
+    typer.echo(f"locked {locked.name}: it is the goal, rule {timeline.LOCK_RULE_ID} is on")
+    if not no_hook:
+        typer.echo(f"agent hook: on ({agent_hook.SETTINGS.as_posix()})")
+
+
+@plan_app.command("unlock")
+def plan_unlock(
+    name: str = typer.Argument(..., help="The locked plan."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Unlock a plan. The rule `locked-plan` goes; the goal and the hook stay."""
+    from code_constraints import timeline
+
+    _timeline_cli(lambda: timeline.unlock_plan(config_dir, name))
+    typer.echo(f"unlocked {name}: rule {timeline.LOCK_RULE_ID} is off")
+
+
+@plan_app.command("set")
+def plan_set(
+    name: str = typer.Argument(..., help="The plan."),
+    base: str | None = typer.Option(
+        None, "--base", help="The snapshot that the plan starts from. \"\" removes it."
+    ),
+    merged: str | None = typer.Option(
+        None, "--merged", help="The snapshot where the code reached the plan. \"\" removes it."
+    ),
+    title: str | None = typer.Option(None, "--title", help="A new name for the plan."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Move the start or the end of a plan to a snapshot, or rename the plan."""
+    from code_constraints import timeline
+
+    item = _timeline_cli(
+        lambda: timeline.edit_plan(config_dir, name, base=base, merged=merged, title=title)
+    )
+    typer.echo(
+        f"plan {item.name}: base={item.base or '-'} merged={item.merged or '-'}"
+    )
+
+
+@plan_app.command("accept")
+def plan_accept(
+    name: str = typer.Argument(..., help="A plan that waits for a review."),
+    title: str = typer.Option("", "--title", help="The name of the goal."),
+    message: str = typer.Option("", "--message", "-m", help="Why the team chose this plan."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Accept a waiting plan: it becomes the goal (`cdec reference set`), with no lock."""
+    from code_constraints import timeline
+
+    item = _timeline_cli(lambda: timeline.review(
+        config_dir, name, "accepted", title=title, note=message, code=_goal_source(config_dir)
+    ))
+    typer.echo(f"accepted {item.name}: it is the goal")
+
+
+@plan_app.command("dismiss")
+def plan_dismiss(
+    name: str = typer.Argument(..., help="A plan that waits for a review."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Dismiss a waiting plan. The file moves to `.cdec/proposals/reviewed/`."""
+    from code_constraints import timeline
+
+    item = _timeline_cli(lambda: timeline.review(config_dir, name, "dismissed"))
+    typer.echo(f"dismissed {item.name}")
+
+
+@plan_app.command("delete")
+def plan_delete(
+    name: str = typer.Argument(..., help="The plan."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Delete a plan. The lock of a locked plan goes with it; the goal stays."""
+    from code_constraints import timeline
+
+    _timeline_cli(lambda: timeline.delete_plan(config_dir, name))
+    typer.echo(f"deleted plan {name}")
+
+
+@app.command("agent-hook")
+def agent_hook_cmd(
+    state: str | None = typer.Argument(None, help="on | off. Omit it to show the state."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Show, add or remove the Stop hook that runs `cdec check` before Claude Code ends a turn.
+
+    The hook is in `.claude/settings.local.json`, next to the `.cdec/` folder.
+    Do not commit that file: the command names the Python of this install.
+    """
+    from code_constraints import agent_hook, timeline
+
+    if state not in (None, "on", "off"):
+        raise typer.BadParameter("give on or off")
+    if state is not None:
+        _timeline_cli(lambda: timeline.set_hook(config_dir, state == "on"))
+    on = timeline.state(config_dir).hook
+    typer.echo(f"agent hook: {'on' if on else 'off'} ({(config_dir.parent / agent_hook.SETTINGS).as_posix()})")
+
+
 hcm_app = typer.Typer(
     help=(
         "Give the bundled agent configuration (skills, subagent, command, "
-        "context) to hcm, the harness config manager. `init` registers the "
-        "bundle; `update` refreshes it after a code-constraints upgrade."
+        "context) to hcm, the harness config manager. `install` puts the "
+        "bundle of this environment into the current project; `init` registers "
+        "it for the user; `update` refreshes a registered bundle."
     )
 )
+
+
+@hcm_app.command("install")
+def hcm_install(
+    target: list[str] = typer.Option(
+        [], "-t", "--target",
+        help="A harness, by full id (claude-code, copilot, …). Repeat for more. "
+             "Optional when the bundle is installed already.",
+    ),
+) -> None:
+    """Install the bundle of this code-constraints into the current project.
+
+    The project follows the bundle folder of this environment, not the hcm
+    registry, so each project gets the bundle of its own code-constraints
+    version. Run it with the interpreter of the project, for example
+    `.venv/Scripts/python -m code_constraints.cli hcm install -t claude-code`.
+    After an upgrade of code-constraints, run `hcm update` in the project.
+    """
+    from code_constraints.cli import hcm as bridge
+
+    try:
+        bridge.install_here(target, echo=typer.echo)
+    except bridge.HcmError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=exc.code) from exc
+
+
+@hcm_app.command("uninstall")
+def hcm_uninstall() -> None:
+    """Remove the bundle from every harness of the current project."""
+    from code_constraints.cli import hcm as bridge
+
+    try:
+        bridge.uninstall_here()
+    except bridge.HcmError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=exc.code) from exc
 app.add_typer(hcm_app, name="hcm")
 
 
@@ -1492,7 +2047,7 @@ def _server_running(base_url: str) -> bool:
         return False
 
 
-def _http_json(method: str, url: str, payload: Optional[dict] = None) -> dict:
+def _http_json(method: str, url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Minimal JSON-over-HTTP client (stdlib only). Raises on non-2xx."""
     import json as _json
     import urllib.error
@@ -1508,10 +2063,10 @@ def _http_json(method: str, url: str, payload: Optional[dict] = None) -> dict:
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"{exc.code} {exc.reason}: {detail}") from exc
-    return _json.loads(body or b"null")
+    return cast(dict[str, Any], _json.loads(body or b"null"))
 
 
-def _load_model_cli(path: Path):
+def _load_model_cli(path: Path) -> Project:
     """`load_model` with typer-friendly error reporting."""
     try:
         return load_model(path)
@@ -1523,7 +2078,7 @@ def _load_model_cli(path: Path):
         raise typer.Exit(code=2) from exc
 
 
-def _save_model_cli(project, path: Path) -> None:
+def _save_model_cli(project: Project, path: Path) -> None:
     try:
         save_model(project, path)
     except UnsupportedModelFormat as exc:
@@ -1533,7 +2088,7 @@ def _save_model_cli(project, path: Path) -> None:
 
 # ---------- config helpers ----------
 
-def _load_config_cli(config_dir: Path):
+def _load_config_cli(config_dir: Path) -> ProjectConfig:
     """`load_project_config` with typer-friendly error reporting."""
     try:
         return load_project_config(config_dir)
@@ -1547,7 +2102,7 @@ def _split_csv(values: list[str]) -> list[str]:
     return [part.strip() for raw in values for part in str(raw).split(",") if part.strip()]
 
 
-def _load_rules_cli(config_dir: Path, only: list[str] | None = None):
+def _load_rules_cli(config_dir: Path, only: list[str] | None = None) -> LoadedRules:
     """`load_rules` with typer-friendly error reporting."""
     try:
         return load_rules(config_dir, only)
@@ -1568,11 +2123,11 @@ def _ledger_path(config_dir: Path) -> Path:
 def _collect_issues_cli(
     config_dir: Path,
     *,
-    source: Optional[Path] = None,
-    reference: Optional[Path] = None,
-    base_ref: Optional[str] = None,
+    source: Path | None = None,
+    reference: Path | None = None,
+    base_ref: str | None = None,
     repo: Path = Path("."),
-) -> "Collected":
+) -> Collected:
     """Run every rule and return the keyed issue list, with typer-friendly
     errors. The baseline-resolution options mirror `cdec check` exactly — the
     keys only line up if both commands look at the same diff."""
@@ -1595,7 +2150,7 @@ def _collect_issues_cli(
         raise typer.Exit(code=2) from exc
 
 
-def _load_waivers_cli(config_dir: Path) -> "WaiverStore":
+def _load_waivers_cli(config_dir: Path) -> WaiverStore:
     from code_constraints.waivers import load_waivers
     from code_constraints.waivers.store import WaiverFileError
 
@@ -1617,7 +2172,7 @@ def _read_review_text(file: Path) -> str:
     return file.read_text(encoding="utf-8")
 
 
-def _write_or_echo(text: str, out: Optional[Path]) -> None:
+def _write_or_echo(text: str, out: Path | None) -> None:
     if out is None:
         typer.echo(text, nl=False)
         return
@@ -1626,7 +2181,7 @@ def _write_or_echo(text: str, out: Optional[Path]) -> None:
     typer.echo(f"wrote {out}")
 
 
-def _issue_to_json(issue: "Issue") -> dict[str, object]:
+def _issue_to_json(issue: Issue) -> dict[str, object]:
     return {
         "key": issue.key,
         "engine": issue.engine,
@@ -1643,7 +2198,7 @@ def _issue_to_json(issue: "Issue") -> dict[str, object]:
     }
 
 
-def _report_apply(result: "ApplyResult", ledger_path: Path, *, dry_run: bool) -> None:
+def _report_apply(result: ApplyResult, ledger_path: Path, *, dry_run: bool) -> None:
     """Print what an allow/patch/remove did — or would do."""
     would = "would " if dry_run else ""
     for issue in result.allowed:
@@ -1676,7 +2231,7 @@ def _report_apply(result: "ApplyResult", ledger_path: Path, *, dry_run: bool) ->
         typer.echo(f"wrote {ledger_path}")
 
 
-def _exit_on_apply_failure(result: "ApplyResult", *, ignore_unknown: bool = False) -> None:
+def _exit_on_apply_failure(result: ApplyResult, *, ignore_unknown: bool = False) -> None:
     failed = bool(result.refused or result.malformed or result.problems)
     if result.unknown and not ignore_unknown:
         failed = True
@@ -1685,14 +2240,16 @@ def _exit_on_apply_failure(result: "ApplyResult", *, ignore_unknown: bool = Fals
 
 
 def _resolve_reference_inputs(
-    source: Optional[Path],
-    lang: Optional[str],
-    reference: Optional[Path],
+    source: Path | None,
+    lang: str | None,
+    reference: Path | None,
     config_dir: Path,
+    step: str = "check",
 ) -> tuple[Path, str, Path]:
     """Resolve (source_path, language, reference_path) from explicit args with a
     `.cdec/` fallback. Explicit args always win; `.cdec/rules.yaml` fills the gaps
-    and `.cdec/reference.xmi` is the conventional reference location."""
+    (`step` picks the folder of `scopes:`) and `.cdec/reference.xmi` is the
+    conventional reference location."""
     cfg = None
     if source is None or lang is None or reference is None:
         try:
@@ -1700,7 +2257,7 @@ def _resolve_reference_inputs(
         except ConfigError:
             cfg = None
 
-    source_path = source.resolve() if source else (cfg.source if cfg else None)
+    source_path = source.resolve() if source else (cfg.source_for(step) if cfg else None)
     if source_path is None:
         raise typer.BadParameter(
             "no source given and none found in .cdec/rules.yaml; pass a SOURCE "
@@ -1735,7 +2292,7 @@ def _viewer_url(host: str, port: int) -> str:
     return f"http://{browser_host}:{port}/"
 
 
-def _run_server(host: str, port: int, open_url: Optional[str] = None) -> None:
+def _run_server(host: str, port: int, open_url: str | None = None) -> None:
     """Run uvicorn (blocking). If `open_url` is set, pop the browser once the
     server has had a moment to bind."""
     import uvicorn
@@ -1759,7 +2316,7 @@ def _run_server(host: str, port: int, open_url: Optional[str] = None) -> None:
 
     uvicorn.run("code_constraints.web.app:app", host=host, port=port, reload=False)
 
-def _parse_project(path: Path, lang: str):
+def _parse_project(path: Path, lang: str) -> Project:
     from code_constraints.lint.pipeline import PipelineError, parse_source
 
     try:
@@ -1777,14 +2334,14 @@ def _checkout_revision(repo: Repo, ref: str, dest: Path) -> Path:
 
 def _resolve_baseline_and_diff(
     *,
-    head_proj,
+    head_proj: Project,
     cfg_language: str,
     config_dir: Path,
-    explicit_reference: Optional[Path],
-    explicit_base_ref: Optional[str],
+    explicit_reference: Path | None,
+    explicit_base_ref: str | None,
     repo_path: Path,
-    default_reference: Optional[Path],
-):
+    default_reference: Path | None,
+) -> tuple[Project, bool, Project | None]:
     """Returns (project_for_rules, has_diff, baseline_project). When no baseline
     is available, returns the head project unchanged with has_diff=False and a
     None baseline (so diff-scope rules will be skipped by the engine).

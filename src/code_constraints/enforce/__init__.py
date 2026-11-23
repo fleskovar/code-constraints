@@ -12,4 +12,4 @@ from __future__ import annotations
 from code_constraints.enforce.engine import enforce
 from code_constraints.enforce.model import Finding, findings_to_json, format_findings
 
-__all__ = ["enforce", "Finding", "format_findings", "findings_to_json"]
+__all__ = ["Finding", "enforce", "findings_to_json", "format_findings"]

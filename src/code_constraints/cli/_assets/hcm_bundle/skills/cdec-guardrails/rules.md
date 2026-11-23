@@ -27,7 +27,9 @@ use in `message:`.
 Class A refers to class B when one of these resolves to B:
 
 - The type of an attribute of A. Collection wrappers are removed: `List<B>`, `B[]`,
-  `dict[str, B]` and `Optional[B]` all resolve to B.
+  `dict[str, B]` and `Optional[B]` all resolve to B. So do `B | None`, a Python forward
+  reference in quotes (`'B'`), and a nested form such as `Optional[list['B']]`. A union of
+  two project classes, `B | C`, resolves to no class.
 - The type of a parameter or the return type of a method of A.
 - A use of B in a method body of A.
 - A base class of A.
@@ -292,7 +294,16 @@ the folders.
   nothing", write the key with an empty list.
 - A reference to a class with no `layer` tag is ignored.
 
-Placeholders: `{qualified_name}`, `{source}`, `{target}`, `{source_layer}`, `{target_layer}`
+A dot in a layer name makes a sub-layer: `domain.billing` is in `domain`. The depth has no
+limit. With sub-layers, the rules above read:
+
+- The most specific key governs a class: its own layer, or the nearest layer above it that
+  is a key. A sub-layer with no key follows the key of its layer.
+- A reference inside the layer of that key is always permitted.
+- A listed layer permits its sub-layers too. `[domain]` permits `domain.billing`.
+
+Placeholders: `{qualified_name}`, `{source}`, `{target}`, `{source_layer}`, `{target_layer}`,
+`{rule_layer}` (the key that governs the source)
 
 ```yaml
   - id: layering

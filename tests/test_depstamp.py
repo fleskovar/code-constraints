@@ -71,7 +71,7 @@ def test_cli_check_exit_codes(tmp_path):
 
     def run(cmd):
         return subprocess.run(
-            [sys.executable, str(script), cmd, "--stamp", str(stamp), str(f)]
+            [sys.executable, str(script), cmd, "--stamp", str(stamp), str(f)], check=False
         ).returncode
 
     assert run("check") == 0  # no stamp -> changed (run the step)

@@ -19,7 +19,7 @@ from pathlib import Path
 import tree_sitter_c_sharp
 from tree_sitter import Language, Node, Parser
 
-from code_constraints.core.model import Project
+from code_constraints.core.model import Project, RuleAnnotation
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
 from code_constraints.enforce.model import Finding
 
@@ -87,6 +87,7 @@ def _analyze_class(
             continue
         is_ctor = member.type == "constructor_declaration"
         mrules = _rule_map(member, source, shim)
+        noinst_allow: set[str] | None
         if CTOR_RULE in mrules:
             noinst_allow = _allow_set(mrules[CTOR_RULE])
         else:
@@ -198,11 +199,11 @@ def _collect_class(
     results.append((node, qn, name))
 
 
-def _rule_map(node: Node, source: bytes, shim: bool) -> dict[str, object]:
+def _rule_map(node: Node, source: bytes, shim: bool) -> dict[str, RuleAnnotation]:
     return {r.name: r for r in extract_rules(node, source, shim)}
 
 
-def _allow_set(rule) -> set[str]:
+def _allow_set(rule: RuleAnnotation | None) -> set[str]:
     if rule is None:
         return set()
     return _str_list(_get_kwarg(rule.kwargs, "allow"))

@@ -10,7 +10,8 @@ Three granularities are supported (chosen via the tag's `granularity` attribute)
 from __future__ import annotations
 
 import ast
-from typing import Iterable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from code_constraints.core.model import (
     Activity,
@@ -68,7 +69,6 @@ def _statements_in_range(tree: ast.Module, start: int, end: int) -> list[ast.stm
             # and the last body statement's end_lineno for where it ends.
             if not node.body:
                 continue
-            body_start = getattr(node.body[0], "lineno", f_start)
             body_end = max(
                 (getattr(s, "end_lineno", getattr(s, "lineno", 0)) or 0)
                 for s in node.body
@@ -117,7 +117,7 @@ class _ActivityBuilder:
     def finish(self) -> None:
         self._add(ActivityNode(id=self._new_id("final"), kind="final"))
 
-    def linear(self, items: Iterable, *, label_fn) -> None:
+    def linear(self, items: Iterable[Any], *, label_fn: Callable[[Any], str]) -> None:
         for item in items:
             self._add(
                 ActivityNode(
@@ -224,7 +224,7 @@ class _ActivityBuilder:
         # loop body
         self._last_id = decision_id
         prev_edges_count = len(self.edges)
-        body = stmt.body if hasattr(stmt, "body") else []  # type: ignore[attr-defined]
+        body = stmt.body if hasattr(stmt, "body") else []
         for s in body:
             self._handle_stmt(s)
         if len(self.edges) > prev_edges_count:
@@ -274,5 +274,5 @@ def _unparse(node: ast.AST | None) -> str:
         return ""
     try:
         return ast.unparse(node)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a parser never fails on its input
         return ""

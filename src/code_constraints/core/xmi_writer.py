@@ -22,14 +22,13 @@ from code_constraints.core.model import (
     DiffStatus,
     EdgeLayout,
     Layout,
-    Message,
+    ModelInfo,
     Operation,
     Package,
     Parameter,
     Project,
     RuleAnnotation,
     Sequence,
-    Visibility,
 )
 
 NS = {
@@ -69,6 +68,8 @@ def build_tree(project: Project) -> etree._ElementTree:
     model.set(f"{CDEC}sourceLanguage", project.source_language)
     if project.root_path:
         model.set(f"{CDEC}rootPath", project.root_path)
+    if project.info is not None:
+        _write_info(model, project.info)
 
     for pkg in project.packages:
         _write_package(model, pkg)
@@ -83,6 +84,36 @@ def build_tree(project: Project) -> etree._ElementTree:
         _write_association(model, assoc)
 
     return etree.ElementTree(root)
+
+
+# The scalar fields of `ModelInfo`, written as attributes of `<cdec:info>` and
+# of its `<cdec:basedOn>`. The reader uses the same tuple.
+INFO_ATTRS = ("kind", "id", "title", "created", "author", "commit", "branch", "source")
+
+
+def _write_info(parent: etree._Element, info: ModelInfo) -> None:
+    """`<cdec:info>`: what the model is and where it comes from. Text that a
+    person writes (the rationale, a note) is element text, not an attribute,
+    so its line breaks survive."""
+    el = _info_element(parent, "info", info)
+    if info.rationale:
+        etree.SubElement(el, f"{CDEC}rationale").text = info.rationale
+    if info.based_on is not None:
+        _info_element(el, "basedOn", info.based_on)
+    for element, text in info.notes.items():
+        note = etree.SubElement(el, f"{CDEC}note")
+        note.set("element", element)
+        note.text = text
+
+
+def _info_element(parent: etree._Element, tag: str, info: ModelInfo) -> etree._Element:
+    el = etree.SubElement(parent, f"{CDEC}{tag}")
+    for name in INFO_ATTRS:
+        if getattr(info, name):
+            el.set(name, getattr(info, name))
+    if info.dirty:
+        el.set("dirty", "true")
+    return el
 
 
 def _write_association(parent: etree._Element, assoc: Association) -> None:
@@ -327,7 +358,7 @@ def _write_owned_comment(parent: etree._Element, text: str | None, *, owner_key:
 
 
 def _comment_id(owner_key: str) -> str:
-    h = sha1(f"comment|{owner_key}".encode("utf-8")).hexdigest()[:16]
+    h = sha1(f"comment|{owner_key}".encode()).hexdigest()[:16]
     return f"comment-{h}"
 
 

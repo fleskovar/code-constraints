@@ -18,6 +18,7 @@
   } from "../../lib/api";
   import { ruleParams, rulePresentation } from "../../lib/rules";
   import CheckRun from "./CheckRun.svelte";
+  import AgentHookSwitch from "./AgentHookSwitch.svelte";
   import { count } from "./text";
   import { openWizard, wizards } from "./wizards.svelte";
 
@@ -203,6 +204,7 @@
       Run the check of CI here, and act on each issue: show its class on the diagram, open the
       file at the line, or accept the issue with a reason.
     </p>
+    <AgentHookSwitch {project} />
   {/if}
 
   {#if notice}<p class="ok" role="status">{notice}</p>{/if}

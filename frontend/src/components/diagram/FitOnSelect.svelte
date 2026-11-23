@@ -27,7 +27,13 @@
   // `highlightedNodeIds` and it must publish `diagramState.currentEdges`.
   let { allIds }: { allIds?: string[] } = $props();
 
-  const { fitView, getNodes, getNode, getViewport, setCenter } = useSvelteFlow();
+  const { fitView, getNodes: allNodes, getInternalNode, getViewport, setCenter, setViewport } =
+    useSvelteFlow();
+  // The elements the keys act on. A node that is not selectable (a namespace
+  // of the class canvas) is decoration.
+  const getNodes = () => allNodes().filter((n) => n.selectable !== false);
+  // A child node of a subflow holds a position relative to its parent.
+  const absolute = (id: string) => getInternalNode(id)?.internals.positionAbsolute;
 
   // No fit here takes a `duration`. An animated fit flies through a far lower
   // zoom on its way, and a node that mounts mid-flight restarts it. The
@@ -65,6 +71,55 @@
   // The element that shows `diagramState.notice`, and the way to this canvas.
   let root: HTMLElement | undefined = $state();
 
+  // ---------- Ctrl + drag pans from anywhere ----------
+
+  // A Ctrl press on the canvas pans the view, also on a node or an area: the
+  // capture phase takes it before the node drag or the selection box sees it.
+  // The pointer is locked during the drag, so it never meets the edge of the
+  // screen, and it stays where the drag started. A browser that refuses the
+  // lock still pans, up to the edge of the screen.
+  $effect(() => {
+    const wrap = root?.closest<HTMLElement>(".flow-wrap");
+    if (!wrap) return;
+    let stop: (() => void) | null = null;
+    const down = (e: PointerEvent) => {
+      const t = e.target as Element;
+      if (!e.ctrlKey || e.button !== 0 || !t.closest(".svelte-flow") || t.closest(".svelte-flow__panel"))
+        return;
+      // preventDefault also holds back the mouse events that d3 drags on.
+      e.preventDefault();
+      e.stopPropagation();
+      const move = (m: PointerEvent) => {
+        const { x, y, zoom } = getViewport();
+        void setViewport({ x: x + m.movementX, y: y + m.movementY, zoom });
+      };
+      // The release still sends a click; on the pane it clears the selection.
+      const eat = (c: MouseEvent) => {
+        c.stopPropagation();
+        c.preventDefault();
+      };
+      const up = () => {
+        stop?.();
+        window.addEventListener("click", eat, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", eat, true), 0);
+      };
+      stop = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        if (document.pointerLockElement) document.exitPointerLock();
+        stop = null;
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      void Promise.resolve(wrap.requestPointerLock()).catch(() => {});
+    };
+    wrap.addEventListener("pointerdown", down, true);
+    return () => {
+      wrap.removeEventListener("pointerdown", down, true);
+      stop?.();
+    };
+  });
+
   // ---------- the selection, and moves over the graph ----------
 
   // What the keys act on: the selected node, the nodes `a` or Shift+click
@@ -77,7 +132,7 @@
 
   // Left to right, then top to bottom: the order the user reads the canvas in.
   function byPosition(ids: string[]): string[] {
-    const at = new Map(getNodes().map((n) => [n.id, n.position]));
+    const at = new Map(getNodes().map((n) => [n.id, absolute(n.id) ?? n.position]));
     const pos = (id: string) => at.get(id) ?? { x: 0, y: 0 };
     return [...ids].sort((a, b) => pos(a).x - pos(b).x || pos(a).y - pos(b).y);
   }
@@ -93,11 +148,12 @@
       if (r.left >= p.left && r.right <= p.right && r.top >= p.top && r.bottom <= p.bottom)
         return;
     }
-    const n = getNode(id);
+    const n = getInternalNode(id);
     if (!n) return;
     const w = n.measured?.width ?? 220;
     const h = n.measured?.height ?? 100;
-    void setCenter(n.position.x + w / 2, n.position.y + h / 2, { zoom: getViewport().zoom });
+    const p = n.internals.positionAbsolute;
+    void setCenter(p.x + w / 2, p.y + h / 2, { zoom: getViewport().zoom });
   }
 
   function goTo(id: string) {
@@ -235,7 +291,7 @@
 
   // `Namespace.Class (path/to/File.cs)`: how a document names an element.
   function describe(id: string): string {
-    const d = (getNode(id)?.data ?? {}) as {
+    const d = (getInternalNode(id)?.data ?? {}) as {
       name?: string;
       qualifiedName?: string;
       location?: { file?: string } | null;

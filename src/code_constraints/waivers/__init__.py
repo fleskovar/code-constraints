@@ -23,7 +23,7 @@ from code_constraints.core.keys import (
     make_key,
     normalize_key,
 )
-from code_constraints.waivers.collect import CollectOptions, Collected, collect_issues
+from code_constraints.waivers.collect import Collected, CollectOptions, collect_issues
 from code_constraints.waivers.model import Issue, NotWaivable
 from code_constraints.waivers.ops import (
     ApplyResult,
@@ -54,17 +54,17 @@ from code_constraints.waivers.store import (
 )
 
 __all__ = [
-    "ApplyResult",
     "BASELINE_FILENAME",
     "EXCEPTIONS_SECTION",
+    "KEY_RE",
+    "WAIVABLE_ENGINES",
+    "ApplyResult",
     "CollectOptions",
     "Collected",
     "Decision",
     "Issue",
-    "KEY_RE",
     "NotWaivable",
     "ReviewDecisions",
-    "WAIVABLE_ENGINES",
     "Waiver",
     "WaiverFileError",
     "WaiverStore",

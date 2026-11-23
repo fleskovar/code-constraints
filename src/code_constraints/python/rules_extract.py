@@ -79,5 +79,5 @@ def _unparse(node: ast.AST | None) -> str:
         return ""
     try:
         return ast.unparse(node)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a parser never fails on its input
         return ""

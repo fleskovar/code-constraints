@@ -60,7 +60,7 @@
   const spec = $derived(usable.find((t) => t.id === tagId));
 
   const PARAM_HELP: Record<string, string> = {
-    name: "The name of the layer, for example domain.",
+    name: "The name of the layer, for example domain. A dot makes a sub-layer: domain.billing.",
     allow: "Type names that are allowed, with commas between them. Optional.",
     creates: "The type names that only this element may construct, with commas between them.",
     reason: "Why the implementation is frozen. Optional.",

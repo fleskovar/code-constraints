@@ -18,6 +18,7 @@ from code_constraints.core.keys import (
     make_key,
     normalize_key,
 )
+from code_constraints.core.model import SourceLocation
 from code_constraints.enforce.model import Finding
 from code_constraints.lint.rules.base import Severity, Violation
 from code_constraints.lock.model import LockViolation
@@ -31,8 +32,6 @@ from code_constraints.waivers import (
     render_review,
     save_waivers,
 )
-from code_constraints.core.model import SourceLocation
-
 
 # ---------------- keys ----------------
 
@@ -195,14 +194,14 @@ def test_empty_store_writes_a_loadable_file(tmp_path: Path) -> None:
 # ---------------- review file ----------------
 
 def _issue(engine: str = "check", **kw) -> Issue:
-    defaults = dict(
-        engine=engine,
-        rule="no-new-classes",
-        qualified_name="zoo.Cat",
-        message="New class 'zoo.Cat' was added.",
-        file="zoo/cat.py",
-        line=1,
-    )
+    defaults = {
+        "engine": engine,
+        "rule": "no-new-classes",
+        "qualified_name": "zoo.Cat",
+        "message": "New class 'zoo.Cat' was added.",
+        "file": "zoo/cat.py",
+        "line": 1,
+    }
     defaults.update(kw)
     return Issue(**defaults)
 

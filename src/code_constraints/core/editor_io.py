@@ -8,7 +8,7 @@ schema. Field names are snake_case on both sides so the converters stay dumb.
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, cast
 
 from code_constraints.core.model import (
     Activity,
@@ -22,6 +22,7 @@ from code_constraints.core.model import (
     Layout,
     Lifeline,
     Message,
+    ModelInfo,
     Operation,
     Package,
     Parameter,
@@ -35,7 +36,7 @@ from code_constraints.core.model import (
 
 def project_to_json(project: Project) -> dict[str, Any]:
     """Serialise a Project to a JSON-safe dict (enums become their .value)."""
-    return _coerce(asdict(project))
+    return cast(dict[str, Any], _coerce(asdict(project)))
 
 
 def _coerce(obj: Any) -> Any:
@@ -45,7 +46,7 @@ def _coerce(obj: Any) -> Any:
         return [_coerce(v) for v in obj]
     if isinstance(obj, tuple):
         return [_coerce(v) for v in obj]
-    if isinstance(obj, DiffStatus) or isinstance(obj, Visibility):
+    if isinstance(obj, (DiffStatus, Visibility)):
         return obj.value
     return obj
 
@@ -62,14 +63,35 @@ def project_from_json(data: dict[str, Any]) -> Project:
     ):
         lang = "python"
     project = Project(
-        source_language=lang,  # type: ignore[arg-type]
+        source_language=lang,
         root_path=data.get("root_path", "") or "",
     )
     project.packages = [_read_package(p) for p in data.get("packages", []) or []]
     project.activities = [_read_activity(a) for a in data.get("activities", []) or []]
     project.sequences = [_read_sequence(s) for s in data.get("sequences", []) or []]
     project.associations = [_read_association(a) for a in data.get("associations", []) or []]
+    project.info = _read_info(data.get("info"))
     return project
+
+
+def _read_info(raw: Any) -> ModelInfo | None:
+    """`info` of a model file. A person or an agent writes this block by hand,
+    so a wrong type is dropped, not trusted."""
+    if not isinstance(raw, dict):
+        return None
+    text = {
+        name: str(raw.get(name) or "")
+        for name in ("id", "title", "created", "author", "commit", "branch", "source", "rationale")
+    }
+    kind = raw.get("kind")
+    notes = raw.get("notes")
+    return ModelInfo(
+        kind=kind if kind in ("snapshot", "design") else "snapshot",
+        dirty=raw.get("dirty") is True,
+        based_on=_read_info(raw.get("based_on")),
+        notes={str(k): str(v) for k, v in notes.items() if v} if isinstance(notes, dict) else {},
+        **text,
+    )
 
 
 def _status(raw: Any) -> DiffStatus:
@@ -142,7 +164,7 @@ def _read_class(raw: dict[str, Any]) -> Class:
     return Class(
         name=raw.get("name", ""),
         qualified_name=raw.get("qualified_name", raw.get("name", "")),
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         attributes=[_read_attribute(a) for a in raw.get("attributes", []) or []],
         operations=[_read_operation(o) for o in raw.get("operations", []) or []],
         bases=list(raw.get("bases", []) or []),
@@ -213,7 +235,7 @@ def _read_activity(raw: dict[str, Any]) -> Activity:
         nodes=[_read_activity_node(n) for n in raw.get("nodes", []) or []],
         edges=[_read_activity_edge(e) for e in raw.get("edges", []) or []],
         location=_location(raw.get("location")),
-        granularity=gran,  # type: ignore[arg-type]
+        granularity=gran,
         status=_status(raw.get("status")),
     )
 
@@ -224,7 +246,7 @@ def _read_activity_node(raw: dict[str, Any]) -> ActivityNode:
         kind = "action"
     return ActivityNode(
         id=raw.get("id", ""),
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         label=raw.get("label", ""),
         layout=_layout(raw.get("layout")),
         status=_status(raw.get("status")),
@@ -278,4 +300,4 @@ def _read_sequence(raw: dict[str, Any]) -> Sequence:
     )
 
 
-__all__ = ["project_to_json", "project_from_json"]
+__all__ = ["project_from_json", "project_to_json"]

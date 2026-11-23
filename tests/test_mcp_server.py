@@ -24,7 +24,7 @@ from code_constraints.cli.__main__ import app
 
 mcp_sdk = pytest.importorskip("mcp", reason="the MCP server needs the optional `mcp` extra")
 
-from code_constraints.mcp.server import build_server  # noqa: E402
+from code_constraints.mcp.server import build_server
 
 PY_SHIM = '''
 def locked(*args, **kwargs):
@@ -111,7 +111,7 @@ def _cli(args, cwd):
         os.chdir(prev)
 
 
-def _call(root, name, **arguments):
+def _call(root, name, /, **arguments):
     """Invoke one MCP tool and return its structured payload."""
     server = build_server(root)
 
@@ -463,13 +463,18 @@ def test_a_bad_source_path_is_a_clean_tool_error(project) -> None:
         _call(project, "cdec_locks", source="does_not_exist")
 
 
-def test_propose_refuses_rather_than_blocking_when_no_viewer_runs(project) -> None:
-    """The tool must never start a blocking server inside the MCP process."""
-    from mcp.server.mcpserver.exceptions import ToolError
-
+def test_propose_saves_the_proposal_when_no_viewer_runs(project) -> None:
+    """The tool must never start a blocking server inside the MCP process. The
+    proposal waits in `.cdec/proposals/` for the next `cdec ui`."""
     _call(project, "cdec_parse", out="target.json")
-    with pytest.raises(ToolError, match="no code-constraints viewer"):
-        _call(project, "cdec_propose", model="target.json", start_viewer=False, port=8791)
+    out = _call(project, "cdec_propose", model="target.json", start_viewer=False, port=8791)
+    assert out["ok"] is True and out["url"] is None
+    assert out["saved"] == ".cdec/proposals/target.json"
+    assert (project / ".cdec" / "proposals" / "target.json").is_file()
+    assert _call(project, "cdec_status")["proposals_to_review"] == ["target.json"]
+
+    _call(project, "cdec_reference_set", model="target.json")
+    assert _call(project, "cdec_status")["proposals_to_review"] == []
 
 
 def test_viewer_spawn_does_not_open_a_browser(monkeypatch, tmp_path):
@@ -484,3 +489,38 @@ def test_viewer_spawn_does_not_open_a_browser(monkeypatch, tmp_path):
     server._spawn_viewer("127.0.0.1", 8765, tmp_path)
     assert seen["argv"][3] == "ui"
     assert "--no-browser" in seen["argv"]
+
+
+# ---------------- the timeline ----------------
+
+def test_an_agent_follows_a_locked_plan_to_its_end(project) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    before = _call(project, "cdec_snapshot_take", name="Before")
+    assert before["created"] and before["converged"] is None
+
+    # The plan: the code of today with one more class.
+    planned = project / "src_tree" / "planned.py"
+    planned.write_text("class Planned:\n    pass\n", encoding="utf-8")
+    _call(project, "cdec_design", out="plan.json", title="Add Planned")
+    planned.unlink()
+    plan = _call(project, "cdec_propose", model="plan.json", start_viewer=False, port=8791)["plan"]
+
+    locked = _call(project, "cdec_plan_lock", plan=plan, hook=False)
+    assert locked["plan"]["locked"] and not locked["hook"]
+    assert _call(project, "cdec_timeline")["locked_plan"] == "reviewed/plan.json"
+    issues = _call(project, "cdec_issues", rule_id="locked-plan")["issues"]
+    assert any("Planned" in i["qualified_name"] for i in issues), issues
+
+    planned.write_text("class Planned:\n    pass\n", encoding="utf-8")
+    after = _call(project, "cdec_snapshot_take", name="After")
+    assert after["converged"] == "reviewed/plan.json"
+    timeline = _call(project, "cdec_timeline")
+    assert timeline["locked_plan"] is None
+    assert timeline["plans"][0]["merged"] == after["snapshot"]["id"]
+    assert _call(project, "cdec_status")["timeline"]["snapshots"] == 2
+
+    start = f"snapshot:{before['snapshot']['id']}"
+    assert _call(project, "cdec_design", out="again.json", start=start)["classes"] >= 1
+    with pytest.raises(ToolError, match="unknown snapshot: nope"):
+        _call(project, "cdec_snapshot_edit", action="delete", snapshot="nope")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from code_constraints.core.model import DiffStatus
 from code_constraints.lint.rules import register

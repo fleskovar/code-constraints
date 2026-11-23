@@ -22,14 +22,15 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 from urllib.parse import quote
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from code_constraints import proposals, timeline
 from code_constraints.core.rulesdoc import RULES_FILENAME
 from code_constraints.lint.config import (
     REFERENCE_FILENAME,
@@ -81,6 +82,13 @@ Typical flows:
   Agree a design     -> write a model .json, cdec_propose it (the browser shows
                         it diffed against the code), iterate, then
                         cdec_reference_set to lock it as the target.
+  Follow the plan    -> cdec_timeline shows the snapshots, the plans and the
+                        locked plan. While a plan is locked, the rule
+                        `locked-plan` fails until the code matches it: build
+                        the plan until cdec_check passes, then
+                        cdec_snapshot_take records the step and ends the plan.
+                        Lock and unlock (cdec_plan_lock / cdec_plan_unlock)
+                        only when the user asks.
 
 Every issue carries a stable key derived from its identity, never from a file
 offset: re-running over unchanged code returns the same keys, and inserting
@@ -142,6 +150,7 @@ def _resolve_inputs(
     lang: str | None,
     reference: str | None,
     config_dir: str | None,
+    step: str = "check",
 ) -> tuple[Path, str, Path, Path]:
     """(source, language, reference_path, config_dir), with `.cdec/` filling gaps.
 
@@ -157,7 +166,7 @@ def _resolve_inputs(
     except ConfigError:
         cfg = None
 
-    source_path = roots.path(source) or (cfg.source if cfg else None)
+    source_path = roots.path(source) or (cfg.source_for(step) if cfg else None)
     if source_path is None:
         raise ToolError(
             f"no source given and none found in "
@@ -181,7 +190,7 @@ def _resolve_inputs(
     return source_path, chosen, ref, cfg_dir
 
 
-def _parse(source: Path, lang: str) -> "Project":
+def _parse(source: Path, lang: str) -> Project:
     from code_constraints.lint.pipeline import PipelineError, parse_source
 
     try:
@@ -190,28 +199,28 @@ def _parse(source: Path, lang: str) -> "Project":
         raise ToolError(str(exc)) from exc
 
 
-def _load_model(path: Path) -> "Project":
+def _load_model(path: Path) -> Project:
     from code_constraints.core.model_io import UnsupportedModelFormat, load_model
 
     try:
         return load_model(path)
     except UnsupportedModelFormat as exc:
         raise ToolError(str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - surfaced verbatim
+    except Exception as exc:
         raise ToolError(f"could not read model {path}: {exc}") from exc
 
 
-def _count_classes(project: "Project") -> int:
+def _count_classes(project: Project) -> int:
     """How many classes a model holds — the one number worth echoing back after
     a write, so a caller can tell an empty parse from a real one.
 
     `iter_classes` is untyped, so count through a list rather than `sum` over a
     generator — mypy resolves the latter to the `Iterable[bool]` overload.
     """
-    return len(list(project.iter_classes()))  # type: ignore[no-untyped-call]
+    return len(list(project.iter_classes()))
 
 
-def _save_model(project: "Project", path: Path) -> None:
+def _save_model(project: Project, path: Path) -> None:
     from code_constraints.core.model_io import UnsupportedModelFormat, save_model
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -221,7 +230,7 @@ def _save_model(project: "Project", path: Path) -> None:
         raise ToolError(str(exc)) from exc
 
 
-def _project(roots: _Roots, config_dir: str | None) -> tuple[Path, "ProjectConfig", "LoadedRules"]:
+def _project(roots: _Roots, config_dir: str | None) -> tuple[Path, ProjectConfig, LoadedRules]:
     """(config_dir, settings, rules) — everything read out of `.cdec/rules.yaml`."""
     cfg_dir = roots.config_dir(config_dir)
     try:
@@ -230,7 +239,7 @@ def _project(roots: _Roots, config_dir: str | None) -> tuple[Path, "ProjectConfi
         raise ToolError(str(exc)) from exc
 
 
-def _source_context(roots: _Roots, cfg_dir: Path, cfg: "ProjectConfig", source: Path,
+def _source_context(roots: _Roots, cfg_dir: Path, cfg: ProjectConfig, source: Path,
                     reference: Path | None) -> Any:
     from code_constraints.lint.engine import SourceContext
 
@@ -244,7 +253,7 @@ def _source_context(roots: _Roots, cfg_dir: Path, cfg: "ProjectConfig", source: 
 
 def _collect(
     roots: _Roots, config_dir: str | None, **opts: Any
-) -> tuple[Path, "Collected"]:
+) -> tuple[Path, Collected]:
     """Run every rule and return the keyed `Collected` issue list."""
     from code_constraints.lint.pipeline import PipelineError
     from code_constraints.waivers import CollectOptions, collect_issues
@@ -276,7 +285,24 @@ def _record_history(
         out["history"] = entry.id
 
 
-def _issue_json(issue: "Issue") -> dict[str, Any]:
+def _timeline_call(fn: Any) -> Any:
+    """Run an edit of `timeline.py`, with its errors as tool errors."""
+    from code_constraints.lint.pipeline import PipelineError
+
+    try:
+        return fn()
+    except KeyError as exc:
+        raise ToolError(str(exc.args[0])) from exc
+    except (timeline.Refused, ValueError, PipelineError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _plan_json(item: proposals.Proposal) -> dict[str, Any]:
+    return {"name": item.name, "reviewed": item.reviewed, "decision": item.decision,
+            "base": item.base, "merged": item.merged, "locked": item.locked, "parent": item.parent}
+
+
+def _issue_json(issue: Issue) -> dict[str, Any]:
     return {
         "key": issue.key,
         "engine": issue.engine,
@@ -294,7 +320,7 @@ def _issue_json(issue: "Issue") -> dict[str, Any]:
     }
 
 
-def _apply_result_json(result: "ApplyResult") -> dict[str, Any]:
+def _apply_result_json(result: ApplyResult) -> dict[str, Any]:
     return {
         "allowed": [_issue_json(i) for i in result.allowed],
         "already_waived": [i.key for i in result.already_waived],
@@ -337,7 +363,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
     # ---------------------------------------------------------------- context
 
     @mcp.tool()
-    def cdec_status(config_dir: Optional[str] = None) -> dict[str, Any]:
+    def cdec_status(config_dir: str | None = None) -> dict[str, Any]:
         """Show how code-constraints is configured for this project.
 
         Start here when you don't know whether a repo uses cdec, which rules are
@@ -392,6 +418,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 "configured": True,
                 "language": cfg.language,
                 "source": _rel(roots, cfg.source),
+                "scopes": {step: _rel(roots, path) for step, path in cfg.scopes.items()},
+                "proposals_to_review": [p.name for p in proposals.listing(cfg_dir)],
+                "timeline": _timeline_summary(cfg_dir),
                 "reference": {"path": _rel(roots, ref), "exists": ref.is_file()},
                 "rules": rules,
                 "rules_error": rules_error,
@@ -477,11 +506,11 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
     @mcp.tool()
     def cdec_check(
-        config_dir: Optional[str] = None,
-        source: Optional[str] = None,
-        reference: Optional[str] = None,
-        base_ref: Optional[str] = None,
-        repo: Optional[str] = None,
+        config_dir: str | None = None,
+        source: str | None = None,
+        reference: str | None = None,
+        base_ref: str | None = None,
+        repo: str | None = None,
         fail_on: Literal["error", "warning", "none"] = "error",
         bypass_locks: bool = False,
         bypass_reason: str = "",
@@ -507,7 +536,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         from code_constraints.lint.rules.base import Severity
 
         cfg_dir, cfg, loaded = _project(roots, config_dir)
-        source_path = roots.path(source) or cfg.source
+        source_path = roots.path(source) or cfg.source_for("check")
         ref_path = roots.path(reference)
         head = _parse(source_path, cfg.language)
         try:
@@ -549,13 +578,13 @@ def build_server(project_root: Path | None = None) -> MCPServer:
     @mcp.tool()
     def cdec_accept(
         what: list[Literal["rules", "locks", "reference"]],
-        config_dir: Optional[str] = None,
-        source: Optional[str] = None,
-        reference: Optional[str] = None,
-        base_ref: Optional[str] = None,
-        repo: Optional[str] = None,
+        config_dir: str | None = None,
+        source: str | None = None,
+        reference: str | None = None,
+        base_ref: str | None = None,
+        repo: str | None = None,
         force: bool = False,
-        target: Optional[list[str]] = None,
+        target: list[str] | None = None,
         note: str = "",
     ) -> dict[str, Any]:
         """Record the code as it stands now as approved, instead of failing on it.
@@ -596,7 +625,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         if only and "locks" not in accept:
             raise ToolError("`target` applies to what=[\"locks\"]")
         cfg_dir, cfg, loaded = _project(roots, config_dir)
-        source_path = roots.path(source) or cfg.source
+        source_path = roots.path(source) or cfg.source_for("check")
+        # A reference is a snapshot, so it reads the folder of the snapshots.
+        snapshot_source = roots.path(source) or cfg.source_for("snapshots")
         ref_path = roots.path(reference)
         ctx_info = _source_context(roots, cfg_dir, cfg, source_path, ref_path)
 
@@ -624,7 +655,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 from code_constraints.lint.pipeline import snapshot_reference
 
                 ref = ctx_info.reference_path or (cfg_dir / REFERENCE_FILENAME)
-                snapshot_reference(source_path, cfg.language, ref)
+                snapshot_reference(snapshot_source, cfg.language, ref)
                 out["recorded"][name] = [f"wrote {_rel(roots, ref)}"]
                 _record_history(cfg_dir, "checkpoint", "Reference re-snapshotted", ref, note, out)
                 continue
@@ -634,17 +665,18 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 )
                 continue
             lines: list[str] = []
+            step_ctx = replace(auto_ctx, source=snapshot_source) if name == "reference" else auto_ctx
             for rule in rules:
                 try:
                     lines.extend(
                         rule.accept_current_state(
-                            auto_ctx, force=force, only=only if name == "locks" else ()
+                            step_ctx, force=force, only=only if name == "locks" else ()
                         )
                     )
                     if name == "reference":
                         _record_history(
                             cfg_dir, "checkpoint", "Reference re-snapshotted",
-                            rule.reference_path(auto_ctx), note, out,  # type: ignore[attr-defined]
+                            rule.reference_path(step_ctx), note, out,  # type: ignore[attr-defined]
                         )
                 except RuleSkipped as exc:
                     out["skipped"].append({"what": name, "reason": str(exc)})
@@ -693,9 +725,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
     @mcp.tool()
     def cdec_locks(
-        source: Optional[str] = None,
-        lang: Optional[str] = None,
-        config_dir: Optional[str] = None,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
     ) -> dict[str, Any]:
         """List which elements are lockable, which are tagged, and which are frozen.
 
@@ -767,14 +799,14 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
     @mcp.tool()
     def cdec_issues(
-        config_dir: Optional[str] = None,
-        source: Optional[str] = None,
-        reference: Optional[str] = None,
-        base_ref: Optional[str] = None,
-        repo: Optional[str] = None,
+        config_dir: str | None = None,
+        source: str | None = None,
+        reference: str | None = None,
+        base_ref: str | None = None,
+        repo: str | None = None,
         include_waived: bool = False,
-        engine: Optional[Literal["check", "enforce", "lock", "reference"]] = None,
-        rule_id: Optional[str] = None,
+        engine: Literal["check", "enforce", "lock", "reference"] | None = None,
+        rule_id: str | None = None,
     ) -> dict[str, Any]:
         """Every issue `cdec check` reports right now, as one keyed list.
 
@@ -822,11 +854,11 @@ def build_server(project_root: Path | None = None) -> MCPServer:
     def cdec_allow(
         keys: list[str],
         reason: str = "",
-        config_dir: Optional[str] = None,
-        source: Optional[str] = None,
-        reference: Optional[str] = None,
-        base_ref: Optional[str] = None,
-        repo: Optional[str] = None,
+        config_dir: str | None = None,
+        source: str | None = None,
+        reference: str | None = None,
+        base_ref: str | None = None,
+        repo: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
         """Accept issues by key, recording it in the `exceptions:` section of
@@ -867,8 +899,8 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
     @mcp.tool()
     def cdec_exceptions_list(
-        config_dir: Optional[str] = None,
-        engine: Optional[Literal["check", "enforce", "reference"]] = None,
+        config_dir: str | None = None,
+        engine: Literal["check", "enforce", "reference"] | None = None,
     ) -> dict[str, Any]:
         """Show what is currently accepted as an exception, and why.
 
@@ -907,7 +939,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
     @mcp.tool()
     def cdec_exception_remove(
         keys: list[str],
-        config_dir: Optional[str] = None,
+        config_dir: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
         """Withdraw exceptions by key so those issues block again.
@@ -936,11 +968,11 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
     @mcp.tool()
     def cdec_exceptions_prune(
-        config_dir: Optional[str] = None,
-        source: Optional[str] = None,
-        reference: Optional[str] = None,
-        base_ref: Optional[str] = None,
-        repo: Optional[str] = None,
+        config_dir: str | None = None,
+        source: str | None = None,
+        reference: str | None = None,
+        base_ref: str | None = None,
+        repo: str | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
         """Drop exceptions for issues that no longer occur.
@@ -986,9 +1018,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
     @mcp.tool()
     def cdec_parse(
         out: str,
-        source: Optional[str] = None,
-        lang: Optional[str] = None,
-        config_dir: Optional[str] = None,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
     ) -> dict[str, Any]:
         """Parse a source tree into a model file (`.xmi` or `.json`).
 
@@ -996,11 +1028,13 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         agent-editable editor shape, `.xmi` is the on-disk source of truth.
         """
         source_path, chosen, _ref, _cfg = _resolve_inputs(
-            roots, source, lang, None, config_dir
+            roots, source, lang, None, config_dir, step="snapshots"
         )
+        from code_constraints.core.provenance import stamp_snapshot, summary
+
         out_path = roots.path(out)
         assert out_path is not None
-        project = _parse(source_path, chosen)
+        project = stamp_snapshot(_parse(source_path, chosen))
         _save_model(project, out_path)
         return {
             "ok": True,
@@ -1008,7 +1042,92 @@ def build_server(project_root: Path | None = None) -> MCPServer:
             "source": _rel(roots, source_path),
             "language": chosen,
             "classes": _count_classes(project),
+            "info": summary(project.info),
         }
+
+    def _model_named(name: str, source: str | None, lang: str | None,
+                     config_dir: str | None) -> Project:
+        """The model that a model name names, as `cdec design --from`."""
+        from code_constraints import journal
+        from code_constraints.core.provenance import stamp_snapshot
+
+        if name == "code":
+            # A design starts from this model, so it reads the folder of proposals.
+            source_path, chosen, _ref, _cfg = _resolve_inputs(
+                roots, source, lang, None, config_dir, step="proposals"
+            )
+            return stamp_snapshot(_parse(source_path, chosen))
+        cfg_dir = roots.config_dir(config_dir)
+        if name == "reference":
+            try:
+                path = load_project_config(cfg_dir).reference_path
+            except ConfigError:
+                path = cfg_dir / REFERENCE_FILENAME
+        elif name.startswith("history:"):
+            path = journal.model_path(cfg_dir, name.partition(":")[2])
+        elif name.startswith(("snapshot:", "proposal:")):
+            path = _timeline_call(lambda: timeline.model_file(cfg_dir, name))
+        else:
+            path = roots.require_file(name, what="model file")
+        if not path.is_file():
+            raise ToolError(f"no model at {_rel(roots, path)}")
+        return _load_model(path)
+
+    @mcp.tool()
+    def cdec_design(
+        out: str,
+        start: str = "code",
+        title: str = "",
+        why: str = "",
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Start a design file: a copy of a model that records its starting point.
+
+        `start` is `code` (the code of today), `reference`, `history:<entry id>`,
+        `snapshot:<snapshot id>`, `proposal:<plan name>` or a model file. The design keeps `info.based_on` (that model, with its
+        git commit), `info.rationale` (`why`) and `info.notes` (the reason per
+        qualified name). Edit the file, then call `cdec_propose`.
+        """
+        from code_constraints.core.provenance import start_design, summary
+
+        out_path = roots.path(out)
+        assert out_path is not None
+        project = _model_named(start, source, lang, config_dir)
+        project.info = start_design(project.info, title=title, rationale=why)
+        _save_model(project, out_path)
+        return {"ok": True, "wrote": _rel(roots, out_path), "info": summary(project.info),
+                "classes": _count_classes(project)}
+
+    @mcp.tool()
+    def cdec_info(
+        model: str,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """What a model is: a snapshot or a design, its starting point and why.
+
+        `model` takes the names of `cdec_design`. For a design, `distance` is how
+        far the code of today is from it: classes to build, to change, and in the
+        code but not planned. Writes nothing.
+        """
+        from dataclasses import asdict
+
+        from code_constraints import journal
+        from code_constraints.core.provenance import DESIGN, summary
+
+        project = _model_named(model, source, lang, config_dir)
+        meta = project.info
+        distance = None
+        if meta is not None and meta.kind == DESIGN and model != "code":
+            try:
+                distance = journal.distance(_model_named("code", source, lang, config_dir), project)
+            except (ToolError, ValueError):
+                distance = None  # No source tree resolves, or another language.
+        return {"info": asdict(meta) if meta else None, "summary": summary(meta),
+                "classes": _count_classes(project), "distance": distance}
 
     @mcp.tool()
     def cdec_convert(src: str, dest: str) -> dict[str, Any]:
@@ -1031,8 +1150,8 @@ def build_server(project_root: Path | None = None) -> MCPServer:
     @mcp.tool()
     def cdec_reference_set(
         model: str,
-        reference: Optional[str] = None,
-        config_dir: Optional[str] = None,
+        reference: str | None = None,
+        config_dir: str | None = None,
         title: str = "",
         note: str = "",
     ) -> dict[str, Any]:
@@ -1048,7 +1167,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
         The project history records the model as a goal. Pass `title` (a short
         name for the goal) and `note` (why the user chose it), so the history
-        tells the story of the decision.
+        tells the story of the decision. The reference becomes a design: a
+        design file keeps its id and starting point, and `title` and `note`
+        replace its title and rationale.
         """
         model_path = roots.require_file(model, what="model file")
         cfg_dir = roots.config_dir(config_dir)
@@ -1059,33 +1180,45 @@ def build_server(project_root: Path | None = None) -> MCPServer:
             except ConfigError:
                 ref_path = cfg_dir / REFERENCE_FILENAME
 
+        from code_constraints.core.provenance import declare_goal, summary
+
         project = _load_model(model_path)
+        try:
+            code: Path | None = load_project_config(cfg_dir).source_for("proposals")
+        except ConfigError:
+            code = None
+        project.info = declare_goal(project.info, code, title, note)
         _save_model(project, ref_path)
         out: dict[str, Any] = {
             "ok": True,
             "reference": _rel(roots, ref_path),
             "from": _rel(roots, model_path),
             "classes": _count_classes(project),
+            "info": summary(project.info),
         }
         if (cfg_dir / RULES_FILENAME).is_file():
+            goal_title = project.info.title or f"Goal: {model_path.stem}"
             _record_history(
-                cfg_dir, "goal", title or f"Goal: {model_path.stem}", ref_path, note, out
+                cfg_dir, "goal", goal_title, ref_path, note or project.info.rationale, out
             )
+        settled = proposals.settle(cfg_dir, model_path)
+        if settled is not None:
+            out["proposal_reviewed"] = settled.name
         return out
 
     @mcp.tool()
     def cdec_propose(
         model: str,
-        source: Optional[str] = None,
-        lang: Optional[str] = None,
-        config_dir: Optional[str] = None,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
         against: Literal["source", "reference", "none"] = "source",
-        focus: Optional[list[str]] = None,
+        focus: list[str] | None = None,
         host: str = "127.0.0.1",
         port: int = 8765,
         start_viewer: bool = True,
     ) -> dict[str, Any]:
-        """Show a proposed architecture in the browser, diffed against the code.
+        """Put a proposed architecture up for review, diffed against the code.
 
         The design-review loop: write a model `.json`, propose it, and the user
         sees green for "still to build" and red for "to be removed". Re-proposing
@@ -1093,27 +1226,45 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         iterate by calling this repeatedly with the same `model`. `focus` pre-
         filters the diagram to the given qualified class names.
 
-        Returns the viewer URL; give it to the user so they can look at it. When
-        the design is agreed, lock it with `cdec_reference_set`.
+        The model is saved in `.cdec/proposals/`, and the project in `cdec ui`
+        shows that it waits for a review. With `start_viewer=False` and no
+        viewer, the tool stops there and returns no URL.
+
+        Returns the viewer URL when a viewer runs; give it to the user so they
+        can look at it. When the design is agreed, lock it with
+        `cdec_reference_set`.
         """
         from code_constraints.core.editor_io import project_to_json
 
         model_path = roots.require_file(model, what="model file")
-        source_path, chosen, ref_path, _cfg = _resolve_inputs(
-            roots, source, lang, None, config_dir
+        source_path, chosen, ref_path, cfg_dir = _resolve_inputs(
+            roots, source, lang, None, config_dir, step="proposals"
         )
+        if against == "reference" and not ref_path.is_file():
+            raise ToolError(f"reference model not found: {_rel(roots, ref_path)}")
         proposal = _load_model(model_path)
         base_url = f"http://{host}:{port}"
         focus_list = [f.strip() for f in (focus or []) if f.strip()]
         focus_q = quote(",".join(focus_list)) if focus_list else ""
+        saved = proposals.save(
+            proposals.home(cfg_dir, source_path), model_path, proposal,
+            against=against, focus=focus_list,
+        )
 
         started = False
         if not _server_alive(base_url):
             if not start_viewer:
-                raise ToolError(
-                    f"no code-constraints viewer is running on {base_url}. Start one with "
-                    "`cdec ui`, or call this tool again with start_viewer=True."
-                )
+                return {
+                    "ok": True,
+                    "url": None,
+                    "saved": _rel(roots, saved.path),
+                    "plan": saved.name,
+                    "against": against,
+                    "focus": focus_list,
+                    "viewer_started": False,
+                    "note": "No viewer runs. The project shows this proposal for review "
+                            "when the user opens it in `cdec ui`.",
+                }
             _spawn_viewer(host, port, roots.project_root)
             started = _wait_for_server(base_url, timeout=30.0)
             if not started:
@@ -1121,9 +1272,6 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                     f"started a viewer but {base_url} did not come up within 30s. "
                     "Run `cdec ui` manually and retry."
                 )
-
-        if against == "reference" and not ref_path.is_file():
-            raise ToolError(f"reference model not found: {_rel(roots, ref_path)}")
 
         try:
             info = _http_json(
@@ -1146,6 +1294,8 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         return {
             "ok": True,
             "url": url,
+            "saved": _rel(roots, saved.path),
+            "plan": saved.name,
             "seq": result["seq"],
             "against": against,
             "focus": focus_list,
@@ -1158,7 +1308,226 @@ def build_server(project_root: Path | None = None) -> MCPServer:
             ),
         }
 
+    # ----------------------------------------------------------- the timeline
+
+    def _goal_source(cfg_dir: Path) -> Path | None:
+        try:
+            return load_project_config(cfg_dir).source_for("proposals")
+        except ConfigError:
+            return None
+
+    @mcp.tool()
+    def cdec_timeline(config_dir: str | None = None) -> dict[str, Any]:
+        """The Timeline: the snapshots (oldest first), the plans, the lock and the hook.
+
+        A snapshot is a model of the code that the project kept, in
+        `.cdec/snapshots/`. A plan is a proposal: `base` is the snapshot that it
+        starts from, `merged` the snapshot where the code reached it. The
+        `locked_plan` is the goal that the rule `locked-plan` holds the code to.
+        Writes nothing.
+        """
+        cfg_dir = roots.config_dir(config_dir)
+        out = timeline.as_json(timeline.state(cfg_dir))
+        out["locked_plan"] = next((p["name"] for p in out["plans"] if p["locked"]), None)
+        return out
+
+    @mcp.tool()
+    def cdec_snapshot_take(
+        name: str = "",
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Parse the code and add its model to the snapshot collection.
+
+        Take one when a step of the work is complete. Nothing is written when the
+        newest snapshot has the same structure. When the code matches the locked
+        plan, the plan ends at this snapshot (`converged`) and the rule
+        `locked-plan` goes.
+        """
+        from dataclasses import asdict
+
+        source_path, chosen, _ref, cfg_dir = _resolve_inputs(
+            roots, source, lang, None, config_dir, step="snapshots"
+        )
+        model = _parse(source_path, chosen)
+        snap, created, converged = _timeline_call(lambda: timeline.take_snapshot(cfg_dir, model, name))
+        return {"ok": True, "snapshot": asdict(snap), "created": created,
+                "converged": converged or None}
+
+    @mcp.tool()
+    def cdec_snapshot_edit(
+        action: Literal["rename", "delete", "epoch"],
+        snapshot: str = "",
+        name: str = "",
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Rename or delete a snapshot, or start the Timeline at it.
+
+          "rename" gives `snapshot` the new `name`.
+          "delete" deletes `snapshot`. A plan that starts or ends in it falls
+                   back to the line. Ask the user first.
+          "epoch"  starts the Timeline at `snapshot`; "" starts it at the oldest.
+                   The older snapshots stay in the collection.
+        """
+        cfg_dir = roots.config_dir(config_dir)
+        if action != "epoch" and not snapshot:
+            raise ToolError(f"`snapshot` is required for {action}")
+        if action == "rename":
+            _timeline_call(lambda: timeline.rename_snapshot(cfg_dir, snapshot, name))
+        elif action == "delete":
+            _timeline_call(lambda: timeline.delete_snapshot(cfg_dir, snapshot))
+        else:
+            _timeline_call(lambda: timeline.set_epoch(cfg_dir, snapshot))
+        return {"ok": True, "action": action, "snapshot": snapshot}
+
+    @mcp.tool()
+    def cdec_timeline_rollback(
+        snapshot: str, reference: bool = False, config_dir: str | None = None
+    ) -> dict[str, Any]:
+        """Go back to a snapshot: delete every snapshot after it.
+
+        Ask the user first: the deleted snapshots do not come back. The code does
+        not change. With `reference=True` the snapshot also becomes the
+        reference model.
+        """
+        cfg_dir = roots.config_dir(config_dir)
+        gone = _timeline_call(lambda: timeline.rollback(cfg_dir, snapshot, reference=reference))
+        return {"ok": True, "deleted": gone, "reference": reference}
+
+    @mcp.tool()
+    def cdec_timeline_restart(
+        keep_plans: bool = False,
+        clear_log: bool = False,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Start the tracking again: delete every snapshot, and every plan unless
+        `keep_plans`. `clear_log` also deletes the decision log (`.cdec/history/`).
+
+        Ask the user first. The code of today becomes the first snapshot. The
+        reference and the rules stay.
+        """
+        from dataclasses import asdict
+
+        source_path, chosen, _ref, cfg_dir = _resolve_inputs(
+            roots, source, lang, None, config_dir, step="snapshots"
+        )
+        model = _parse(source_path, chosen)
+        snap = _timeline_call(
+            lambda: timeline.restart(cfg_dir, model, plans=not keep_plans, log=clear_log)
+        )
+        return {"ok": True, "snapshot": asdict(snap)}
+
+    @mcp.tool()
+    def cdec_plan_edit(
+        plan: str,
+        base: str | None = None,
+        merged: str | None = None,
+        title: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Move the start (`base`) or the end (`merged`) of a plan to a snapshot id,
+        or rename the plan (`title`). "" removes `base` or `merged`; None keeps it.
+
+        `plan` is a name from `cdec_timeline` (or the `plan` that `cdec_propose`
+        returns).
+        """
+        cfg_dir = roots.config_dir(config_dir)
+        item = _timeline_call(
+            lambda: timeline.edit_plan(cfg_dir, plan, base=base, merged=merged, title=title)
+        )
+        return {"ok": True, "plan": _plan_json(item)}
+
+    @mcp.tool()
+    def cdec_plan_review(
+        plan: str,
+        decision: Literal["accepted", "dismissed"],
+        title: str = "",
+        note: str = "",
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Decide on a plan that waits for a review. Only with the user's decision.
+
+        "accepted" makes the plan the goal, as `cdec_reference_set` does, with no
+        lock. "dismissed" only files it. Both move the plan to
+        `.cdec/proposals/reviewed/`, so its name gets the `reviewed/` prefix.
+        """
+        cfg_dir = roots.config_dir(config_dir)
+        item = _timeline_call(lambda: timeline.review(
+            cfg_dir, plan, decision, title=title, note=note, code=_goal_source(cfg_dir)
+        ))
+        return {"ok": True, "plan": _plan_json(item)}
+
+    @mcp.tool()
+    def cdec_plan_delete(plan: str, config_dir: str | None = None) -> dict[str, Any]:
+        """Delete a plan. The lock of a locked plan goes with it; the goal stays.
+        Ask the user first."""
+        cfg_dir = roots.config_dir(config_dir)
+        item = _timeline_call(lambda: timeline.delete_plan(cfg_dir, plan))
+        return {"ok": True, "deleted": item.name, "was_locked": item.locked}
+
+    @mcp.tool()
+    def cdec_plan_lock(
+        plan: str,
+        title: str = "",
+        note: str = "",
+        hook: bool = True,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Lock a plan, so that `cdec_check` fails until the code matches it.
+
+        Only when the user asks: it changes what the whole project is gated on.
+        The plan becomes the goal in the reference model, the rule `locked-plan`
+        joins rules.yaml, a waiting plan is accepted, and a plan that was locked
+        before is unlocked. With `hook`, a Stop hook in
+        `.claude/settings.local.json` makes Claude Code run `cdec check` before
+        it ends a turn. The plan decides every class, its kind, its bases and
+        its members; the code may add members.
+        """
+        cfg_dir = roots.config_dir(config_dir)
+        item = _timeline_call(lambda: timeline.lock_plan(
+            cfg_dir, plan, title=title, note=note, hook=hook, code=_goal_source(cfg_dir)
+        ))
+        return {"ok": True, "plan": _plan_json(item), "rule": timeline.LOCK_RULE_ID,
+                "hook": timeline.state(cfg_dir).hook}
+
+    @mcp.tool()
+    def cdec_plan_unlock(plan: str, config_dir: str | None = None) -> dict[str, Any]:
+        """Unlock a plan. Only when the user asks. The rule `locked-plan` goes;
+        the plan stays the goal and the Stop hook stays."""
+        cfg_dir = roots.config_dir(config_dir)
+        item = _timeline_call(lambda: timeline.unlock_plan(cfg_dir, plan))
+        return {"ok": True, "plan": _plan_json(item)}
+
+    @mcp.tool()
+    def cdec_agent_hook(on: bool, config_dir: str | None = None) -> dict[str, Any]:
+        """Add (`on=True`) or remove the Stop hook that runs `cdec check` before
+        Claude Code ends a turn. Only when the user asks.
+
+        The hook is in `.claude/settings.local.json` next to `.cdec/`. Do not
+        commit that file: the command names the Python of this install.
+        """
+        from code_constraints import agent_hook
+
+        cfg_dir = roots.config_dir(config_dir)
+        _timeline_call(lambda: timeline.set_hook(cfg_dir, on))
+        return {"ok": True, "hook": timeline.state(cfg_dir).hook,
+                "settings": _rel(roots, cfg_dir.parent / agent_hook.SETTINGS)}
+
     return mcp
+
+
+def _timeline_summary(cfg_dir: Path) -> dict[str, Any]:
+    """The Timeline in three facts, for `cdec_status`."""
+    state = timeline.state(cfg_dir)
+    return {
+        "snapshots": len(state.snapshots),
+        "plans": len(state.plans),
+        "locked_plan": next((p.name for p in state.plans if p.locked), None),
+        "hook": state.hook,
+    }
 
 
 # --------------------------------------------------------------------------

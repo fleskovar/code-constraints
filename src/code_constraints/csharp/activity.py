@@ -76,7 +76,6 @@ def _statements_in_range(root: Node, start: int, end: int) -> list[Node]:
                 )
                 if first_stmt is None:
                     continue
-                body_start_line = first_stmt.start_point[0] + 1
                 body_end_line = body.end_point[0] + 1
                 node_def_line = node.start_point[0] + 1
                 if node_def_line < start and body_end_line >= start:
@@ -89,8 +88,7 @@ def _statements_in_range(root: Node, start: int, end: int) -> list[Node]:
                     if stmts and node_def_line > best_start:
                         best = stmts
                         best_start = node_def_line
-        for child in node.children:
-            stack.append(child)
+        stack.extend(node.children)
     return best or []
 
 
@@ -234,8 +232,7 @@ def _walk_calls(node: Node) -> list[Node]:
         n = stack.pop()
         if n.type == "invocation_expression":
             out.append(n)
-        for c in n.children:
-            stack.append(c)
+        stack.extend(n.children)
     return out
 
 

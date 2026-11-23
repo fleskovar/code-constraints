@@ -22,8 +22,9 @@ only ever *add* a lock, never overwrite evidence that a locked body changed.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, Sequence
+from typing import TYPE_CHECKING
 
 from code_constraints.core.model import SourceLocation
 from code_constraints.lint.rules import register
@@ -48,7 +49,7 @@ class ImplementationLocks(Rule):
     supports_auto_accept = True
 
     # ---- configuration ----
-    def lock_options(self) -> "LockOptions":
+    def lock_options(self) -> LockOptions:
         from code_constraints.lock import LockOptions
 
         targets = self.options.get("targets") or []
@@ -126,7 +127,12 @@ class ImplementationLocks(Rule):
         one change re-baselines that element, not every lock that has drifted.
         """
         source, language, config_dir = self._resolve(ctx)
-        from code_constraints.lock import UnsupportedLockLanguage, load_locks, update_locks, write_locks
+        from code_constraints.lock import (
+            UnsupportedLockLanguage,
+            load_locks,
+            update_locks,
+            write_locks,
+        )
 
         options = self.lock_options()
         entries = load_locks(config_dir)

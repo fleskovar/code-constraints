@@ -8,8 +8,8 @@ call.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable
 
 from code_constraints.core.keys import normalize_key
 from code_constraints.waivers.collect import Collected

@@ -40,8 +40,8 @@ from code_constraints.core.model import (
     Operation,
     Package,
     Parameter,
-    RuleAnnotation,
     Project,
+    RuleAnnotation,
     SourceLocation,
     Visibility,
 )
@@ -88,7 +88,7 @@ def _should_skip(p: Path) -> bool:
 class _PendingFunc:
     """A parsed function awaiting receiver resolution in phase 2."""
 
-    __slots__ = ("node", "rules", "source", "package_qn", "file", "scope")
+    __slots__ = ("file", "node", "package_qn", "rules", "scope", "source")
 
     def __init__(
         self,

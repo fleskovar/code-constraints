@@ -14,6 +14,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from code_constraints.cli import depstamp
@@ -80,7 +81,7 @@ def run_update(
     branch: str | None = None,
     frontend: bool = True,
     force: bool = False,
-    echo=print,
+    echo: Callable[[str], object] = print,
 ) -> Path:
     """Perform the in-place update. Returns the repo root that was updated.
 

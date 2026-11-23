@@ -98,3 +98,112 @@ def test_init_and_update_carry_the_bundle_into_a_project(tmp_path, monkeypatch):
     dev_entry = _registry_entry()
     assert dev_entry["dev"] is True
     assert dev_entry["id"] == entry["id"]
+
+
+@needs_hcm
+def test_install_follows_the_environment_not_the_registry(tmp_path, monkeypatch):
+    """Each project gets the bundle of its own `.venv`, whatever is registered."""
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("HCM_HOME", str(tmp_path / "hcm-home"))
+    monkeypatch.chdir(project)
+
+    def records() -> list[dict]:
+        out = subprocess.run(
+            [HCM, "list", "--installed", "--scope", "project", "--json"],
+            capture_output=True, text=True, check=True,
+        )
+        return [r for r in json.loads(out.stdout) if r["bundle"] == bridge.BUNDLE_NAME]
+
+    result = runner.invoke(app, ["hcm", "install", "-t", "claude-code"])
+    assert result.exit_code == 0, result.output
+    [record] = records()
+    assert record["track"] == "source"
+    assert record["version"] == _package_version()
+    assert (project / ".claude/skills/cdec-gate/SKILL.md").is_file()
+    registry = subprocess.run(
+        [HCM, "registry", "list", "--json"], capture_output=True, text=True, check=True
+    )
+    assert bridge.BUNDLE_NAME not in {e["name"] for e in json.loads(registry.stdout)}
+
+    # Again with no -t: the repair path after the environment moved.
+    assert runner.invoke(app, ["hcm", "install"]).exit_code == 0
+    assert records()[0]["track"] == "source"
+
+    # A different registered version must not replace the version of the project.
+    other = tmp_path / "other-bundle"
+    shutil.copytree(bridge.BUNDLE_DIR, other)
+    manifest = other / "hcm.yaml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(_package_version(), "99.0.0"),
+        encoding="utf-8",
+    )
+    subprocess.run([HCM, "registry", "add", str(other)], check=True)
+    subprocess.run([HCM, "update", "--no-prompt"], check=True)
+    assert records()[0]["version"] == _package_version()
+
+    assert runner.invoke(app, ["hcm", "uninstall"]).exit_code == 0
+    assert records() == []
+
+
+def _review_script():
+    """The review script of the brownfield skill, loaded from the bundle.
+
+    `run_path` compiles it from its text. An import writes `__pycache__/` into
+    the bundle, and hcm then installs it and calls it a modified file.
+    """
+    import runpy
+
+    return runpy.run_path(str(bridge.BUNDLE_DIR / "skills/cdec-brownfield/review_model.py"))
+
+
+def test_review_script_finds_the_refactor_candidates():
+    def cls(qn, kind="class", bases=(), attrs=(), ops=(), params=0):
+        return {
+            "name": qn.rsplit(".", 1)[-1], "qualified_name": qn, "kind": kind,
+            "bases": list(bases),
+            "attributes": [{"name": n, "type": t} for n, t in attrs],
+            "operations": [
+                {"name": o, "parameters": [{"name": f"p{i}", "type": "int"} for i in range(params)]}
+                for o in ops
+            ],
+            "rules": [],
+        }
+
+    shared_ops = ("rename", "verify")
+    model = {"packages": [
+        {"qualified_name": "a", "classes": [
+            cls("a.Customer", attrs=[("name", "str"), ("email", "str"), ("client", "b.Client")],
+                ops=(*shared_ops, "close")),
+            cls("a.Port", kind="interface", ops=("send",)),
+            cls("a.Report", attrs=[("x", "int"), ("y", "int"), ("z", "int")]),
+        ], "sub_packages": []},
+        {"qualified_name": "b", "classes": [
+            cls("b.Client", attrs=[("name", "str"), ("email", "str"), ("owner", "a.Customer")],
+                ops=(*shared_ops, "archive")),
+            cls("b.Adapter", bases=["Port"], ops=("send", "connect"), params=5),
+            cls("b.Customer"),
+        ], "sub_packages": []},
+    ]}
+
+    report = _review_script()["review"](model)
+    section = lambda title: report.split(f"## {title}")[1].split("\n## ")[0]
+
+    assert "`a.Customer`" in section("Same name in more than one place")
+    assert "`a.Customer` and `b.Client`" in section("Overlapping classes")
+    assert "`a.Customer` <-> `b.Client`" in section("Mutual references")
+    assert "`a.Port` (interface): only `b.Adapter`" in section("Abstractions with one implementation")
+    assert "`a.Report`" in section("Data classes")
+    assert "`b.Adapter.send`: 5 parameters" in section("Long parameter lists")
+    # An override of a base member is not an overlap with the base.
+    assert "b.Adapter" not in section("Overlapping classes")
+
+
+def test_review_script_reads_a_real_parse(tmp_path):
+    out = tmp_path / "model.json"
+    parse = ["parse", str(REPO_ROOT / "tests/fixtures/python_demo"), "--lang", "python", "--out", str(out)]
+    assert runner.invoke(app, parse).exit_code == 0
+
+    report = _review_script()["review"](json.loads(out.read_text(encoding="utf-8")))
+
+    assert report.startswith("# Structural review:")

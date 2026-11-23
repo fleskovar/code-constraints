@@ -11,6 +11,7 @@ nothing else. Both are reached through rule types in `.cdec/rules.yaml`.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from code_constraints.core.keys import make_key
 
@@ -59,7 +60,7 @@ def format_findings(findings: list[Finding], *, suppressed: int = 0) -> str:
     return "\n".join(lines) + "\n"
 
 
-def findings_to_json(findings: list[Finding]) -> list[dict]:
+def findings_to_json(findings: list[Finding]) -> list[dict[str, Any]]:
     return [
         {
             "key": f.key(),

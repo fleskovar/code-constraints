@@ -7,11 +7,11 @@ inheritance + association edge logic via `code_constraints.core.associations`.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 from code_constraints.core.associations import resolve_association
 from code_constraints.core.model import (
-    Activity,
     Attribute,
     Class,
     DiffStatus,
@@ -19,9 +19,7 @@ from code_constraints.core.model import (
     Package,
     Project,
     RuleAnnotation,
-    Sequence,
 )
-
 
 # C# enum backing types (and the like) land in the base list (`enum X : byte`)
 # but are not supertypes — don't render them as external base nodes.
@@ -62,7 +60,8 @@ def build_class_graph(project: Project) -> dict[str, Any]:
         c.name: c.stable_id() for c in classes if short_counts[c.name] == 1
     }
 
-    nodes: list[dict[str, Any]] = [_class_to_node(cls) for cls in classes]
+    notes = project.info.notes if project.info else {}
+    nodes: list[dict[str, Any]] = [_class_to_node(cls, notes) for cls in classes]
 
     edges: list[dict[str, Any]] = []
     inheritance_pairs: set[tuple[str, str]] = set()
@@ -213,16 +212,16 @@ def build_class_graph(project: Project) -> dict[str, Any]:
     # exists, that's the one we emit. Editor-authored, so no source member row
     # to pin to.
     for assoc in project.associations:
-        source_id = qname_to_id.get(assoc.source) or short_to_id.get(
+        assoc_source = qname_to_id.get(assoc.source) or short_to_id.get(
             assoc.source.split(".")[-1]
         )
-        target_id = qname_to_id.get(assoc.target) or short_to_id.get(
+        assoc_target = qname_to_id.get(assoc.target) or short_to_id.get(
             assoc.target.split(".")[-1]
         )
-        if source_id is None or target_id is None:
+        if assoc_source is None or assoc_target is None:
             continue
         multiplicity = assoc.target_multiplicity or assoc.source_multiplicity or ""
-        _record_assoc(source_id, target_id, multiplicity, assoc.status.value, None)
+        _record_assoc(assoc_source, assoc_target, multiplicity, assoc.status.value, None)
 
     return {
         "nodes": nodes,
@@ -234,7 +233,7 @@ def build_class_graph(project: Project) -> dict[str, Any]:
     }
 
 
-def _class_to_node(cls: Class) -> dict[str, Any]:
+def _class_to_node(cls: Class, notes: dict[str, str] | None = None) -> dict[str, Any]:
     package = cls.qualified_name.rsplit(".", 1)[0] if "." in cls.qualified_name else ""
     return {
         "id": cls.stable_id(),
@@ -244,6 +243,8 @@ def _class_to_node(cls: Class) -> dict[str, Any]:
         "package": package,
         "status": cls.status.value,
         "description": cls.description,
+        # The reason of a design for this class (`ModelInfo.notes`).
+        "note": (notes or {}).get(cls.qualified_name),
         "attributes": [_attr(a) for a in cls.attributes],
         "operations": [_op(o) for o in cls.operations],
         "rules": [_rule(r) for r in cls.rules],
@@ -385,7 +386,7 @@ def build_package_graph(project: Project) -> dict[str, Any]:
     }
 
 
-def _walk_pkgs(packages: list[Package]):
+def _walk_pkgs(packages: list[Package]) -> Iterator[Package]:
     for p in packages:
         yield p
         yield from _walk_pkgs(p.sub_packages)
@@ -671,11 +672,11 @@ def build_sequence_change_list(project: Project) -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "build_activity_change_list",
+    "build_activity_graph",
+    "build_change_list",
     "build_class_graph",
     "build_package_graph",
-    "build_activity_graph",
-    "build_sequence_graph",
-    "build_change_list",
-    "build_activity_change_list",
     "build_sequence_change_list",
+    "build_sequence_graph",
 ]

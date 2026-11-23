@@ -51,7 +51,7 @@ PREFIX_ENGINE: dict[str, str] = {v: k for k, v in ENGINE_PREFIX.items()}
 # same engine into one waiver — annoying, never unsound.
 _KEY_HEX_LEN = 8
 
-KEY_RE = re.compile(r"\b([VFLR])-([0-9A-F]{%d})\b" % _KEY_HEX_LEN)
+KEY_RE = re.compile(rf"\b([VFLR])-([0-9A-F]{{{_KEY_HEX_LEN}}})\b")
 
 
 class UnknownEngine(ValueError):

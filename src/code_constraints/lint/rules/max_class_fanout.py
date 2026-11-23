@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from code_constraints.core.model import DiffStatus
 from code_constraints.lint.rules import register
@@ -25,9 +25,12 @@ class MaxClassFanout(Rule):
                 continue
             if self.is_ignored(cls.qualified_name):
                 continue
-            if self.scope == "diff" and ctx.has_diff:
-                if cls.status not in (DiffStatus.ADDED, DiffStatus.CHANGED):
-                    continue
+            if (
+                self.scope == "diff"
+                and ctx.has_diff
+                and cls.status not in (DiffStatus.ADDED, DiffStatus.CHANGED)
+            ):
+                continue
             fanout = len(ctx.outgoing_refs.get(cls.qualified_name, set()))
             if fanout <= limit:
                 continue

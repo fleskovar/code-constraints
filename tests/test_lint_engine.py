@@ -11,7 +11,6 @@ from code_constraints.core.diff import diff_projects
 from code_constraints.core.model import (
     Attribute,
     Class,
-    DiffStatus,
     Operation,
     Package,
     Parameter,
@@ -22,7 +21,7 @@ from code_constraints.core.model import (
 from code_constraints.python import parse_project as parse_python
 
 PY_RULES_FIXTURE = Path(__file__).parent / "fixtures" / "python_rules"
-from code_constraints.lint.baseline import Baseline, write_baseline, load_baseline
+from code_constraints.lint.baseline import Baseline, load_baseline, write_baseline
 from code_constraints.lint.engine import run_checks
 from code_constraints.lint.rules import get_rule_class
 from code_constraints.lint.rules.base import Rule, Severity

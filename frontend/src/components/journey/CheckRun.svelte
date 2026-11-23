@@ -259,7 +259,7 @@
         <label class="row">
           <span class="muted">Check</span>
           <select aria-label="The model that the rules read" bind:value={mine.options.subject}>
-            {@render modelOptions(["code", "reference", "history", "file", "git"])}
+            {@render modelOptions(["code", "reference", "proposal", "history", "file", "git"])}
             {#if models.length === 0}<option value="code">The code of today</option>{/if}
           </select>
         </label>
@@ -269,7 +269,7 @@
             {#if !models.some((m) => m.ref === "reference")}
               <option value="reference">The reference model</option>
             {/if}
-            {@render modelOptions(["reference", "history", "file", "git"])}
+            {@render modelOptions(["reference", "proposal", "history", "file", "git"])}
           </select>
         </label>
         <label class="row" title="Report a changed locked body, but do not fail on it">

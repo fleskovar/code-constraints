@@ -3,15 +3,19 @@
   import {
     api,
     type JourneyStatus,
+    type ModelChoice,
     type ProjectInfo,
     type WorkspaceView,
     type XmiInfo,
   } from "./lib/api";
+  import { orderPair, reviewNotice, type Side } from "./lib/assets";
+  import { assets, pollProposals, refreshAssets, waiting } from "./lib/state/assets.svelte";
+  import Icon from "./components/journey/Icon.svelte";
   import GuidePage, { type GuideTarget } from "./components/journey/GuidePage.svelte";
   import RulesPage from "./components/journey/RulesPage.svelte";
-  import HistoryPage from "./components/journey/HistoryPage.svelte";
+  import TimelineDrawer from "./components/journey/TimelineDrawer.svelte";
   import WizardHost from "./components/journey/WizardHost.svelte";
-  import { closeWizard } from "./components/journey/wizards.svelte";
+  import { closeWizard, wizards } from "./components/journey/wizards.svelte";
   import HomePage, { type HomeIntent } from "./components/HomePage.svelte";
   import DiagramViewer from "./components/DiagramViewer.svelte";
   import ModelBar from "./components/ModelBar.svelte";
@@ -23,19 +27,24 @@
 
   // One page for each part of a project: the codebase (`guide`, shown as
   // "Project"), the diagrams (`browse`), the constraints and rules (`rules`),
-  // the check reports (`checks`) and the timeline (`history`).
-  type Mode = "guide" | "browse" | "rules" | "checks" | "history" | "editor";
+  // and the check reports (`checks`). The timeline is a drawer of the diagrams.
+  type Mode = "guide" | "browse" | "rules" | "checks" | "editor";
 
   let project = $state<ProjectInfo | null>(null);
   // The model of the code: the parse. The project page and the wizards read it.
   let xmi = $state<XmiInfo | null>(null);
   // False when `xmi` came from another command (a proposal, a comparison).
   let codeParsed = $state(false);
-  // The diagram page shows `shown`, with the diff colours of the change from
-  // `against`. Both are model references. `shownXmi` is that diagram, when it
-  // is not the plain parse of the code.
+  // The diagram page compares `against` (the original) with `shown` (the new
+  // model). Both are model references. `side` chooses what the canvas shows of
+  // the two. `shownXmi` is that diagram, when it is not the plain parse of the
+  // code.
   let shown = $state("code");
   let against = $state("");
+  let side = $state<Side>("changes");
+  // The diagrams of this comparison, so a switch of the side is immediate.
+  const frames = new Map<string, XmiInfo>();
+  let loadId = 0;
   let shownXmi = $state<XmiInfo | null>(null);
   let modelBusy = $state(false);
   let modelError = $state("");
@@ -56,6 +65,37 @@
   let journey = $state<JourneyStatus | null>(null);
   // True for the next mount of the diagram: it opens in edit mode.
   let openInEdit = $state(false);
+  // The step that the timeline drawer selects when it opens. "" selects nothing.
+  let timelineStart = $state("");
+  // The timeline drawer of the Diagrams page is open. The choice stays for the next visit.
+  let timelineOpen = $state(readFlag("cdec.timeline-open"));
+  $effect(() => writeFlag("cdec.timeline-open", timelineOpen));
+  // A new value mounts the diagram again: an edit that starts on the Diagrams page.
+  let editSeq = $state(0);
+
+  function readFlag(key: string): boolean {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  }
+  function writeFlag(key: string, on: boolean) {
+    try {
+      localStorage.setItem(key, on ? "1" : "0");
+    } catch {
+      // A private window: the drawer forgets its state.
+    }
+  }
+
+  // Leave edit mode, after a question when the draft has edits. False: the user keeps them.
+  function leaveEdit(): boolean {
+    if (editorState.mode !== "edit") return true;
+    if (editorState.dirty && !confirm("You have unsaved edits. Leave edit mode and discard them?")) return false;
+    setMode("view");
+    setBaseline(null);
+    return true;
+  }
 
   // Change the page. The canvas state is one module-level object, so the view
   // of the diagram page must not filter the history or the diff, and a filter
@@ -64,43 +104,154 @@
     if (next === mode) return;
     // The edit mode is module-level state too. A page that shows a diagram
     // would open on the draft of the editor and not on its own model.
-    if (editorState.mode === "edit") {
-      if (
-        editorState.dirty &&
-        !confirm("You have unsaved edits. Leave edit mode and discard them?")
-      )
-        return;
-      setMode("view");
-      setBaseline(null);
-    }
+    if (!leaveEdit()) return;
     if (next === "browse" || mode === "browse")
       applyWorkspaceState(next === "browse" ? (view?.state ?? null) : null);
     openInEdit = edit;
     mode = next;
   }
 
-  // Choose the models of the diagram page, and load the diagram.
-  async function selectModels(show: string, vs: string) {
+  // Edit a model on the Diagrams page as a plan. Save writes the plan
+  // `plan.name` (a revision), or a new plan that starts from the snapshot `plan.base`.
+  async function editPlan(ref: string, plan: { name: string; base: string }) {
+    if (mode === "browse" && !leaveEdit()) return;
+    await selectModels(ref, "");
+    // On the Diagrams page already: the diagram mounts again, in edit mode.
+    if (mode === "browse") {
+      openInEdit = true;
+      editSeq++;
+    }
+    go("browse", true);
+    // After `go`: leaving edit mode clears the plan target. The diagram
+    // mounts later and reads it when it starts the edit.
+    editorState.plan = plan;
+  }
+
+  // Open the timeline drawer of the Diagrams page, on a step or on none.
+  function openTimeline(step: string) {
+    go("browse");
+    timelineOpen = true;
+    timelineStart = step;
+  }
+
+  // A step of the timeline shows on the diagram. The drawer gives the exact pair.
+  async function showFromTimeline(show: string, vs: string) {
+    if (!leaveEdit()) return;
+    await selectModels(show, vs, true);
+  }
+
+  // ---- the browser history ----------------------------------------------
+  // Each page, and each pair of models on the Diagrams page, is one entry of
+  // the browser history, so Back and Forward move between them. The entry
+  // holds the project, so Back also goes from the home page to a project.
+  type NavState = { page: Mode | "home"; project?: ProjectInfo; shown?: string; against?: string };
+  // True while the app goes to an entry of the history: it must not push one.
+  // A reload starts in it: the entry names a project that is not open yet.
+  let restoring = $state(!!(history.state as NavState | null)?.project);
+  const navKey = (s: NavState | null) =>
+    !s?.project ? "home" : `${s.project.id}|${s.page}${s.page === "browse" ? `|${s.shown}|${s.against}` : ""}`;
+  const navState = (): NavState =>
+    project ? { page: mode, project: $state.snapshot(project), shown, against } : { page: "home" };
+
+  $effect(() => {
+    const now = navState();
+    // While the drawer selects a step from another page, the page is in between: no entry.
+    if (restoring || timelineStart || editorOnly || autoloading) return;
+    if (navKey(history.state) !== navKey(now)) history.pushState(now, "");
+  });
+
+  async function onPopState(e: PopStateEvent) {
+    const to = e.state as NavState | null;
+    restoring = true;
+    try {
+      if (!to?.project) {
+        if (project || editorOnly) reset();
+        return;
+      }
+      if (project?.id !== to.project.id && !(await openPath(to.project.path, to.project.lang, "project"))) return;
+      if (to.page === "browse" && (to.shown !== shown || to.against !== against))
+        await selectModels(to.shown ?? "code", to.against ?? "", true);
+      // An entry of the old Timeline page opens the Diagrams page with the drawer.
+      if ((to.page as string) === "history") openTimeline("");
+      else go(to.page as Mode);
+    } finally {
+      restoring = false;
+    }
+  }
+
+  // Register a folder, parse it and open it, in the workspace view that it
+  // had last. False when the folder cannot open: the error says why.
+  // `replace` makes the project the current entry of the history and not a new
+  // one: a deep link is the first entry, so Back leaves the app.
+  async function openPath(path: string, lang: string, landing: "project" | "diagram", replace = false): Promise<boolean> {
+    if (path.startsWith("uploaded:")) return false; // An uploaded model has no folder to parse again.
+    autoloading = true;
+    autoloadPath = path;
+    error = "";
+    try {
+      const proj = await api.registerProject(path, lang as ProjectInfo["lang"]);
+      const x = await api.parse(proj.id);
+      // Continue the view this path was last seen in. A path that is new to
+      // this folder gets its first untitled view.
+      const [latest] = await api.workspaceViews(proj.id);
+      const v = latest
+        ? await api.openWorkspaceView(proj.id, latest.id)
+        : await api.createWorkspaceView(proj.id);
+      launch({ kind: "parse", project: proj, xmi: x, view: v, landing });
+      // Before the effect runs, or it pushes a second entry. This also clears
+      // the query, so a refresh or Home does not open the folder again.
+      if (replace) history.replaceState(navState(), "", window.location.pathname);
+      return true;
+    } catch (e) {
+      error = (e as Error).message;
+      return false;
+    } finally {
+      autoloading = false;
+    }
+  }
+
+  // Load what the canvas shows of the two models. With two models the canvas
+  // stays on one diagram component, so positions survive a switch of the side.
+  async function loadSide() {
     if (!project) return;
-    shown = show;
-    against = vs;
+    const id = ++loadId;
+    const show = side === "before" ? against : shown;
+    const vs = side === "changes" ? against : "";
     modelError = "";
     modelBusy = true;
     try {
-      if (show === "code" && !vs) {
+      if (show === "code" && !against) {
         if (!codeParsed) {
           xmi = await api.parse(project.id);
           codeParsed = true;
         }
-        shownXmi = null;
+        if (id === loadId) shownXmi = null;
       } else {
-        shownXmi = await api.showModel(project.id, show, vs);
+        const key = `${show}|${vs}`;
+        const frame = frames.get(key) ?? (await api.showModel(project.id, show, vs));
+        frames.set(key, frame);
+        if (id === loadId) shownXmi = frame;
       }
     } catch (e) {
-      modelError = (e as Error).message;
+      if (id === loadId) modelError = (e as Error).message;
     } finally {
-      modelBusy = false;
+      if (id === loadId) modelBusy = false;
     }
+  }
+
+  // Choose the models of the diagram page. The later state is always the new
+  // model, or the colours say the opposite of what happened. `exact` keeps the
+  // order: the swap button, and a goal that the assets do not list yet.
+  async function selectModels(show: string, vs: string, exact = false) {
+    [shown, against] = vs && !exact ? orderPair(show, vs, assets.items) : [show, vs];
+    side = "changes";
+    frames.clear();
+    await loadSide();
+  }
+
+  function selectSide(next: Side) {
+    side = next;
+    void loadSide();
   }
 
   async function fromGuide(target: GuideTarget) {
@@ -109,7 +260,41 @@
       // goal, edit a copy of the code.
       await selectModels(journey?.goal ? "reference" : "code", "");
       go("browse", true);
-    } else go(target === "diagram" ? "browse" : target);
+    } else if (target === "history") openTimeline("");
+    else go(target === "diagram" ? "browse" : target);
+  }
+
+  // Open an asset of a list on the diagram page. A proposal asks for its own
+  // comparison and its own classes. `against` replaces the comparison.
+  async function openAsset(model: ModelChoice, vs = model.against) {
+    if (!project) return;
+    if (model.kind === "view") {
+      try {
+        const saved = await api.getView(project.id, model.ref.slice("view:".length));
+        setPendingFocus(saved.visible);
+      } catch (e) {
+        modelError = (e as Error).message;
+        return;
+      }
+      await selectModels("code", "");
+    } else {
+      setPendingFocus(model.focus);
+      await selectModels(model.ref, vs);
+    }
+    go("browse");
+    // A filter of the workspace view must not hide the classes of another model.
+    if (shown !== "code" || against) applyWorkspaceState(null);
+  }
+
+  // The user decided on the proposal on the canvas. Show what comes next: the
+  // goal against the code, or the code.
+  async function onProposalDecided(decision: "accepted" | "dismissed") {
+    applyWorkspaceState(decision === "accepted" ? null : (view?.state ?? null));
+    await selectModels(
+      decision === "accepted" ? "reference" : "code",
+      decision === "accepted" ? "code" : "",
+      true,
+    );
   }
 
   // The Checks page asks for the classes of its issues on the class diagram.
@@ -151,6 +336,8 @@
     openInEdit = false;
     shownXmi = null;
     against = "";
+    side = "changes";
+    frames.clear();
     modelError = "";
     shown = intent.kind === "parse" ? "code" : "given";
     codeParsed = intent.kind === "parse";
@@ -187,6 +374,8 @@
       shownXmi = null;
       shown = "code";
       against = "";
+      side = "changes";
+      frames.clear();
       modelError = "";
     } catch (e) {
       error = (e as Error).message;
@@ -223,6 +412,51 @@
     setMode("view");
     error = "";
     stopProposalPolling();
+  }
+
+  // ---- proposals that wait for a review ----------------------------------
+  // The files are in `.cdec/proposals/`, so a proposal from a time when no
+  // viewer ran shows when the project opens, and a new one shows within seconds.
+  const PROPOSAL_POLL_MS = 4000;
+  let hiddenNotice = $state("");
+  const pending = $derived(project && assets.projectId === project.id ? waiting() : []);
+  const notice = $derived(reviewNotice(pending));
+  const noticeKey = $derived(pending.map((m) => m.ref).join("|"));
+  // The Project page lists them, and the diagram of a proposal has its own bar.
+  const showNotice = $derived(
+    pending.length > 0 &&
+      noticeKey !== hiddenNotice &&
+      mode !== "guide" &&
+      !(mode === "browse" && pending.some((m) => m.ref === shown)),
+  );
+
+  $effect(() => {
+    const id = project && !isSynthetic ? project.id : null;
+    void wizards.done; // a page changed the models of the project
+    if (!id) return;
+    refreshAssets(id).catch(() => {});
+    const timer = setInterval(async () => {
+      try {
+        const changed = await pollProposals(id);
+        // A new push of the proposal on the canvas refreshes the diagram.
+        if (changed.includes(shown) || changed.includes(against)) {
+          frames.clear();
+          await loadSide();
+        }
+      } catch {
+        // The server is away for a moment. The next round tries again.
+      }
+    }, PROPOSAL_POLL_MS);
+    return () => clearInterval(timer);
+  });
+
+  $effect(() => {
+    document.title = pending.length > 0 ? `(${pending.length}) code-constraints` : "code-constraints";
+  });
+
+  function reviewNow() {
+    if (pending.length === 1) void openAsset(pending[0]);
+    else go("guide");
   }
 
   // ---- proposal live-refresh -------------------------------------------
@@ -277,6 +511,7 @@
     if (focus.length > 0) setPendingFocus(focus);
     const isProposal = q.get("proposal") === "1";
     if (xmiId && projectId) {
+      restoring = false; // A deep link opens its own model.
       const proj: ProjectInfo = {
         id: projectId,
         path: path ?? "",
@@ -293,34 +528,21 @@
           startProposalPolling(projectId, 0);
         }
       }
-      history.replaceState(null, "", window.location.pathname);
+      // The deep link is the first entry of the history: Back leaves the app.
+      history.replaceState(navState(), "", window.location.pathname);
       return;
     }
 
-    if (!path || !lang) return;
-    autoloading = true;
-    autoloadPath = path;
-    error = "";
-    try {
-      const proj = await api.registerProject(
-        path,
-        lang as ProjectInfo["lang"],
-      );
-      const x = await api.parse(proj.id);
-      // Continue the view this path was last seen in. A path that is new to
-      // this folder gets its first untitled view.
-      const [latest] = await api.workspaceViews(proj.id);
-      const v = latest
-        ? await api.openWorkspaceView(proj.id, latest.id)
-        : await api.createWorkspaceView(proj.id);
-      launch({ kind: "parse", project: proj, xmi: x, view: v, landing: "diagram" });
-      // Clear the query so a refresh / Home doesn't re-trigger the autoload.
-      history.replaceState(null, "", window.location.pathname);
-    } catch (e) {
-      error = (e as Error).message;
-    } finally {
-      autoloading = false;
-    }
+    if (path && lang) await openPath(path, lang, "diagram", true);
+    // A reload, or Forward into the app from another site: the entry names the
+    // project and the page, so they open again.
+    else if (restoring) await onPopState({ state: history.state } as PopStateEvent);
+    restoring = false;
+  });
+
+  onMount(() => {
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
   });
 </script>
 
@@ -372,7 +594,11 @@
           <button
             class:active={mode === "guide"}
             onclick={() => go("guide")}
-            title="The codebase, the next step, and every task">Project</button
+            title="The diagrams and files of the project, the progress, and every task"
+            >Project{#if pending.length > 0}<span
+                class="count"
+                aria-label="{pending.length} to review">{pending.length}</span
+              >{/if}</button
           >
         {/if}
         <button
@@ -394,12 +620,6 @@
             title="The report of the check: the rules on a model, against a baseline"
             >Checks</button
           >
-          <button
-            class:active={mode === "history"}
-            onclick={() => go("history")}
-            title="The start, the goals, the checkpoints and the rule changes, in order"
-            >Timeline</button
-          >
         {/if}
       </nav>
       {#if !isSynthetic}
@@ -420,6 +640,14 @@
       <button class="reset" onclick={reset}>Home</button>
     {/if}
   </header>
+  {#if showNotice}
+    <div class="review-notice" role="status">
+      <Icon name="bell" />
+      <span class="grow">{notice}</span>
+      <button class="primary" onclick={reviewNow}>Review</button>
+      <button onclick={() => (hiddenNotice = noticeKey)}>Later</button>
+    </div>
+  {/if}
   <div class="content">
     {#if editorOnly}
       <EditorPage onexit={reset} />
@@ -430,20 +658,20 @@
     {:else if error}
       <p class="error">{error}</p>
     {:else if mode === "guide"}
-      <GuidePage {project} {xmi} bind:status={journey} onGo={fromGuide} />
+      <GuidePage
+        {project}
+        {xmi}
+        bind:status={journey}
+        onGo={fromGuide}
+        onOpen={openAsset}
+        onReparse={reparse}
+        onTimeline={openTimeline}
+        onEdit={editPlan}
+      />
     {:else if mode === "rules"}
       <RulesPage {project} {xmi} section="rules" onSetUp={() => go("guide")} onGo={go} {onShowClasses} />
     {:else if mode === "checks"}
       <RulesPage {project} {xmi} section="checks" onSetUp={() => go("guide")} onGo={go} {onShowClasses} />
-    {:else if mode === "history"}
-      <HistoryPage
-        {project}
-        onSetUp={() => go("guide")}
-        onShow={async (show, vs) => {
-          await selectModels(show, vs);
-          go("browse");
-        }}
-      />
     {:else if mode === "browse"}
       <div class="diagrams">
         {#if !isSynthetic}
@@ -453,18 +681,39 @@
             {against}
             busy={modelBusy}
             error={modelError}
+            {side}
+            diff={side === "changes" && against ? shownXmi : null}
             onselect={selectModels}
+            onside={selectSide}
+            onswap={() => selectModels(against, shown, true)}
+            onopen={openAsset}
+            ondecided={onProposalDecided}
           />
         {/if}
         <div class="canvas">
           <!-- The workspace view belongs to the parse of the code. Another
                model is a diagram to look at: the viewer does not save it. -->
-          {#if shownXmi}
-            <DiagramViewer xmi={shownXmi} startInEdit={openInEdit} />
-          {:else if xmi}
-            <DiagramViewer {xmi} bind:view startInEdit={openInEdit} />
-          {/if}
+          {#key editSeq}
+            {#if shownXmi}
+              <DiagramViewer xmi={shownXmi} startInEdit={openInEdit} />
+            {:else if xmi}
+              <DiagramViewer {xmi} bind:view startInEdit={openInEdit} />
+            {/if}
+          {/key}
         </div>
+        {#if !isSynthetic}
+          <TimelineDrawer
+            {project}
+            {shown}
+            {against}
+            bind:open={timelineOpen}
+            start={timelineStart}
+            onstarted={() => (timelineStart = "")}
+            onSetUp={() => go("guide")}
+            onShow={showFromTimeline}
+            onEdit={editPlan}
+          />
+        {/if}
       </div>
     {/if}
   </div>
@@ -654,6 +903,46 @@
   .canvas {
     flex: 1;
     min-height: 0;
+  }
+  .count {
+    margin-left: 0.35rem;
+    min-width: 1.05rem;
+    padding: 0 0.25rem;
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: #dc2626;
+    color: white;
+    font-size: 0.7rem;
+    line-height: 1.05rem;
+    text-align: center;
+  }
+  .review-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.45rem 1.25rem;
+    background: #dbeafe;
+    color: #1e3a8a;
+    border-bottom: 1px solid #bfdbfe;
+    font-size: 0.875rem;
+  }
+  .review-notice .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .review-notice button {
+    background: white;
+    border: 1px solid #93c5fd;
+    border-radius: 4px;
+    padding: 0.2rem 0.65rem;
+    color: inherit;
+    cursor: pointer;
+    font-size: 0.82rem;
+  }
+  .review-notice button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
   }
   .error { color: #c63a3a; padding: 1rem; }
   .autoload { color: var(--muted); padding: 1rem; }

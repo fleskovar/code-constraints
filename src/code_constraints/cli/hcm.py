@@ -114,3 +114,47 @@ def update(
     else:
         register(echo=echo)
     _run(hcm, "update", BUNDLE_NAME, *extra_args)
+
+
+def install_here(
+    targets: Sequence[str] = (), *, echo: Callable[[str], object] = print
+) -> list[str]:
+    """Install the bundle of this environment into the current project.
+
+    The installation follows this folder (`--track source`), not the registry.
+    Thus each project gets the bundle of the code-constraints in its own `.venv`,
+    and `hcm update` reads that folder again after an upgrade. A harness that has
+    the bundle already is pointed at this folder with `hcm update --from`, which
+    keeps the parameter values. Returns the harnesses that have the bundle now.
+    """
+    hcm = find_hcm()
+    help_text = subprocess.run(
+        [hcm, "install", "--help"], capture_output=True, text=True, check=False
+    ).stdout
+    if "--track" not in help_text:
+        raise HcmError(
+            "this hcm is too old. Upgrade it with:\n"
+            "    npm install -g harness-config-manager@latest"
+        )
+    listed = subprocess.run(
+        [hcm, "list", "--installed", "--scope", "project", "--json"],
+        capture_output=True, text=True, check=False,
+    )
+    if listed.returncode != 0:
+        raise HcmError(listed.stderr.strip() or "`hcm list` failed.", code=listed.returncode)
+    installed = sorted({r["target"] for r in json.loads(listed.stdout) if r["bundle"] == BUNDLE_NAME})
+    missing = [t for t in targets if t not in installed]
+    if not installed and not missing:
+        raise HcmError("name the harnesses, for example: -t claude-code", code=2)
+    # An absolute path on purpose: hcm reads `a/b/c` as a GitHub reference.
+    if installed:
+        _run(hcm, "update", BUNDLE_NAME, "--from", str(BUNDLE_DIR), "-t", *installed, "--no-prompt")
+    if missing:
+        _run(hcm, "install", str(BUNDLE_DIR), "--track", "source", "-t", *missing, "--no-prompt")
+    echo('After each upgrade of code-constraints, run "hcm update" in this project.')
+    return sorted({*installed, *missing})
+
+
+def uninstall_here() -> None:
+    """Remove the bundle from every harness of the current project."""
+    _run(find_hcm(), "uninstall", BUNDLE_NAME, "-t", "all")

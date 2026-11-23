@@ -43,7 +43,8 @@ TypeScript and Svelte. Use no spaces and no hyphens.
 | `description` | string | Why the class exists. Write it for each new class. |
 
 The class is matched with the code by `qualified_name`. A different qualified name is a
-removed class and an added class.
+removed class and an added class. Copy the names from `cdec parse`. In Python the package is
+the folder, not the module: `circus/state.py` gives `circus.Avatar`, not `circus.state.Avatar`.
 
 The parser keeps a base name as source text. `class EmailNotifier(Notification)` gives
 `"bases": ["Notification"]`, not `notifications.Notification`. Use the same form for a new
@@ -85,6 +86,7 @@ exactly as the parser writes them, or the diff shows a removed member and an add
 ```json
 { "name": "sealed" }
 { "name": "layer", "args": ["'domain'"] }
+{ "name": "layer", "args": ["'domain.billing'"] }
 { "name": "factory", "kwargs": { "creates": "['Receipt']" } }
 { "name": "no-instantiation", "kwargs": { "allow": "['AuditEntry']" } }
 { "name": "locked", "kwargs": { "reason": "'the wording is contractual'" } }

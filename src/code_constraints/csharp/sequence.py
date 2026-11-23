@@ -8,6 +8,8 @@ rules to tree-sitter's C# grammar.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from tree_sitter import Node, Tree
 
 from code_constraints.core.model import Fragment, Lifeline, Message, Sequence, SourceLocation
@@ -78,8 +80,7 @@ def _statements_in_range(root: Node, start: int, end: int) -> list[Node]:
                     if stmts and node_def_line > best_start:
                         best = stmts
                         best_start = node_def_line
-        for c in node.children:
-            stack.append(c)
+        stack.extend(node.children)
     return best or []
 
 
@@ -132,7 +133,7 @@ def _emit_messages(
             _emit_calls_in(stmt, guard_str, state, return_label="")
 
 
-def _iter_declarators(local_decl: Node):
+def _iter_declarators(local_decl: Node) -> Iterator[tuple[Node, Node | None]]:
     """Yield (declarator, initializer_expr) pairs in `local_declaration_statement`."""
     var_decl = None
     for c in local_decl.named_children:

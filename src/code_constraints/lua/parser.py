@@ -94,8 +94,15 @@ class _Candidate:
     """A table that might turn out to be a class, accumulated over one file."""
 
     __slots__ = (
-        "name", "decl_nodes", "base", "self_indexed", "operations",
-        "static_attrs", "instance_attrs", "deps", "line",
+        "base",
+        "decl_nodes",
+        "deps",
+        "instance_attrs",
+        "line",
+        "name",
+        "operations",
+        "self_indexed",
+        "static_attrs",
     )
 
     def __init__(self, name: str, line: int):

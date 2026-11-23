@@ -3,8 +3,6 @@ without touching git/pip/npm)."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from code_constraints.cli.update import UpdateError, find_repo_root

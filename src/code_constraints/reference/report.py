@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from code_constraints.reference.compare import Deviation
 
 
@@ -20,7 +22,7 @@ def format_human(deviations: list[Deviation]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def to_json(deviations: list[Deviation]) -> dict:
+def to_json(deviations: list[Deviation]) -> dict[str, Any]:
     """Machine-readable report for pipelines."""
     return {
         "deviation_count": len(deviations),

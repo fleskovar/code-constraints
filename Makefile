@@ -4,6 +4,7 @@
 # `sh` on PATH) so the venv-layout detection and the recipe bodies behave.
 #
 #   make setup     one-time development environment (venv + deps + frontend)
+#   make ui        build the latest web UI for the editable installs
 #   make test      run the test suite
 #   make dist      build the wheel + sdist into dist/
 #   make help      list every target
@@ -43,7 +44,7 @@ HOST ?= 127.0.0.1
 PORT ?= 8765
 
 .PHONY: help venv setup dev install-dev install install-pipx uninstall \
-        frontend-deps frontend-build frontend-check frontend clean-frontend \
+        frontend-deps frontend-build frontend-check frontend ui clean-frontend \
         build dist package check-dist test test-cov lint format typecheck \
         verify test-cases test-case debug-case update-cases demo serve clean clean-venv distclean \n        publish version-minor version-major
 
@@ -119,6 +120,15 @@ frontend-check: ## Run svelte-check
 	cd $(FRONTEND) && $(NPM) run check
 
 frontend: frontend-deps frontend-build ## Install frontend deps and build the SPA
+
+# An editable install serves frontend/dist from this checkout, and the server
+# reads it from the disk per request with `no-store`. So a running `cdec ui`
+# needs no restart, and a normal browser reload gets the new build.
+ui: frontend ## Build the latest web UI for every editable install of this checkout
+	@echo
+	@echo ">> web UI built in $(FRONTEND)/dist"
+	@echo ">> Editable installs have it now. Reload the browser tab."
+	@echo ">> A non-editable install keeps its own copy: install it again."
 
 # The wheel serves the SPA from package data at web/_static. The build hook
 # (hatch_build.py) builds the SPA and copies it there on every non-editable

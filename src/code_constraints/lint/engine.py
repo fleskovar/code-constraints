@@ -8,13 +8,12 @@ exit code, and one place to grant an exception.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 from code_constraints.core.associations import resolve_association
 from code_constraints.core.model import DiffStatus, Package, Project
-
 from code_constraints.lint.baseline import Baseline
 from code_constraints.lint.report import Report
 from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Violation
@@ -173,7 +172,7 @@ def _build_context(
     return ctx
 
 
-def _walk_packages(packages: list[Package]):
+def _walk_packages(packages: list[Package]) -> Iterator[Package]:
     for pkg in packages:
         yield pkg
         yield from _walk_packages(pkg.sub_packages)

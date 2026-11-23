@@ -6,6 +6,8 @@ description: >-
   Instructions for agents that work in a project gated by code-constraints
   (cdec): plan the architecture first, propose it as a UML JSON model for
   review, build guardrails from the rules catalogue, and keep `cdec check` green.
+  Also start a new codebase, review and refactor an existing one, find smells,
+  and make design patterns binding with rules.
 author: Francisco Leskovar
 homepage: https://github.com/fleskovar/code-constraints
 tags:

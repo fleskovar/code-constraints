@@ -19,6 +19,7 @@ from pathlib import Path
 from code_constraints.core.model import (
     Attribute,
     Class,
+    ClassKind,
     Operation,
     Package,
     Parameter,
@@ -26,7 +27,7 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
-from code_constraints.core.tags import TagInstance, find_tags
+from code_constraints.core.tags import find_tags
 from code_constraints.python.activity import build_activity_from_tag
 from code_constraints.python.rules_extract import ImportMap, build_import_map, extract_rules
 from code_constraints.python.sequence import build_sequence_from_tag
@@ -73,10 +74,11 @@ def _parse_file(
 
     file_str = str(rel.as_posix())
     import_map = build_import_map(tree)
+    origins = _import_origins(tree)
 
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
-            cls = _class_from_node(node, package_qn, file_str, import_map)
+            cls = _class_from_node(node, package_qn, file_str, import_map, origins)
             pkg.classes.append(cls)
 
     tags = find_tags(source, comment_prefix="#")
@@ -126,13 +128,17 @@ def _ensure_package(
 # ---------- class / member extraction ----------
 
 def _class_from_node(
-    node: ast.ClassDef, package_qn: str, file: str, import_map: ImportMap
+    node: ast.ClassDef,
+    package_qn: str,
+    file: str,
+    import_map: ImportMap,
+    origins: dict[str, str],
 ) -> Class:
     qn = f"{package_qn}.{node.name}" if package_qn and package_qn != "__root__" else node.name
     cls = Class(
         name=node.name,
         qualified_name=qn,
-        kind=_class_kind(node),
+        kind=_class_kind(node, origins),
         bases=[_unparse(b) for b in node.bases],
         modifiers=[f"{kw.arg}={_unparse(kw.value)}" for kw in node.keywords if kw.arg],
         location=SourceLocation(
@@ -179,19 +185,60 @@ def _class_from_node(
     return cls
 
 
-def _class_kind(node: ast.ClassDef) -> str:
-    for base in node.bases:
-        base_name = _unparse(base)
-        if base_name in {"ABC", "abc.ABC"}:
-            return "abstract"
-        if base_name in {"Enum", "IntEnum", "enum.Enum", "enum.IntEnum"}:
-            return "enum"
-        if base_name in {"Protocol", "typing.Protocol"}:
-            return "interface"
-    for kw in node.keywords:
-        if kw.arg == "metaclass" and _unparse(kw.value) in {"ABCMeta", "abc.ABCMeta"}:
-            return "abstract"
-    return "class"
+# Fully qualified base -> class kind. A name is looked up through the imports of its
+# file (`_qualified`), so a `BaseModel` or `define` of another library never matches.
+# The sets are hand-written, not read from the running interpreter: the parsed code
+# can target a newer Python than cdec runs on.
+_KIND_OF_BASE: dict[str, ClassKind] = {
+    "abc.ABC": "abstract",
+    "typing.Protocol": "interface",
+    "typing_extensions.Protocol": "interface",
+    **{f"enum.{n}": "enum" for n in ("Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum")},
+    # A record is a class whose job is to carry data: Python has no value types, so
+    # the C# `record` fits better than `struct`.
+    **{f"{m}.{n}": "record" for m in ("typing", "typing_extensions") for n in ("NamedTuple", "TypedDict")},
+    "pydantic.BaseModel": "record",
+    "msgspec.Struct": "record",
+}
+_RECORD_DECORATORS = frozenset({
+    "dataclasses.dataclass",
+    "pydantic.dataclasses.dataclass",
+    *(f"{m}.{n}" for m in ("attr", "attrs") for n in ("s", "attrs", "define", "frozen", "mutable", "dataclass")),
+})
+
+
+def _import_origins(tree: ast.Module) -> dict[str, str]:
+    """Local name -> dotted name of the thing that one file imports under it."""
+    out: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                out[a.asname or a.name] = f"{node.module}.{a.name}"
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if a.asname:
+                    out[a.asname] = a.name
+    return out
+
+
+def _qualified(expr: ast.expr, origins: dict[str, str]) -> str:
+    """The dotted name that `expr` refers to, without a call or a subscript."""
+    while isinstance(expr, (ast.Call, ast.Subscript)):
+        expr = expr.func if isinstance(expr, ast.Call) else expr.value
+    head, dot, rest = _unparse(expr).partition(".")
+    return origins.get(head, head) + dot + rest
+
+
+def _class_kind(node: ast.ClassDef, origins: dict[str, str]) -> ClassKind:
+    # Bases first, then the metaclass, then the decorators: `@dataclass class X(ABC)` is abstract.
+    kinds: list[ClassKind | None] = [_KIND_OF_BASE.get(_qualified(b, origins)) for b in node.bases]
+    kinds += [
+        "abstract"
+        for kw in node.keywords
+        if kw.arg == "metaclass" and _qualified(kw.value, origins) == "abc.ABCMeta"
+    ]
+    kinds += ["record" for d in node.decorator_list if _qualified(d, origins) in _RECORD_DECORATORS]
+    return next((k for k in kinds if k), "class")
 
 
 def _operation_from_func(
@@ -215,12 +262,12 @@ def _operation_from_func(
                 default=default,
             )
         )
-    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults):
         params.append(
             Parameter(
                 name=arg.arg,
                 type=_unparse(arg.annotation) if arg.annotation else "",
-                default=_unparse(default) if default else None,
+                default=_unparse(kw_default) if kw_default else None,
             )
         )
 
@@ -295,7 +342,7 @@ def _unparse(node: ast.AST | None) -> str:
         return ""
     try:
         return ast.unparse(node)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a parser never fails on its input
         return ""
 
 

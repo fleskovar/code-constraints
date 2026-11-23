@@ -26,7 +26,9 @@ Mostly one-to-one, which is why Python is the easiest starting point.
 
 - **Packages** mirror the directory layout.
 - **Classes** come from `ClassDef`; kind is inferred from the bases — `ABC` → abstract,
-  `Enum`/`IntEnum` → enum, `Protocol` → interface, `metaclass=ABCMeta` → abstract.
+  `Enum`/`IntEnum`/`StrEnum`/`Flag`/`IntFlag`/`ReprEnum` → enum,
+  `@dataclass`, `@attrs.define` (and the other `attr`/`attrs` class decorators),
+  `NamedTuple`, `TypedDict`, `pydantic.BaseModel`, `msgspec.Struct` → record, `Protocol` → interface, `metaclass=ABCMeta` → abstract.
 - **Operations** come from `FunctionDef` / `AsyncFunctionDef`.
 - **Class attributes** come from annotated and plain assignments in the class body.
 - **Instance attributes** are recovered from `self.x = …` **in `__init__` only**. (Lua, by

@@ -15,14 +15,18 @@ COLLECTION_WRAPPERS = (
     "IEnumerable", "HashSet", "ISet", "Queue", "Stack",
     "ObservableCollection", "ConcurrentBag", "ConcurrentQueue",
     "list", "set", "tuple", "frozenset", "Iterable", "Sequence", "Collection",
+    "Set", "FrozenSet", "Tuple", "Array", "ReadonlyArray",
 )
 
 _DICTIONARY_HEADS = (
-    "Dictionary", "IDictionary", "IReadOnlyDictionary", "dict", "Map", "Mapping",
+    "Dictionary", "IDictionary", "IReadOnlyDictionary", "dict", "Map", "Mapping", "Dict",
 )
 
 # Single-arg unwrap heads (Python typing). `Optional[T]` collapses to T.
 _OPTIONAL_HEADS = ("Optional",)
+
+# The members of a union that only say "may be absent": `Order | None` is Order.
+_NONE_TYPES = ("None", "null", "undefined")
 
 
 def build_class_index(project: Project) -> dict[str, str]:
@@ -52,68 +56,64 @@ def resolve_association(raw_type: str, project: Project) -> tuple[str | None, st
     (None, "") if it doesn't reference a project class.
 
     Multiplicity is "*" for arrays / collections / dictionaries and "" otherwise.
+
+    The wrappers nest, so each one recurses on its inner type:
+    `Optional[list['Order']]` and `List<Order?>` both reach `Order`. A Python
+    forward reference keeps its quotes in the parsed type (`'Order'`), and a
+    quoted type is the type without the quotes.
     """
-    if not raw_type:
-        return None, ""
-
-    candidate = raw_type.strip()
-    multiplicity = ""
-
-    if candidate.endswith("?"):
-        candidate = candidate[:-1].strip()
-
-    while candidate.endswith("[]") or candidate.endswith("[,]"):
-        candidate = candidate.rsplit("[", 1)[0].strip()
-        multiplicity = "*"
-
-    if "<" in candidate and candidate.endswith(">"):
-        head, _, rest = candidate.partition("<")
-        inner = rest[:-1]
-        head = head.strip()
-        if head in COLLECTION_WRAPPERS or head.split(".")[-1] in COLLECTION_WRAPPERS:
-            multiplicity = "*"
-            candidate = _split_generic_args(inner)[0].strip()
-        elif head in _DICTIONARY_HEADS:
-            multiplicity = "*"
-            args = _split_generic_args(inner)
-            candidate = args[-1].strip() if args else ""
-        else:
-            candidate = head
-
-    # Python 3.9+ subscript generics: `list[T]`, `dict[K,V]`, `Optional[T]`.
-    # Mirrors the `<>` block above but with `[]` brackets.
-    elif "[" in candidate and candidate.endswith("]"):
-        head, _, rest = candidate.partition("[")
-        inner = rest[:-1]
-        head = head.strip()
-        if head in COLLECTION_WRAPPERS or head.split(".")[-1] in COLLECTION_WRAPPERS:
-            multiplicity = "*"
-            candidate = _split_generic_args(inner)[0].strip()
-        elif head in _DICTIONARY_HEADS:
-            multiplicity = "*"
-            args = _split_generic_args(inner)
-            candidate = args[-1].strip() if args else ""
-        elif head in _OPTIONAL_HEADS:
-            # Optional[T] is just T with allow-None semantics — keep
-            # multiplicity unchanged ("" by default).
-            args = _split_generic_args(inner)
-            candidate = args[0].strip() if args else ""
-        else:
-            candidate = head
-
-    candidate = candidate.split(".")[-1] if candidate else candidate
+    candidate = _unquote(raw_type or "")
     if not candidate:
         return None, ""
 
+    # PEP 604 / TypeScript unions. A union of two project classes names no
+    # single target, so it resolves to nothing, as before.
+    members = _split_generic_args(candidate, separator="|")
+    if len(members) > 1:
+        present = [m for m in members if _unquote(m) not in _NONE_TYPES]
+        return resolve_association(present[0], project) if len(present) == 1 else (None, "")
+
+    if candidate.endswith("?"):
+        return resolve_association(candidate[:-1], project)
+
+    if candidate.endswith(("[]", "[,]")):
+        target, _ = resolve_association(candidate.rsplit("[", 1)[0], project)
+        return target, "*" if target else ""
+
+    # `List<T>` and the Python subscript generics `list[T]`, `dict[K, V]`.
+    for opening, closing in (("<", ">"), ("[", "]")):
+        if opening in candidate and candidate.endswith(closing):
+            head, _, rest = candidate.partition(opening)
+            name = head.strip().split(".")[-1]
+            args = _split_generic_args(rest[:-1])
+            if not args:
+                return None, ""
+            if name in COLLECTION_WRAPPERS or name in _DICTIONARY_HEADS:
+                inner = args[0] if name in COLLECTION_WRAPPERS else args[-1]
+                target, _ = resolve_association(inner, project)
+                return target, "*" if target else ""
+            if name in _OPTIONAL_HEADS or name == "Union":
+                return resolve_association(" | ".join(args), project)
+            candidate = head.strip()
+            break
+
     index = build_class_index(project)
-    target = index.get(candidate) or index.get(raw_type)
+    target = index.get(candidate.split(".")[-1]) or index.get(candidate)
     if target is None:
         return None, ""
-    return target, multiplicity
+    return target, ""
 
 
-def _split_generic_args(inner: str) -> list[str]:
-    """Split a comma-separated generic-arg list, respecting nested <> and []."""
+def _unquote(text: str) -> str:
+    """`'Order'` and `"Order"` are `Order`: a Python forward reference."""
+    text = text.strip()
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        text = text[1:-1].strip()
+    return text
+
+
+def _split_generic_args(inner: str, separator: str = ",") -> list[str]:
+    """Split a generic-arg list (or a union with `|`), respecting nested <> and []."""
     out: list[str] = []
     depth = 0
     current: list[str] = []
@@ -124,7 +124,7 @@ def _split_generic_args(inner: str) -> list[str]:
         elif ch in (">", "]"):
             depth -= 1
             current.append(ch)
-        elif ch == "," and depth == 0:
+        elif ch == separator and depth == 0:
             out.append("".join(current))
             current = []
         else:

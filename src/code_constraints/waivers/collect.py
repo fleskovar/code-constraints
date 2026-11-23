@@ -81,7 +81,7 @@ def collect_issues(config_dir: Path, options: CollectOptions | None = None) -> C
     """
     opts = options or CollectOptions()
     cfg = load_project_config(config_dir)
-    source_path = opts.source.resolve() if opts.source else cfg.source
+    source_path = opts.source.resolve() if opts.source else cfg.source_for("check")
     rules_file, _ = ledger_paths(config_dir)
     store = load_waivers(config_dir)
 
@@ -160,7 +160,7 @@ def collect_issues(config_dir: Path, options: CollectOptions | None = None) -> C
     return out
 
 
-def _engines_of(rule) -> set[str]:
+def _engines_of(rule: Rule) -> set[str]:
     """Which key-engine(s) a rule type can produce issues under.
 
     Needed because pruning happens per engine but a clean run reports no
@@ -175,4 +175,4 @@ def _engines_of(rule) -> set[str]:
     }.get(rule.type_name, {"check"})
 
 
-__all__ = ["CollectOptions", "Collected", "collect_issues", "PipelineError"]
+__all__ = ["CollectOptions", "Collected", "PipelineError", "collect_issues"]
