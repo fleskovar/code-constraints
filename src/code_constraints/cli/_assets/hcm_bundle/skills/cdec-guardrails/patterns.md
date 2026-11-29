@@ -26,6 +26,7 @@ options of each rule type are in `./rules.md`.
 | 18 | [Shared kernel](#18-shared-kernel) | `forbidden-package-references` |
 | 19 | [Composition root](#19-composition-root) | `layer` + `layer-dependencies` + `no-instantiation` |
 | 20 | [Sub-layers](#20-sub-layers) | `layer` with a dotted name + `layer-dependencies` |
+| 21 | [No new duplication](#21-no-new-duplication) | `abstraction-candidates` |
 
 The guidance on how to choose a shape, the layers and the couplings is in `./shape.md`.
 
@@ -681,6 +682,36 @@ sub-layers of `domain` can use each other freely. Add a key for each sub-layer t
 rule of its own.
 
 ---
+
+## 21. No new duplication
+
+**Decision:** "Nobody adds a copy of a function that exists. The copies of today are a work
+list."
+
+```yaml
+  - id: no-new-duplication
+    type: abstraction-candidates
+    severity: error
+    threshold: 0.9
+    verdicts: [equivalent, guard-extension, parameterizable]
+    ignore: ["tests.**"]
+    message: |
+      '{a}' and '{b}' are {verdict} ({score}). {notes}
+      {hint} Reuse the code that exists. Do not copy it.
+```
+
+Adopt it with a ratchet:
+
+1. Run `cdec abstractions --threshold 0.9` and read the pairs with the team.
+2. Add the rule. A person runs `cdec check --automatic-exceptions rules`. Each pair of
+   today becomes an exception.
+3. Now a new copy fails the gate. A merge of an old pair makes its exception stale:
+   `cdec exceptions prune` removes it.
+
+What fails afterwards: a new function that is the same as an existing one, the same plus a
+guard, or the same with other constants. The verdicts `effect-mismatch` and `different`
+are not in the list, because a merge of these needs a design decision. To see them, add a
+second entry with `severity: warning`.
 
 ## A full example
 

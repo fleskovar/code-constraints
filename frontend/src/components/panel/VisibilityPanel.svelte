@@ -4,9 +4,11 @@
     showAll,
     hideAll,
     requestRelayout,
+    selectedIds,
   } from "../../lib/state/diagram.svelte";
   import type { GroupBy, NamespaceMode } from "../../lib/namespaces";
   import LayersHelp from "./LayersHelp.svelte";
+  import ReferenceLinesModal from "./ReferenceLinesModal.svelte";
 
   // What the canvas shows, always at hand: a card above the inspector, so the
   // toolbar keeps only the tools that act on the selection.
@@ -15,10 +17,20 @@
   // Collapsed to its title bar so it never has to cover the canvas.
   let open = $state(true);
 
+  // The reference lines dialog. The first open starts a group with the selection.
+  let refsOpen = $state(false);
+  let refsModal = $state<ReturnType<typeof ReferenceLinesModal>>();
+  function openRefs() {
+    if (diagramState.refGroups.length === 0) refsModal?.addGroup(selectedIds());
+    refsOpen = true;
+  }
+  const refGroupCount = $derived(diagramState.refGroups.filter((g) => g.classIds.length > 0).length);
+
   function showEverything() {
     showAll();
     diagramState.showInheritanceEdges = true;
     diagramState.showReferenceEdges = true;
+    diagramState.refGroupsOnly = false;
   }
 
   // The layout of the other modes does not know the namespaces, so a change
@@ -47,6 +59,8 @@
     ["area", "Area", "A frame around the classes of each group"],
   ];
 </script>
+
+<ReferenceLinesModal bind:this={refsModal} open={refsOpen} onclose={() => (refsOpen = false)} />
 
 <section class="card" class:open aria-label="Visibility">
   <button
@@ -80,6 +94,15 @@
           <span class="label">Lines</span>
           <label><input type="checkbox" bind:checked={diagramState.showInheritanceEdges} /> Inheritance</label>
           <label><input type="checkbox" bind:checked={diagramState.showReferenceEdges} /> References</label>
+        </div>
+        <div class="row">
+          <span class="label" title="Color the reference lines of some classes, or show only those lines.">References</span>
+          <button onclick={openRefs} title="Color and filter the reference lines that leave or enter some classes"
+            >Color &amp; filter…</button
+          >
+          {#if refGroupCount > 0}
+            <span class="hint">{refGroupCount} {refGroupCount === 1 ? "group" : "groups"}{diagramState.refGroupsOnly ? ", only" : ""}</span>
+          {/if}
         </div>
         <div class="row">
           <span class="label">Members</span>
@@ -180,6 +203,10 @@
     font-size: 0.65rem;
     letter-spacing: 0.05em;
     text-transform: uppercase;
+    color: var(--muted);
+  }
+  .hint {
+    font-size: 0.72rem;
     color: var(--muted);
   }
   label {

@@ -22,6 +22,15 @@ SEALED_RULE = "sealed"
 
 
 def enforce(root: str | Path, lang: str) -> list[Finding]:
+    from code_constraints import backend
+
+    if backend.uses_odin(root):
+        # `backend: odin` in rules.yaml: the compiled port analyzes the bodies.
+        try:
+            found: list[Finding] = backend.odin_findings(root, lang)
+        except backend.EngineError as exc:
+            raise ValueError(str(exc)) from exc
+        return found
     root_path = Path(root).resolve()
     project = _parse(root_path, lang)
     findings: list[Finding] = []

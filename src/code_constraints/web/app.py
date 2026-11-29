@@ -1345,6 +1345,11 @@ class JourneyStatus(BaseModel):
     shim_present: bool = False
     # Old per-concern files that `cdec init --migrate` folds into rules.yaml.
     legacy: list[str] = []
+    # The analysis backend (`backend:` in rules.yaml), the backends that can run
+    # here, and True when $CDEC_BACKEND overrides the file.
+    backend: str = "python"
+    backends: list[str] = ["python"]
+    backend_from_env: bool = False
     error: str = ""
 
 
@@ -1352,6 +1357,10 @@ class JourneyInit(BaseModel):
     journey: str  # greenfield | brownfield
     # The source tree. Empty: the folder that is open.
     source: str = ""
+
+
+class BackendChange(BaseModel):
+    backend: str  # python | odin
 
 
 class ScopeChange(BaseModel):
@@ -1514,6 +1523,11 @@ def journey_status(project_id: str) -> JourneyStatus:
     out.goals = sum(1 for e in history if e.kind == "goal")
     out.checkpoints = sum(1 for e in history if e.kind == "checkpoint")
     out.goal = HistoryEntry(**vars(goal)) if goal else None
+    from code_constraints import backend
+
+    out.backend = backend.configured(rules_file=rules_file)
+    out.backends = backend.available()
+    out.backend_from_env = os.environ.get(backend.ENV, "").strip().lower() in backend.BACKENDS
     return out
 
 
@@ -1566,6 +1580,21 @@ def scope_set(project_id: str, body: ScopeChange, request: Request) -> JourneySt
         scopes[body.step] = folder
         kept = {s: scopes[s] for s in SCOPE_STEPS if scopes.get(s)}
         _journey_call(lambda: set_setting(rules_file, "scopes", kept or None))
+    return journey_status(project_id)
+
+
+@app.put("/api/projects/{project_id}/backend", response_model=JourneyStatus)
+def backend_set(project_id: str, body: BackendChange, request: Request) -> JourneyStatus:
+    """`cdec set --backend`: the engine that parses and analyzes the code of
+    the project. The diagrams, the checks and the locks of the app follow it."""
+    from code_constraints import backend
+
+    _require_local(request)
+    rules_file = _configured_dir(_registry.project(project_id)) / RULES_FILENAME
+    try:
+        backend.set_backend(rules_file, body.backend)
+    except (ValueError, backend.BackendError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return journey_status(project_id)
 
 

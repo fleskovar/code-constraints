@@ -23,6 +23,7 @@ A signal is a candidate, not a proof. Read the code before you call a smell.
 | **Service locator** | A class asks a container or a registry for its collaborators. | A layer rule fails on an edge to the composition root. | Give the collaborators to the constructor. | Recipe 19 |
 | **Hidden construction** | A use case constructs an adapter, a client or a repository. | `tag-conformance` with `no-instantiation`. The diagram: an edge from a use case to an adapter. | Inject it. Construct it in the composition root. | `no-instantiation`, recipe 8 |
 | **Mutable value** | A value object with a setter, or a method that changes a field. | `tag-conformance` with `immutable`. | Return a new value from each operation. | `immutable` + `sealed` |
+| **Duplicated function** | Two functions or methods with one algorithm, copied and changed a little. | `cdec abstractions`: the verdicts `equivalent`, `guard-extension`, `parameterizable`. | Extract one function. The differences become parameters. | `abstraction-candidates` with a ratchet (`cdec-guardrails`, recipe 21) |
 | **Duplicated class** | Two classes with one responsibility and two names. | Review script: same name, overlapping classes. The responsibility table of the `cdec-brownfield` skill. | Merge them. Keep the name of the business. | `no-new-classes` on the area for one step, then `reference-architecture` |
 
 ## Smells of a hierarchy
@@ -54,8 +55,8 @@ A signal is a candidate, not a proof. Read the code before you call a smell.
 
 Tell the reviewer that these smells need a reading of the code:
 
-- The body of a method: a duplicated algorithm, a long method, a `switch` on a type, an
-  override that does nothing.
+- The body of a method: a long method, a `switch` on a type, an override that does nothing.
+  A duplicated algorithm is the exception: `cdec abstractions` reads the bodies.
 - A dependency on a third-party library. Only references to project classes are edges.
 - In Python, a module-level function.
 - The history of a class. Use `cdec diff` between two git refs for divergent change and

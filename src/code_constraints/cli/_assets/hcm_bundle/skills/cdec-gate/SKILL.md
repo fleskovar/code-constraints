@@ -118,6 +118,31 @@ more work.
   baseline. Revert the change, or go through the design loop.
 - `frozen-rules`: a constraint tag was removed or its arguments changed. Put the tag back
   exactly as it was.
+- `abstraction-candidates`: two functions, methods or classes do the same job. See the
+  next section.
+
+**`V-` from `abstraction-candidates` — two units do the same job.**
+
+The issue names the two units, the verdict, the score and one note for each difference.
+To see the full report of all pairs, run `cdec abstractions` (`--format json` for a script).
+Read both units before you change one. Then use the row of the verdict:
+
+| Verdict | What you do |
+| --- | --- |
+| `equivalent` | Keep one unit. Call it from the other place, or delete the other unit. |
+| `guard-extension` | Keep the guard where it is necessary. After the guard, call the other unit. |
+| `parameterizable` | Extract one unit. Make each difference that the notes name into a parameter. |
+| `effect-mismatch` | Stop and ask. One unit changes state that the other does not change, so a merge changes the behaviour. If the person agrees, extract only the pure part, or give the effect as a callback. |
+| `different` | Stop and ask. An output of one unit has no counterpart in the other. |
+| `structural` | Two classes have the same shape. Propose one base class or one generic class with the `cdec-architecture-first` skill. |
+
+- If the merge removes or renames a public member or a class, it is a design change. Use the
+  `cdec-architecture-first` skill before you change the code.
+- Run the tests after the merge. The behaviour must not change.
+- If the two units must stay apart (two policies that change for different reasons), ask
+  for an exception for that one pair. The key names the pair: it stays valid when the score
+  or the verdict changes.
+- Do not change one copy only to lower its score below the threshold. The duplication stays.
 
 **`F-` — the code does not obey a tag.**
 
@@ -170,6 +195,9 @@ cdec exceptions patch --file review.txt
 - Always give a reason. The exception goes into a committed file, and a person reviews it.
 - One exception covers one element. Prefer it to an `ignore:` glob, which stops the rule
   for each element that matches.
+- For `abstraction-candidates`, one exception covers one pair. The other pairs of the same
+  units still fail. Example: `cdec check` reports four pairs, and the reviewer accepts one.
+  Give `cdec exceptions allow` the key of that pair only.
 - `cdec exceptions allow` refuses an `L-` key. A lock has no exception.
 - A file from `cdec check --log-out` also works as the input of `cdec exceptions patch`.
 

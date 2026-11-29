@@ -52,6 +52,7 @@
     namespaceLinks,
     type NamespaceData,
   } from "../../lib/namespaces";
+  import { refStyle } from "../../lib/refGroups";
   import FitOnSelect from "./FitOnSelect.svelte";
   import NodeContextMenu from "./NodeContextMenu.svelte";
   import DiagramLegend from "./DiagramLegend.svelte";
@@ -119,6 +120,13 @@
   // The areas that hold a class in Area mode: a sub-layer is inside its layer.
   const chainOf = (c: ClassGraphNode) => groupChain(group(c), diagramState.groupBy);
 
+  // The colour of a reference line, "" for plain, `null` when the line is hidden
+  // (the References box, or a line of no group with "only these").
+  const refColor = (e: { source: string; target: string }) =>
+    diagramState.showReferenceEdges
+      ? refStyle(e.source, e.target, diagramState.refGroups, diagramState.refGroupsOnly)
+      : null;
+
   // dagre over these classes, with the namespaces of the current mode: Node
   // adds a node for each namespace, ranked above its top classes; Area lays
   // out each namespace as one block, so the areas do not overlap.
@@ -131,7 +139,7 @@
     const shown = (e: ClassGraphEdge) =>
       e.kind === "inheritance"
         ? diagramState.showInheritanceEdges
-        : diagramState.showReferenceEdges;
+        : refColor(e) !== null;
     const model = (graph?.edges ?? []).filter(
       (e) => shown(e) && ids.has(e.source) && ids.has(e.target),
     );
@@ -313,7 +321,6 @@
       position: overrides.get(n.id) ?? n.position,
     }));
     const hideInh = !diagramState.showInheritanceEdges;
-    const hideRef = !diagramState.showReferenceEdges;
     const mode = diagramState.namespaceMode;
     let nsEdges: Edge[] = [];
     if (mode === "node") {
@@ -334,11 +341,23 @@
       edges = [];
       return;
     }
-    const visibleE = allEdges.filter((e) => {
-      const inheritance = e.data?.kind === "inheritance";
-      if (inheritance ? hideInh : hideRef) return false;
-      return visibleIds.has(e.source) && visibleIds.has(e.target);
-    });
+    // Associations keep the model orientation on the canvas, so `refColor`
+    // reads the rendered ends. A line of a group gets the colour of the group.
+    const visibleE: Edge[] = [];
+    for (const e of allEdges) {
+      if (!visibleIds.has(e.source) || !visibleIds.has(e.target)) continue;
+      if (e.data?.kind === "inheritance") {
+        if (!hideInh) visibleE.push(e);
+        continue;
+      }
+      const color = refColor(e);
+      if (color === null) continue;
+      visibleE.push(
+        color
+          ? { ...e, style: `stroke:${color};stroke-width:2`, markerEnd: { type: MarkerType.Arrow, color } }
+          : e,
+      );
+    }
     // Overlay the selected-edge highlight so clicking an edge restyles it
     // reactively without touching the base `allEdges`.
     const selEdge = diagramState.selectedEdgeId;
@@ -384,6 +403,11 @@
           source: e.source,
           target: e.target,
           kind: e.kind,
+        }));
+        diagramState.currentClasses = g.nodes.map((n) => ({
+          id: n.id,
+          name: n.name,
+          qualifiedName: n.qualifiedName,
         }));
         // An edit with no new class needs no layout: dagre takes seconds on a large model.
         // A class that the user added at a point (a right click) goes there.

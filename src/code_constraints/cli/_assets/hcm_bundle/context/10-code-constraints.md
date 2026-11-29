@@ -21,6 +21,9 @@ This project uses code-constraints (`cdec`) to gate its architecture. The contra
 - **Ask before you change the contract.** `cdec reference set`,
   `cdec check --automatic-exceptions` and `cdec exceptions allow` change what the gate
   accepts. Run them only after explicit approval.
+- **Reuse before you write.** Before you add a function or a class, look for one that does
+  the same job. `cdec abstractions` reports the code that does the same job. Do not add a
+  copy.
 - **Keep the shape.** Give each new class one layer. Add a reference between two packages
   or two layers only when the task needs it. Point it down, to the more stable code.
   Do not make a cycle.

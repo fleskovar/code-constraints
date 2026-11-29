@@ -23,6 +23,7 @@
   import Modal from "../editor/Modal.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import ScopeCard from "./ScopeCard.svelte";
+  import BackendCard from "./BackendCard.svelte";
   import TimelineCanvas from "./TimelineCanvas.svelte";
   import { count } from "./text";
   import { openWizard, wizards } from "./wizards.svelte";
@@ -186,6 +187,11 @@
       title: "Run the check automatically",
       text: "CI, a pre-commit hook, and the setup for a coding agent.",
       run: () => openWizard({ kind: "automate" }),
+    },
+    {
+      title: "Choose the analysis backend",
+      text: "Python or the compiled Odin port. The diagrams, the checks and the cdec command follow the choice.",
+      run: () => document.getElementById("backend-card")?.scrollIntoView({ behavior: "smooth" }),
     },
     {
       title: "Compare two models",
@@ -490,6 +496,7 @@
       </ol>
     </section>
     <ScopeCard {project} {status} onchange={onScopes} />
+    <BackendCard {project} {status} onchange={(next) => (status = next)} />
 
     <section>
       <h2 class="section">What do you want to do?</h2>

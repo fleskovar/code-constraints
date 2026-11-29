@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
@@ -62,6 +63,47 @@ def _default(ctx: typer.Context) -> None:
 
     run_interactive(Path.cwd())
     raise typer.Exit()
+
+
+@app.command("set")
+def set_settings(
+    backend: str | None = typer.Option(
+        None, "--backend", help="python | odin: the engine that parses and analyzes the code."
+    ),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Choose the analysis backend of the project, or show it.
+
+    `--backend odin` runs the compiled Odin port of the engines: `cdec`, the web
+    app and the MCP tools then parse and check the code with it. The setting is
+    `backend:` in `.cdec/rules.yaml`; `CDEC_BACKEND` overrides it for one shell.
+    """
+    from code_constraints import backend as backends
+
+    rules_file = config_dir / RULES_FILENAME
+    if backend is not None:
+        if not rules_file.is_file():
+            typer.echo(f"no {rules_file}. Run `cdec init` first.", err=True)
+            raise typer.Exit(code=2)
+        try:
+            backends.set_backend(rules_file, backend.strip().lower())
+        except (ValueError, backends.BackendError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=2) from exc
+        typer.echo(f"backend: {backend.strip().lower()} (wrote {rules_file})")
+    current = backends.configured(rules_file=rules_file)
+    where = (
+        f"${backends.ENV}" if os.environ.get(backends.ENV, "").strip().lower() in backends.BACKENDS
+        else str(rules_file) if rules_file.is_file() else "default"
+    )
+    if backend is None:
+        typer.echo(f"backend: {current} (from {where})")
+    elif where.startswith("$"):
+        typer.echo(f"note: ${backends.ENV} is set and overrides the file: backend is {current}.")
+    try:
+        typer.echo(f"odin binary: {backends.binary()}")
+    except backends.BackendError as exc:
+        typer.echo(f"odin binary: not available ({exc})")
 
 
 @app.command()
@@ -847,6 +889,50 @@ def enforce(ctx: typer.Context) -> None:
 def lock(ctx: typer.Context) -> None:
     """Retired — see `cdec check` and the `implementation-locks` rule type."""
     _retired("lock")
+
+
+@app.command()
+def abstractions(
+    source: Path | None = typer.Argument(
+        None, exists=True, file_okay=False, dir_okay=True,
+        help="Source tree to scan (default: `source:` of .cdec/rules.yaml).",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    threshold: float = typer.Option(0.8, "--threshold", min=0.0, max=1.0, help="The minimum verdict score."),
+    min_tokens: int = typer.Option(40, "--min-tokens", min=0, help="Ignore units with fewer AST tokens."),
+    kind: list[str] = typer.Option([], "--kind", help="Report only function | method | class pairs."),
+    verdict: list[str] = typer.Option([], "--verdict", help="Report only these verdicts."),
+    fmt: str = typer.Option("text", "--format", help="text | json"),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Report the functions, methods and classes that are candidates for one shared
+    abstraction. Read-only: to gate on them, add an `abstraction-candidates` rule.
+
+    Each pair has a score, a verdict (what blocks a plain merge), the reason why the
+    pair was compared, one note for each difference and a refactor hint.
+    """
+    from code_constraints.abstraction import KINDS, VERDICTS, find_candidates, format_text
+
+    for value, allowed, name in ((kind, KINDS, "--kind"), (verdict, VERDICTS, "--verdict")):
+        if unknown := sorted(set(value) - set(allowed)):
+            raise typer.BadParameter(f"{', '.join(unknown)}; use one of {', '.join(allowed)}", param_hint=name)
+    if fmt not in ("text", "json"):
+        raise typer.BadParameter("use text or json", param_hint="--format")
+    source_path, chosen_lang, _ = _resolve_reference_inputs(source, lang, None, config_dir)
+    try:
+        rows = find_candidates(source_path, chosen_lang, threshold, min_tokens)
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    rows = [r for r in rows if (not kind or r["a"]["kind"] in kind) and (not verdict or r["verdict"] in verdict)]
+    if fmt == "json":
+        import json
+
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if rows:
+        typer.echo(format_text(rows))
+    typer.echo(f"{len(rows)} candidate pairs at threshold {threshold} in {source_path}", err=True)
 
 
 # ---------------------------------------------------------------------------
@@ -2366,4 +2452,11 @@ def _resolve_baseline_and_diff(
 
 
 if __name__ == "__main__":
+    import sys
+
+    from code_constraints.cli.entry import forward
+
+    _code = forward(sys.argv[1:])
+    if _code is not None:
+        sys.exit(_code)
     app()

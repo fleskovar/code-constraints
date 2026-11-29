@@ -30,6 +30,10 @@
     include_docstrings: "A change of a docstring counts as a change of the implementation.",
     categories: "The kinds of deviation to report. Empty: all kinds.",
     reference: "The reference model. Empty: .cdec/reference.xmi.",
+    threshold: "The lowest score to report, from 0 to 1: the part of the behavior that the two have in common.",
+    min_tokens: "Smaller functions and classes are not compared: stubs and accessors.",
+    verdicts: "equivalent, guard-extension, parameterizable, effect-mismatch, different, structural. Empty: all.",
+    units: "function, method, class. Empty: all.",
   };
   const FIXED = new Set(["id", "type", "severity", "message", "scope"]);
   const optionKeys = $derived(Object.keys(entry).filter((k) => !FIXED.has(k)));

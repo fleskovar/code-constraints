@@ -1,0 +1,3 @@
+odin-cli f9ece6a3739944357ee27dbcfaf559fe0c378892
+odin-mcp c2faa48e5b60c11bec3fb7bf4fa702ff93468fd2
+odin-tree-sitter 8a33ed2be99736437c00df98cb26e01c2a772b61

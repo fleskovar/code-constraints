@@ -186,6 +186,35 @@ cdec init [--config .cdec] [--lang python] [--source .] [--force]
 | `--source` | `.` | Source tree that `cdec check` will parse; also snapshotted into `reference.xmi`. |
 | `--force` | off | Overwrite existing files instead of refusing. |
 
+#### `cdec set`
+
+Choose the analysis backend of the project, or show it:
+
+```
+cdec set                     # show the backend and the Odin binary
+cdec set --backend odin      # the compiled Odin port of the engines
+cdec set --backend python    # the Python engines (the default)
+```
+
+The command writes `backend:` into `.cdec/rules.yaml` and keeps every other byte. With
+`backend: odin`:
+
+- `cdec parse`, `convert`, `diff`, `diff-vs-xmi`, `diff-xmi`, `check`, `exceptions` and `locks`
+  run in the Odin binary. `cdec check -A reference` and `-A all` stay in Python, because the
+  Python side records the checkpoint in the project history.
+- Every other command, the web viewer and the MCP tools stay in Python. They parse the code,
+  analyze the tags and digest the locks with the Odin binary.
+
+The two backends give the same models, issue keys and reports. One difference: the Odin port
+digests Python locks as `py-ts/1`, the Python engines as `py-ast/1`. After a change of
+backend, a Python lock reports `algo-mismatch`. Confirm that the body is unchanged, then run
+`cdec check -A locks --force`. The C#, Odin, Lua and Julia digests are the same.
+
+`CDEC_BACKEND=python|odin` overrides the setting for one shell or one CI job.
+`CDEC_ODIN_BIN` names another Odin binary. The package ships the binary for Windows
+(x86-64); on another platform `cdec set --backend odin` refuses until `CDEC_ODIN_BIN` names
+one.
+
 #### `cdec update-assets`
 
 Refresh the bundled assets (Claude agents, language shims) in an existing project after
@@ -484,6 +513,22 @@ Read-only. Shows what is frozen and whether each entry still matches; `--all` al
 every *lockable* element, so you can see what you could freeze before you tag it.
 Verification is `cdec check`; recording is `cdec check --automatic-exceptions locks`.
 
+#### Finding code that does the same job
+
+```
+cdec abstractions [SOURCE] [--lang L] [--threshold 0.8] [--min-tokens 40]
+                  [--kind function|method|class ...] [--verdict V ...] [--format text|json]
+                  [--config .cdec]
+```
+
+Read-only. Reports the functions, methods and classes that are candidates for one shared
+abstraction, for every supported language. Each pair has a score, a verdict (`equivalent`,
+`guard-extension`, `parameterizable`, `effect-mismatch`, `different`, `structural`), the
+reason why the pair was compared, one note for each difference and a refactor hint. The
+summary line goes to stderr. To gate on the pairs, add an `abstraction-candidates` rule:
+`cdec check` then reports each pair with a stable `V-` key, and `cdec check -A rules`
+accepts the pairs of today. The method is in [ABSTRACTION_CANDIDATES.md](ABSTRACTION_CANDIDATES.md).
+
 #### Retired commands
 
 `cdec enforce`, the `cdec lock` group, `cdec reference test` and `cdec reference update`
@@ -748,6 +793,7 @@ Each task of the CLI has a place in the viewer:
 | Open a project | Home: **This folder**, **Open a folder** (with **Browse…**), **Recent folders** | `cdec ui parse PATH` |
 | Open a model file, or compare two model files | Home: **Open a model file** | `cdec diff-xmi` |
 | Set up a project | **Project** | `cdec init` |
+| Choose the analysis backend | **Project**, **Analysis backend** | `cdec set --backend odin` |
 | Fold the files of an older cdec into `rules.yaml` | **Project** | `cdec init --migrate` |
 | Add a rule | **Add a rule** wizard: choose, fill in a form, try it on the code of today, turn it on | an edit of `rules:`, then `cdec exceptions allow` for the issues that you accept |
 | Change or remove a rule, change a severity | **Rules** | an edit of `rules:` |
@@ -755,6 +801,7 @@ Each task of the CLI has a place in the viewer:
 | Put a constraint tag on a class or a method | **Put a constraint on a class** wizard | none: it gives the line to paste, then parses the code again to confirm the tag |
 | Copy the shim file | the tag wizard | `cdec update-assets --no-agents` |
 | Record new locks, accept a change to locked code | **Rules**, **Locks** | `cdec check -A locks`, `cdec check -A locks --force --target …` |
+| Find code that does the same job | **Add a rule** wizard, **Find code that does the same job**, try it on the code of today | `cdec abstractions` |
 | Run the check, see why it fails | **Checks**, **▶ Run cdec check** | `cdec check`, `--fail-on`, `--rules-file`, `--bypass-locks` |
 | Check the code against a snapshot or a git revision | **Checks**, **More options**, **against** | `cdec check --reference FILE`, `cdec check --base-ref REV` |
 | Check a target model or a snapshot with the rules | **Checks**, **More options**, **Check** | none: only the viewer does this |
@@ -981,6 +1028,7 @@ output:
 | `reference` | no | Default baseline model. Omit it and `scope: diff` rules need `--base-ref`. |
 | `output.json` | no | Default path for the JSON report (`--json-out` overrides). |
 | `output.log` | no | Default path for the teed human log (`--log-out` overrides). |
+| `backend` | no | `python` (default) or `odin`: the engine that parses and analyzes the code (`cdec set --backend`). `CDEC_BACKEND` overrides it. |
 
 Class names come from the parsed folder. Two steps that compare their models need matching
 folders: `check` with `snapshots`, and `proposals` with the folder that the proposal was
@@ -1217,6 +1265,7 @@ model, and are the three that used to be separate commands. See
 | `tag-conformance` | `rules` | A method body breaks the constraint tag written on it (`no-instantiation`, `factory`, `immutable`), or a `@sealed` class is subclassed. |
 | `implementation-locks` | `targets`, `include_docstrings` | A frozen body changed, was deleted, lost its tag, or was never baselined. **Not acceptable as an exception.** |
 | `reference-architecture` | `reference`, `categories` | The code deviates structurally from the reference model in any way. |
+| `abstraction-candidates` | `threshold`, `min_tokens`, `verdicts`, `units` | Two functions, methods or classes are candidates for one shared abstraction. The key names the pair. |
 
 Every rule also accepts the common fields `id`, `type`, `severity`, `scope`, `message`,
 and `ignore` (§3.2). See the comment block at the top of the generated `rules.yaml` for

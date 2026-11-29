@@ -80,6 +80,17 @@ def collect_targets(
 ) -> list[LockTarget]:
     """Fingerprint every lockable element under `root`."""
     opts = options or LockOptions()
+    from code_constraints import backend
+
+    if backend.uses_odin(root):
+        # `backend: odin` in rules.yaml: the compiled port digests the bodies.
+        try:
+            targets: list[LockTarget] = backend.odin_lockables(root, lang, opts.include_docstrings)
+        except backend.EngineError as exc:
+            if exc.code == 3:
+                raise UnsupportedLockLanguage(str(exc)) from exc
+            raise
+        return targets
     if lang == "python":
         from code_constraints.python.fingerprint import collect_lockables
     elif lang == "csharp":

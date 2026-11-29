@@ -187,6 +187,21 @@ _STARTERS: list[dict[str, Any]] = [
         },
     },
     {
+        "type": "abstraction-candidates",
+        "group": "source",
+        "title": "Find code that does the same job",
+        "summary": "Reads the function bodies and reports functions, methods and classes that are candidates "
+                   "for one shared abstraction. Each pair has a verdict: what blocks a plain merge.",
+        "entry": {
+            "id": "duplicated-logic",
+            "type": "abstraction-candidates",
+            "severity": "warning",
+            "threshold": 0.8,
+            "min_tokens": 40,
+            "verdicts": ["equivalent", "guard-extension", "parameterizable"],
+        },
+    },
+    {
         "type": "implementation-locks",
         "group": "source",
         "title": "A locked body may not change",

@@ -21,6 +21,8 @@ from pathlib import Path
 STATIC = "code_constraints/web/_static"
 SHIMS = "code_constraints/cli/_assets/shims"
 HCM_BUNDLE = "code_constraints/cli/_assets/hcm_bundle/hcm.yaml"
+# The Odin backend (`cdec set --backend odin`), prebuilt by `make odin`.
+ODIN_BIN = "code_constraints/_bin/windows-amd64/cdec-odin.exe"
 
 problems: list[str] = []
 notes: list[str] = []
@@ -96,6 +98,14 @@ if wheel is not None:
     else:
         ok("hcm bundle present")
 
+    # Without it `cdec set --backend odin` is a dead end on Windows.
+    if ODIN_BIN not in names:
+        fail(f"{wheel.name}: no {ODIN_BIN} — run `make odin` before the build")
+    elif z.getinfo(ODIN_BIN).file_size < 1_000_000:
+        fail(f"{wheel.name}: {ODIN_BIN} is too small to be the backend")
+    else:
+        ok("Odin backend present")
+
     # These were removed with the Graphviz dependency; catch an accidental revival.
     for gone in ("code_constraints/core/dot.py", "code_constraints/core/render.py"):
         if gone in names:
@@ -110,6 +120,10 @@ if sdist is not None:
              f"built from this sdist would have no UI")
     else:
         ok("sdist carries the embedded web UI")
+    if not any(n.endswith(f"/src/{ODIN_BIN}") for n in sdist_names):
+        fail(f"{sdist.name}: the Odin backend is missing from the sdist")
+    else:
+        ok("sdist carries the Odin backend")
 
 for line in notes:
     print(f"  ok    {line}")

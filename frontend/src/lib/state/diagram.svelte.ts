@@ -7,6 +7,7 @@
 import type { ClassGraphEdge } from "../api";
 import { revealRing } from "../reveal";
 import type { GroupBy, NamespaceMode } from "../namespaces";
+import type { RefGroup } from "../refGroups";
 
 /** A directed graph edge — only source/target are required for graph traversal. */
 export interface GraphEdge {
@@ -35,6 +36,9 @@ export interface DiagramState {
    *  `graph.edges`, NOT the render-swapped inheritance edges). Published by the
    *  active *DiagramFlow so the top toolbar can drive graph navigation. */
   currentEdges: GraphEdge[];
+  /** The classes of the active class diagram, for the class search of the
+   *  reference lines dialog. Published by ClassDiagramFlow with `currentEdges`. */
+  currentClasses: { id: string; name: string; qualifiedName: string }[];
   /** Rings of node ids added by progressive reveal, newest last, so Collapse
    *  and the per-direction hide buttons can undo one ring at a time. */
   revealStack: RevealRing[];
@@ -50,6 +54,10 @@ export interface DiagramState {
   /** Relationship lines drawn on the class canvas, per edge kind. */
   showInheritanceEdges: boolean;
   showReferenceEdges: boolean;
+  /** Reference lines in the colour of their group (lib/refGroups.ts). */
+  refGroups: RefGroup[];
+  /** Draw only the reference lines of `refGroups`. */
+  refGroupsOnly: boolean;
   /** How the class canvas shows the namespace of each class. */
   namespaceMode: NamespaceMode;
   /** What the namespace nodes and areas group by. */
@@ -97,6 +105,7 @@ export const diagramState: DiagramState = $state({
   fitToken: 0,
   notice: "",
   currentEdges: [] as GraphEdge[],
+  currentClasses: [] as DiagramState["currentClasses"],
   revealStack: [] as RevealRing[],
   revealVia: "all" as RevealVia,
   lodEnabled: true,
@@ -105,6 +114,8 @@ export const diagramState: DiagramState = $state({
   showOperations: true,
   showInheritanceEdges: true,
   showReferenceEdges: true,
+  refGroups: [] as RefGroup[],
+  refGroupsOnly: false,
   namespaceMode: "hide" as NamespaceMode,
   groupBy: "namespace" as GroupBy,
   legendOpen: true,

@@ -475,6 +475,8 @@ output:
 #   implementation-locks ..................... an @locked body may not change
 #   reference-architecture ................... no structural deviation from
 #                                              reference.xmi at all
+#   abstraction-candidates ................... functions and classes that do
+#                                              the same job (cdec abstractions)
 #
 # Placeholders available in `message`, by type:
 #   no-new-classes / no-removed-classes / dangling-classes:
@@ -490,6 +492,8 @@ output:
 #   tag-conformance:           {{qualified_name}}, {{rule}}, {{detail}}, {{message}}
 #   implementation-locks:      {{qualified_name}}, {{kind}}, {{message}}
 #   reference-architecture:    {{qualified_name}}, {{category}}, {{member}}, {{message}}
+#   abstraction-candidates:    {{a}}, {{b}}, {{verdict}}, {{score}}, {{reason}},
+#                              {{notes}}, {{hint}}
 #
 # Every rule and every source tag is documented with options and worked
 # pass/fail examples in docs/RULES_CATALOGUE.md.
@@ -533,6 +537,11 @@ rules: []
 # - id: public-shape-is-frozen
 #   type: reference-architecture
 #   severity: error
+#
+# - id: duplicated-logic
+#   type: abstraction-candidates
+#   severity: warning
+#   verdicts: [equivalent, guard-extension, parameterizable]
 """
 
 _README_TEMPLATE = """\

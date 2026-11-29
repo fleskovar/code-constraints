@@ -44,7 +44,7 @@ HOST ?= 127.0.0.1
 PORT ?= 8765
 
 .PHONY: help venv setup dev install-dev install install-pipx uninstall \
-        frontend-deps frontend-build frontend-check frontend ui clean-frontend \
+        frontend-deps frontend-build frontend-check frontend ui odin clean-frontend\
         build dist package check-dist test test-cov lint format typecheck \
         verify test-cases test-case debug-case update-cases demo serve clean clean-venv distclean \n        publish version-minor version-major
 
@@ -134,6 +134,12 @@ ui: frontend ## Build the latest web UI for every editable install of this check
 # (hatch_build.py) builds the SPA and copies it there on every non-editable
 # build, so no target here has to remember to.
 EMBED := src/code_constraints/web/_static
+
+# The Odin backend (`cdec set --backend odin`). The build needs Odin, git and
+# Visual Studio with the C++ tools; it copies the binary into the package, at
+# src/code_constraints/_bin/windows-amd64/, where the wheel takes it from.
+odin: ## Build the Odin backend and copy it into the package (Windows)
+	cmd //c "cdec-odin\build_tree_sitter.bat" && cmd //c "cdec-odin\build.bat"
 
 clean-frontend: ## Remove frontend build output
 	rm -rf $(FRONTEND)/dist $(EMBED)

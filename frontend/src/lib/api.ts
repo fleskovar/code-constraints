@@ -419,6 +419,9 @@ export interface WorkspaceViewState {
     namespaceMode?: "hide" | "node" | "area";
     /** Absent in a view saved before the layer grouping. */
     groupBy?: "namespace" | "layer";
+    /** Absent in a view saved before the reference line groups. */
+    refGroups?: { classIds: string[]; direction: "out" | "in" | "both"; color: string }[];
+    refGroupsOnly?: boolean;
   };
 }
 
@@ -679,6 +682,8 @@ export interface HistoryEntry {
 export type Journey = "greenfield" | "brownfield";
 
 /** What the guide reads to find the next step. */
+export type Backend = "python" | "odin";
+
 export interface JourneyStatus {
   configured: boolean;
   config_dir: string;
@@ -709,6 +714,12 @@ export interface JourneyStatus {
   shim_present: boolean;
   /** Old per-concern files that the migration folds into rules.yaml. */
   legacy: string[];
+  /** The analysis backend: `backend:` in rules.yaml (`cdec set --backend`). */
+  backend: Backend;
+  /** The backends that can run on this machine. */
+  backends: Backend[];
+  /** True when $CDEC_BACKEND overrides the file. */
+  backend_from_env: boolean;
   error: string;
 }
 
@@ -843,6 +854,10 @@ export const api = {
   /** Set the folder of one step. An empty folder: the step reads the default. */
   setScope(projectId: string, step: string, folder: string): Promise<JourneyStatus> {
     return postJson(`/api/projects/${projectId}/scope`, { step, folder }, "PUT");
+  },
+  /** `cdec set --backend`: the engine that parses and analyzes the code. */
+  setBackend(projectId: string, backend: Backend): Promise<JourneyStatus> {
+    return postJson(`/api/projects/${projectId}/backend`, { backend }, "PUT");
   },
   /** The proposals that wait for a review. Reads the folder only. */
   pendingProposals(projectId: string): Promise<PendingProposal[]> {

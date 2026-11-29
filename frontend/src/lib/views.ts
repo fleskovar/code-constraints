@@ -208,6 +208,8 @@ export function snapshotWorkspaceState(
       revealVia: diagramState.revealVia,
       namespaceMode: diagramState.namespaceMode,
       groupBy: diagramState.groupBy,
+      refGroups: diagramState.refGroups.map((g) => ({ ...g, classIds: [...g.classIds] })),
+      refGroupsOnly: diagramState.refGroupsOnly,
     },
   };
 }
@@ -219,5 +221,8 @@ export function applyWorkspaceState(state: WorkspaceViewState | null): void {
   diagramState.nodePositions = new Map(Object.entries(state?.nodePositions ?? {}));
   diagramState.revealStack = [];
   setSelected(null);
+  // The groups name node ids, so they belong to the view: a view without them starts with none.
+  diagramState.refGroups = [];
+  diagramState.refGroupsOnly = false;
   if (state?.display) Object.assign(diagramState, state.display);
 }

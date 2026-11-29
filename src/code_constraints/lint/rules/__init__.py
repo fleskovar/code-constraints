@@ -29,6 +29,8 @@ def known_rule_types() -> list[str]:
 # Side-effect imports — every rule module must be imported here so its
 # @register decorator runs.
 from code_constraints.lint.rules import (  # noqa: F401
+    # The adapter of the abstraction engine: it reads the function bodies.
+    abstraction_candidates,
     cyclic_package_dependencies,
     dangling_classes,
     forbidden_package_references,

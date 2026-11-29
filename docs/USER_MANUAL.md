@@ -266,6 +266,19 @@ In the **Visibility** card, **Groups** chooses **Namespaces** or **Layers**, and
 chooses **Node** (a box for each group) or **Area** (a frame around its classes). Select **?** to
 read what a layer is, how cdec uses it, and why a design has layers.
 
+**Reference lines.** In the **Visibility** card, select **Color & filter…** next to
+**References**. The dialog holds groups of classes. Each group has a color and a direction:
+
+- **Leaving** colors the references from the classes: their dependencies.
+- **Entering** colors the references to the classes: the classes that use them.
+- **Both** colors the two kinds.
+
+Type in the search box of a group to find a class. Press Enter to add the first match, or use the
+arrow keys. **+ Selection** adds the classes that are selected on the canvas. When a line is in two
+groups, it gets the color of the first group. **Show only the reference lines of the groups** hides
+the other reference lines. **Show only these classes** hides every class that is not in a group or
+at the other end of a line of a group. The workspace view keeps the groups.
+
 Examples:
 
 | To see | Original | New |

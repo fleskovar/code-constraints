@@ -1,5 +1,5 @@
 ---
-description: Reviews an existing codebase with code-constraints and plans a refactor that lowers its complexity. Records the start, measures the class hierarchy, finds duplicated and overlapping classes, hubs, cycles and weak hierarchies with a review script, chooses the rules to adopt, and splits the refactor into small reviewed designs with a ratchet. Use when you adopt cdec on existing code, audit a codebase, review a class hierarchy, or plan a refactor.
+description: Reviews an existing codebase with code-constraints and plans a refactor that lowers its complexity. Records the start, measures the class hierarchy, finds duplicated and overlapping classes, duplicated functions, hubs, cycles and weak hierarchies with a review script and `cdec abstractions`, chooses the rules to adopt, and splits the refactor into small reviewed designs with a ratchet. Use when you adopt cdec on existing code, audit a codebase, review a class hierarchy, or plan a refactor.
 ---
 
 # Review an existing codebase and plan its refactor
@@ -62,6 +62,30 @@ there is a plan.
 
 The options `--min-shared`, `--min-overlap`, `--max-params` and `--max-depth` change the
 limits. Each row is a candidate for a person to judge. It is not a violation.
+
+### Find the duplicated logic
+
+The review script reads the model, so it sees the names of the members, not the bodies.
+`cdec abstractions` reads the bodies. It reports the functions, methods and classes that do
+the same job, in each language of `cdec`. It writes nothing.
+
+```bash
+cdec abstractions --format json > .cdec_cache/abstractions.json
+cdec abstractions --verdict equivalent --verdict guard-extension   # the easy merges first
+```
+
+Each pair has a verdict. Use it to decide:
+
+| Verdict | The decision |
+| --- | --- |
+| `equivalent` | Keep one. The other calls it, or goes. |
+| `guard-extension` | One shared unit. The guard stays at the caller that needs it. |
+| `parameterizable` | Extract one unit. The notes name the parameters. |
+| `effect-mismatch` | A design decision: one copy changes state. Extract the pure part, or keep both. |
+| `different` | Review by hand. An output has no counterpart. |
+| `structural` | Two classes of one shape: a missing base class or generic class. |
+
+Five similar units give ten pairs. Group the pairs by unit before you count the findings.
 
 ### Run the observation rules
 
@@ -164,6 +188,7 @@ steps in this order. Each one makes the next one smaller.
 | 1 | Delete the dead classes | `dangling-classes` |
 | 2 | Break the package cycles | `no-cyclic-package-dependencies` |
 | 3 | Merge the duplicated classes | `no-new-classes` on the merged area, for one step |
+| 3a | Merge the duplicated functions | `abstraction-candidates`, with the pairs of today as exceptions |
 | 4 | Extract a port at each boundary to the outside world | layer rules, `frozen-members` on the port |
 | 5 | Move the construction into a composition root | `no-instantiation`, the composition rule |
 | 6 | Split the god classes and the hubs | `max-class-fanout` |
@@ -232,6 +257,7 @@ Write the plan in this form, and give it to the reviewer before the first step.
 ## Findings
 | # | Finding | Evidence | Decision |
 | 1 | `Customer` and `Client` overlap 80% | review report, overlapping classes | Merge into `Customer` |
+| 2 | `fetch_text` and `fetch_json` are `parameterizable` (0.98) | `cdec abstractions` | One `fetch(decode)` |
 
 ## Target
 - Model: .cdec/proposals/target.json   `cdec info`: <to build / to change / unplanned>

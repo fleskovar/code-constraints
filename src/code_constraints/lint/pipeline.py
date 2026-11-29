@@ -32,6 +32,15 @@ class PipelineError(RuntimeError):
 
 
 def parse_source(path: Path, lang: str) -> Project:
+    from code_constraints import backend
+
+    if backend.uses_odin(path):
+        # `backend: odin` in rules.yaml: the compiled port parses the tree.
+        try:
+            project: Project = backend.odin_parse(path, lang)
+        except (backend.BackendError, backend.EngineError) as exc:
+            raise PipelineError(str(exc)) from exc
+        return project
     if lang == "python":
         from code_constraints.python import parse_project
     elif lang == "csharp":

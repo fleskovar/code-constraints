@@ -24,6 +24,7 @@ failing code look like.
 | [4](#4--implementation-locks) | **Implementation locks** — `implementation-locks`: freeze a body byte-for-meaning | `.cdec/rules.yaml` |
 | [5](#5--escape-hatches--suppression) | Escape hatches & suppression | |
 | [6](#6--choosing-the-right-mechanism) | Choosing the right mechanism | |
+| [7](#7--abstraction-candidates) | **Abstraction candidates** — `abstraction-candidates`: code that does the same job | `.cdec/rules.yaml` |
 
 ---
 
@@ -42,6 +43,9 @@ them, so one command gives one report without coupling four different analyses.
 | **B — conformance** | `tag-conformance` | "Does the code actually obey its tags right now?" | Yes | No | `F-` |
 | **C — freeze** | `implementation-locks` | "Did this specific implementation change at all?" | Yes (digests them) | The `locks:` ledger | `L-` |
 | **D — reference gate** | `reference-architecture` | "Did *anything* about the public shape change?" | No (model only) | `reference.xmi` | `R-` |
+
+A fifth engine is advisory: `abstraction-candidates` (§7) reads the bodies and reports code
+that does the same job. Its issues key as `V-`, from the two qualified names.
 
 The key prefix names the engine, not the command, so an exception recorded before the CLI
 was unified still resolves.
@@ -75,6 +79,7 @@ was unified still resolves.
 | `reference-architecture` | rules.yaml | D | [3](#3--the-reference-gate) |
 | `implementation-locks` | rules.yaml | C | [4](#4--implementation-locks) |
 | `targets:` globs | rules.yaml | C | [4](#4--implementation-locks) |
+| `abstraction-candidates` | rules.yaml | abstraction engine | [7](#7--abstraction-candidates) |
 
 ---
 
@@ -1905,6 +1910,59 @@ The second turns a failed build into onboarding — for a person or an agent. Th
 demo's `rules.yaml` is written this way throughout; copy its style.
 
 ---
+
+# 7 · Abstraction candidates
+
+`abstraction-candidates` reports functions, methods and classes that are candidates for
+one shared abstraction: near-duplicates, a copy with an extra guard, a copy with an extra
+side effect. It reads the bodies of every supported language. It is a review aid, so start
+it at `severity: warning`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `threshold` | `0.8` | The minimum verdict score, from 0 to 1. |
+| `min_tokens` | `40` | Ignore units with fewer AST tokens (stubs, accessors). |
+| `verdicts` | all | `equivalent`, `guard-extension`, `parameterizable`, `effect-mismatch`, `different`, `structural`. |
+| `units` | all | `function`, `method`, `class`. |
+| `ignore` | `[]` | A pair is ignored when either qualified name matches. |
+
+Placeholders: `{a}`, `{b}`, `{verdict}`, `{score}`, `{reason}`, `{notes}`, `{hint}`.
+
+```yaml
+- id: duplicated-logic
+  type: abstraction-candidates
+  severity: warning
+  verdicts: [equivalent, guard-extension, parameterizable]
+```
+
+```python
+# FAILS — the second function is the first plus a guard (verdict: guard-extension)
+def total_price(items: list[float]) -> float:
+    total = 0.0
+    for price in items:
+        total += price * 1.21
+    return round(total, 2)
+
+def checked_total_price(items: list[float]) -> float:
+    if not items:
+        return 0.0
+    total = 0.0
+    for price in items:
+        total += price * 1.21
+    return round(total, 2)
+```
+
+```python
+# PASSES — one function, and the guard where it is needed
+def checked_total_price(items: list[float]) -> float:
+    return total_price(items) if items else 0.0
+```
+
+The key of an issue names the pair (the two qualified names, sorted), not the verdict or the
+score. `cdec exceptions allow KEY` accepts one pair; `cdec check -A rules` accepts every pair
+of today, so the gate fails only on new duplication. `cdec abstractions` prints the same pairs
+without a rule. The method, the verdicts and the limits are in
+[ABSTRACTION_CANDIDATES.md](ABSTRACTION_CANDIDATES.md).
 
 ## Where to go next
 

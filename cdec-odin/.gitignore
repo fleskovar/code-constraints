@@ -1,0 +1,10 @@
+bin/
+# Built by build_tree_sitter.bat
+vendor/odin-tree-sitter/tree-sitter/
+vendor/odin-tree-sitter/parsers/
+vendor/odin-tree-sitter/build.exe
+*.pdb
+
+# The root .gitignore ignores every build/ folder; this one is the source of the
+# tree-sitter build tool.
+!vendor/odin-tree-sitter/build/

@@ -100,6 +100,7 @@ architecture proposal. See the `cdec-architecture-first` skill.
 | "Nobody deletes a constraint to make a change pass." | `frozen-rules` |
 | "This function is settled. Nobody changes it." | `locked` tag + `implementation-locks` |
 | "Nothing in the public shape changes without review." | `reference-architecture` |
+| "Nobody adds a copy of a function that exists." | `abstraction-candidates` (recipe 21) |
 
 ## Anatomy of a rule
 
@@ -181,12 +182,18 @@ entries whose issue is gone.
 | Constraint tags | decorators | attributes | `//@cdec` comments | `---@cdec` comments | macros | no | no |
 | `tag-conformance` | yes | yes | yes | yes | yes | no | no |
 | `implementation-locks` | yes | yes | yes | yes | yes | no | no |
+| `abstraction-candidates` | yes | yes | yes | yes | yes | yes | yes |
 
 TypeScript and Svelte have no tags. For these languages, write each constraint as a
 package rule or a class rule in `.cdec/rules.yaml`. A tag rule on these languages is
 skipped, and the report says so.
 
 ## Limits to tell the reviewer
+
+- `abstraction-candidates` compares one function at a time. It does not look into the
+  called functions, and it compares types as text. Two units with different return types
+  are never compared. Lua, and Python or Julia without types, give more pairs: raise
+  `min_tokens` there.
 
 - `no-side-effects` is recorded and frozen, but nothing examines the method body.
 - `frozen-members` does not see a change of visibility, of `static` or `abstract`, or of

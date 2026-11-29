@@ -21,6 +21,7 @@ use in `message:`.
 | [`tag-conformance`](#tag-conformance) | — | Code that does not obey its constraint tags |
 | [`implementation-locks`](#implementation-locks) | — | A frozen implementation that changed |
 | [`reference-architecture`](#reference-architecture) | — | Any structural difference from the reference |
+| [`abstraction-candidates`](#abstraction-candidates) | — | Functions, methods or classes that do the same job |
 
 ## What a reference is
 
@@ -406,7 +407,7 @@ Placeholders: `{qualified_name}`, `{fanout}`, `{limit}`
 
 ## Rules that read the source
 
-These three rules read the code again, not only the model.
+These four rules read the code again, not only the model.
 
 ### `tag-conformance`
 
@@ -495,6 +496,35 @@ Two commands write the reference:
 | `cdec check --automatic-exceptions reference` | Record what the code is now. Use it for an approved change that is already in the code. |
 
 ---
+
+### `abstraction-candidates`
+
+Reports pairs of functions, methods or classes that are candidates for one shared
+abstraction. It supports every language of `cdec`. Each pair has a verdict:
+`equivalent`, `guard-extension` (the same plus a guard), `parameterizable` (a constant, a
+name or a condition differs), `effect-mismatch` (a side effect has no counterpart: do not
+merge without a design decision), `different` or `structural` (two classes of the same
+shape).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `threshold` | `0.8` | The minimum score, from 0 to 1. |
+| `min_tokens` | `40` | Smaller units are not compared. |
+| `verdicts` | all | The verdicts to report. |
+| `units` | all | `function`, `method`, `class`. |
+| `ignore` | `[]` | A pair is ignored when either name matches. |
+
+Placeholders: `{a}`, `{b}`, `{verdict}`, `{score}`, `{reason}`, `{notes}`, `{hint}`
+
+```yaml
+  - id: duplicated-logic
+    type: abstraction-candidates
+    severity: warning
+    verdicts: [equivalent, guard-extension, parameterizable]
+```
+
+The key names the pair, so an exception stays valid when the score changes. To see the
+pairs without a rule, run `cdec abstractions` (`--format json` for a script).
 
 ## Two layouts for the rules
 
