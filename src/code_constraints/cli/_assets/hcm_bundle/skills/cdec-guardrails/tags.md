@@ -12,11 +12,27 @@ each tag in the model, shows it as a badge on the diagram, and includes it in th
 | `immutable` | class | No method assigns to a field after construction. | The `tag-conformance` rule |
 | `factory` | class, method | Only this class constructs the types in `creates`. | The `tag-conformance` rule |
 | `no-instantiation` | class, method | The body constructs no object, except the types in `allow`. | The `tag-conformance` rule |
-| `no-side-effects` | method | The method has no side effect. | Nothing examines the body. `frozen-rules` protects the tag. |
+| `no-side-effects` | method | The method writes, mutates and emits nothing, directly or through a callee. | The `tag-conformance` rule with `analysis: effects` (Python and C#). In other languages, or without that option, nothing examines the body; `frozen-rules` protects the tag. |
 | `locked` | class, method, function | The implementation is frozen. | The `implementation-locks` rule |
 
 A tag enforces nothing until its rule is in `.cdec/rules.yaml`. Add a `frozen-rules` rule
 too, or a developer can delete the tag to make a check pass.
+
+## The watched function: `spine`
+
+`spine` marks a function the team follows from one version to the next: the main loop of a
+game, the handler of a request. It is a behavioural tag, for Python, C# and TypeScript.
+
+| Option | Meaning | What enforces it |
+| --- | --- | --- |
+| `name` | The title of its diagram. | — |
+| `allow` | Lane globs. An effect on a lane outside them fails. | `tag-conformance` |
+| `forbid` | Hazard kinds (`exposure`, `dual_write`, …). The spine showing one fails. | `tag-conformance` |
+| `locked` | The shape of the spine (its steps, in order, with their effects) is frozen. | The `spine-lock` rule |
+
+The function gets a UML sequence (Python and C#), comes first on the Behaviour page of
+`cdec ui` and in `cdec spines`, and every snapshot records its spine.
+`cdec spines --against rev:main` shows how each watched function changed.
 
 ## How to write each tag
 
@@ -40,7 +56,14 @@ too, or a developer can delete the tag to make a check pass.
 | `no-side-effects` | `---@cdec no_side_effects` | `//@cdec no_side_effects` |
 | `locked` | `---@cdec locked(reason = "...")` | `//@cdec locked(reason = "...")` |
 
-TypeScript and Svelte have no tags. Use rules in `.cdec/rules.yaml` for these languages.
+| Tag id | Python | C# | TypeScript |
+| --- | --- | --- | --- |
+| `spine` | `@spine(name="Game loop", allow=["self"], locked=True)` | `[Spine(Name = "Game loop", Allow = new[] { "self" }, Locked = true)]` | `@spine({ name: "Game loop", allow: ["self"], locked: true })`; on a free function, `//@cdec spine(name = "Boot")` on the line above |
+
+TypeScript has decorators for the members of a class, from the `cdec-rules.ts` shim, and
+`//@cdec` comments for free functions. Only the behavioural tags (`pure`, `effects`,
+`spine`, `owns`, `invariant`) are checked there. Svelte has no tags. Use rules in
+`.cdec/rules.yaml` for it.
 
 ## The shim
 
@@ -61,6 +84,7 @@ The command reads the language from `.cdec/rules.yaml`. Before `cdec init`, give
 | Julia | `CdecRules.jl` | `using CdecRules` |
 | Lua | `cdec_rules.lua` | None. The `@cdec` prefix in the comment is the namespace. |
 | Odin | `cdec_rules.odin` | None. The `@cdec` prefix in the comment is the namespace. |
+| TypeScript | `cdec-rules.ts` | `import { spine } from "./cdec-rules";` (any path that ends in `cdec-rules`) |
 
 **`cdec` recognises a tag only when the shim is in scope.** A file that has `@sealed` and
 no import from `cdec_rules` has no tag. If a tag does not show in the diagram, examine the
@@ -180,8 +204,18 @@ class CheckoutService:
 
 ### `no-side-effects`
 
-Declares that a method is pure. No check examines the body. The tag is documentation that
-`frozen-rules` protects: after the tag is in the baseline, its removal fails the gate.
+Declares that a method changes nothing outside itself: no write, no mutation of state it
+did not create, no emit. Reads and clock reads are allowed (`@pure` forbids those too).
+In Python and C#, `tag-conformance` with `analysis: effects` checks the body and every
+callee it reaches; a call the analysis cannot resolve does not fail it. Elsewhere the tag
+is documentation that `frozen-rules` protects.
+
+```yaml
+rules:
+  - id: tags-must-be-honoured
+    type: tag-conformance
+    analysis: effects
+```
 
 ```python
 class PriceCalculator:
@@ -204,3 +238,32 @@ class Receipt:
 After you add the tag, a person approves `cdec check --automatic-exceptions locks`, which
 records the digest. A later change to the body fails the gate. The deletion of the tag
 also fails the gate, because the recorded digest stays.
+
+### `spine`
+
+Watches a function, and with `locked=True` freezes what it does in which order. The
+`spine-lock` rule compares the steps of its execution spine with the ones recorded in the
+`spine_locks:` section of `rules.yaml`. Moving code passes; a new call, a reordered step or
+a new hazard fails.
+
+```python
+from cdec_rules import spine
+
+class Game:
+    @spine(name="Game loop", allow=["self", "game.World.*"], forbid=["exposure"], locked=True)
+    def tick(self, dt: float) -> None:
+        self.input.poll()
+        self.world.step(dt)
+```
+
+```yaml
+rules:
+  - id: locked-spines
+    type: spine-lock
+    severity: error
+```
+
+After you add the tag, a person approves `cdec check --automatic-exceptions spines`, which
+records the steps. A change of the loop then fails the gate until a lead accepts it with
+`cdec check -A spines --force --target game.Game.tick`. The ledger is a readable list of
+steps, so the review of the change is the diff of those lines.

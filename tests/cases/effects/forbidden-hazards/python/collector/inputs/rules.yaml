@@ -1,0 +1,5 @@
+rules:
+  - id: planner-is-safe
+    type: forbidden-hazards
+    in: ["game.Planner.plan"]
+    hazards: [retained_escape, overwritten_effect, wide_handle]

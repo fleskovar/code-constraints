@@ -56,8 +56,12 @@ _SPECS: tuple[RuleSpec, ...] = (
         csharp_name="NoSideEffects",
         targets=frozenset({"operation"}),
         params=("allow",),
-        enforcement="drift",
-        summary="Must be free of side effects (body analysis deferred; tag is captured + frozen).",
+        enforcement="implementation",
+        summary=(
+            "Must be free of side effects: no R, W, E or N, and no M outside locals, "
+            "directly or through any callee. Checked by effect inference under "
+            "`tag-conformance` `analysis: effects` (Python, C#)."
+        ),
     ),
     RuleSpec(
         id="sealed",
@@ -73,7 +77,11 @@ _SPECS: tuple[RuleSpec, ...] = (
         csharp_name="Immutable",
         targets=frozenset({"class"}),
         enforcement="implementation",
-        summary="Fields may not be reassigned after construction.",
+        summary=(
+            "Fields may not change after construction. The heuristic analysis checks "
+            "`self.x = ...`; `analysis: effects` also catches container mutation and "
+            "writes from other classes."
+        ),
     ),
     RuleSpec(
         id="factory",
@@ -95,6 +103,77 @@ _SPECS: tuple[RuleSpec, ...] = (
             "Implementation is frozen: any semantic change to the body fails "
             "`cdec lock check` until a lead re-baselines it."
         ),
+    ),
+    # ---- behavioural tags (effects engine) --------------------------------
+    RuleSpec(
+        id="pure",
+        python_name="pure",
+        csharp_name="Pure",
+        targets=frozenset({"operation"}),
+        enforcement="implementation",
+        summary="No effects at all, and no unresolved calls: checked by effect inference.",
+    ),
+    RuleSpec(
+        id="effects",
+        python_name="effects",
+        csharp_name="Effects",
+        targets=frozenset({"operation"}),
+        params=("reads", "writes", "emits", "nondeterministic"),
+        enforcement="implementation",
+        summary=(
+            "The declared effect signature, compared with the inferred one so it "
+            "cannot drift: an undeclared effect or a stale declaration fails."
+        ),
+    ),
+    RuleSpec(
+        id="spine",
+        python_name="spine",
+        csharp_name="Spine",
+        targets=frozenset({"operation"}),
+        params=("name", "allow", "forbid", "locked"),
+        enforcement="implementation",
+        summary=(
+            "A function to watch, such as a main loop or a request handler: its execution "
+            "spine and its sequence diagram are drawn, listed first and recorded in every "
+            "snapshot. `allow` lists the only lanes it may touch, `forbid` the hazards it "
+            "must not show, and `locked=True` freezes its shape (rule `spine-lock`)."
+        ),
+    ),
+    RuleSpec(
+        id="context",
+        python_name="context",
+        csharp_name="Context",
+        targets=frozenset({"class", "operation"}),
+        params=("name",),
+        enforcement="architectural",
+        summary="The execution context the code runs in (component view, context-boundaries).",
+    ),
+    RuleSpec(
+        id="multiplicity",
+        python_name="multiplicity",
+        csharp_name="Multiplicity",
+        targets=frozenset({"class", "operation"}),
+        params=("value",),
+        enforcement="architectural",
+        summary='How many instances run at once: "1", "N" or "?" (exposure analysis).',
+    ),
+    RuleSpec(
+        id="owns",
+        python_name="owns",
+        csharp_name="Owns",
+        targets=frozenset({"class"}),
+        params=("lane",),
+        enforcement="architectural",
+        summary="Declared data ownership: only this class writes the named lane.",
+    ),
+    RuleSpec(
+        id="invariant",
+        python_name="invariant",
+        csharp_name="Invariant",
+        targets=frozenset({"class"}),
+        params=("expr",),
+        enforcement="architectural",
+        summary="Fields that must change together (re-entrancy hazard).",
     ),
     RuleSpec(
         id="layer",

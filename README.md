@@ -395,7 +395,7 @@ comment. The `@cdec` prefix does the job of the import.
 | immutable | `@immutable` | `[Immutable]` | `@immutable` | `@cdec immutable` | Fields may not change after construction. |
 | sealed | `@sealed` | `[Sealed]` | `@sealed` | `@cdec sealed` | The class may not be subclassed. |
 | layer | `@layer("name")` | `[Layer("name")]` | `@layer "name"` | `@cdec layer("name")` | Puts the class in a layer. A dotted name is a sub-layer. |
-| no-side-effects | `@no_side_effects` | `[NoSideEffects]` | `@no_side_effects` | `@cdec no_side_effects` | Shown and frozen by `frozen-rules`. Body analysis is not available yet. |
+| no-side-effects | `@no_side_effects` | `[NoSideEffects]` | `@no_side_effects` | `@cdec no_side_effects` | No write, mutation or emit, through any callee. Checked by `tag-conformance` with `analysis: effects` (Python, C#); elsewhere shown and frozen by `frozen-rules`. |
 | locked | `@locked(reason="...")` | `[Locked(Reason = "...")]` | `@locked reason="..."` | `@cdec locked(reason = "...")` | The implementation is frozen. |
 
 Lua writes the comment as `---@cdec …` and Odin as `//@cdec …`. Julia macro arguments are
@@ -567,6 +567,32 @@ public void HandleLogin(User u) {
 The tags are `<uml-class />`, `<uml-activity name="..." granularity="control-flow|statement|calls">`
 and `<uml-sequence name="..." root="...">`.
 
+### Watched functions and diagrams across versions
+
+Tag the functions your design hangs on (the main loop of a game, the handler of a request)
+with `spine`. The tag has the same meaning in Python, C# and TypeScript:
+
+```csharp
+[Spine(Name = "Game loop", Allow = new[] { "Game.World.*" }, Forbid = new[] { "exposure" }, Locked = true)]
+public void Tick(float dt) { _input.Poll(); _world.Step(dt); _renderer.Draw(_world); }
+```
+
+- The function gets a UML sequence diagram (Python and C#) and is listed first on the
+  Behaviour page of `cdec ui`.
+- Every snapshot records its execution spine.
+- `allow` bounds the lanes it may touch, and `forbid` names hazards it must not show.
+- With `locked`, the `spine-lock` rule fails when its steps change. A lead accepts a change
+  with `cdec check -A spines --force`, and the review sees the list of steps that changed.
+
+`cdec spines --against rev:main` shows how each watched function changed in a branch.
+`cdec esd` and `cdec components` take `--against` too.
+
+In `cdec ui`, right-click a method on the class diagram for its execution spine or the
+components around it. Right-click a class for its component diagram, its place in the
+solution architecture, or the spines of its methods. **Save to view** keeps any of these
+diagrams in a shared view of `.cdec/views/`, with a copy of it as it is now.
+**Compare with** marks what changed since that copy, a snapshot or a git revision.
+
 ### The Odin analysis backend
 
 The package ships a compiled port of the engines in Odin, for Windows (x86-64). It gives
@@ -645,7 +671,7 @@ The bundle does not copy the language shim. Run `cdec update-assets --lang L --n
 | Odin       | `odin`       | ✅ | `//@cdec` comments  | ✅ | ✅ | ✅ | — |
 | Lua        | `lua`        | ✅ | `---@cdec` comments | ✅ | ✅ | ✅ | — |
 | Julia      | `julia`      | ✅ | macros              | ✅ | ✅ | ✅ | — |
-| TypeScript | `typescript` | ✅ | —                   | — | — | ✅ | — |
+| TypeScript | `typescript` | ✅ | decorators, `//@cdec` comments (behavioural tags) | behavioural tags | — | ✅ | — |
 | Svelte 5   | `svelte`     | ✅ | —                   | — | — | ✅ | — |
 
 A rule that cannot check a language reports itself as skipped, never as passed.
@@ -664,7 +690,8 @@ starts an interactive session.
 | `cdec init` | Create `.cdec/rules.yaml` and a reference snapshot. `--migrate` folds the files of an older `cdec` in. |
 | `cdec set --backend python\|odin` | Choose the analysis backend. |
 | `cdec check` | The gate: run every rule, exit non-zero on a violation. `--base-ref`, `--reference`, `--rules-file`, `--json-out`, `--format json`. |
-| `cdec check -A rules\|locks\|reference\|all` | Accept the current state instead of a failure. `--force` and `--target GLOB` for locks. |
+| `cdec check -A rules\|locks\|effects\|spines\|reference\|all` | Accept the current state instead of a failure. `--force` and `--target GLOB` for locks, effects and spines. |
+| `cdec spines` | List the watched functions (`@spine`). `--against rev:REF\|snapshot:ID\|view:NAME` shows how each one changed. |
 | `cdec exceptions …` | `allow`, `review`, `patch`, `list`, `remove`, `prune`: accept issues by key. |
 | `cdec locks` | Show what is lockable and what is locked. It writes nothing. |
 | `cdec abstractions` | Report the functions, methods and classes that do the same job. It writes nothing. |

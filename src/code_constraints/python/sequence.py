@@ -54,6 +54,29 @@ def build_sequence_from_tag(
     )
 
 
+def build_sequence_from_function(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef, *, name: str, root: str, file: str
+) -> Sequence | None:
+    """The sequence of a whole function: the `@spine` tag draws one for the
+    function it marks, as a `<uml-sequence>` region would for its lines."""
+    body = list(fn.body)
+    first = body[0] if body else None
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)             and isinstance(first.value.value, str):
+        body = body[1:]  # the docstring
+    if not body:
+        return None
+    state = _State(root=root)
+    _emit_messages(body, [], state)
+    return Sequence(
+        name=name,
+        lifelines=list(state.lifelines.values()),
+        messages=state.messages,
+        fragments=state.fragments,
+        location=SourceLocation(file=file, start_line=fn.lineno,
+                                end_line=getattr(fn, "end_lineno", fn.lineno) or fn.lineno),
+    )
+
+
 class _State:
     """Mutable accumulator threaded through the recursive emitter."""
 

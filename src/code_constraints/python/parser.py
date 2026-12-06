@@ -24,6 +24,7 @@ from code_constraints.core.model import (
     Package,
     Parameter,
     Project,
+    RuleAnnotation,
     SourceLocation,
     Visibility,
 )
@@ -90,6 +91,38 @@ def _parse_file(
         elif tag.kind == "uml-sequence" and not tag.self_closed:
             seq = build_sequence_from_tag(tag, tree, source, file=file_str)
             if seq is not None:
+                project.sequences.append(seq)
+
+    _spine_sequences(tree, import_map, project, file_str)
+
+
+def _spine_name(rules: list[RuleAnnotation], default: str) -> str | None:
+    """The diagram name of an `@spine` function, or None without the tag."""
+    tag = next((r for r in rules if r.name == "spine"), None)
+    if tag is None:
+        return None
+    name = (tag.kwargs.get("name") or (tag.args[0] if tag.args else "")).strip().strip("'\"")
+    return name or default
+
+
+def _spine_sequences(tree: ast.Module, import_map: ImportMap, project: Project, file: str) -> None:
+    """`@spine` functions get a sequence diagram of their whole body."""
+    from code_constraints.python.sequence import build_sequence_from_function
+
+    taken = {s.name for s in project.sequences}
+    holders: list[tuple[str, list[ast.stmt]]] = [("", tree.body)]
+    holders += [(n.name, n.body) for n in tree.body if isinstance(n, ast.ClassDef)]
+    for owner, body in holders:
+        for fn in body:
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            label = f"{owner}.{fn.name}" if owner else fn.name
+            name = _spine_name(extract_rules(fn.decorator_list, import_map), label)
+            if name is None or name in taken:
+                continue
+            seq = build_sequence_from_function(fn, name=name, root=owner or "module", file=file)
+            if seq is not None:
+                taken.add(name)
                 project.sequences.append(seq)
 
 

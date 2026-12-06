@@ -1,0 +1,11 @@
+contexts:
+  simulation: ["Game.SceneManager", "Game.SceneManager.**", "Game.InputBuffer", "Game.Snapshot"]
+  view:       ["Game.View.**"]
+  network:    { match: ["Net.**"], multiplicity: "1" }
+rules:
+  - id: no-unguarded-cross-context-writes
+    type: context-boundaries
+  - id: view-reads-not-held
+    type: context-boundaries
+    forbid_overlays: [held_read]
+    contexts: [view]

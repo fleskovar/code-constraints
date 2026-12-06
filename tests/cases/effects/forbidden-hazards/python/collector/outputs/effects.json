@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "overwritten_effect:self:count",
+    "element": "game.Planner.plan",
+    "rule": "planner-is-safe"
+  },
+  {
+    "detail": "retained_escape:AuditSystem",
+    "element": "game.Planner.plan",
+    "rule": "planner-is-safe"
+  },
+  {
+    "detail": "wide_handle:self",
+    "element": "game.Planner.plan",
+    "rule": "planner-is-safe"
+  }
+]

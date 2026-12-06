@@ -9,7 +9,8 @@ language. The whole contract is on disk:
                             written down so they are not ambient)
             src/            the source tree under test  (required)
             baseline/       the "agreed" source tree    (optional)
-            rules.yaml      .cdec/rules.yaml body       (Engine A only)
+            rules.yaml      .cdec/rules.yaml body       (Engine A and effects)
+            effects.yaml    .cdec/effects.yaml body     (effects, optional)
         outputs/
             <engine>.json   the expected findings, canonicalised
         README.md           the walkthrough: why every element is there, and how
@@ -55,6 +56,8 @@ OUTPUT_FILE = {
     "enforce": "findings.json",
     "lock": "lock_violations.json",
     "reference": "deviations.json",
+    "effects": "effects.json",
+    "architecture": "architecture.json",
 }
 
 
@@ -145,6 +148,10 @@ def run_case(case: Case) -> list[dict[str, Any]]:
         return _run_enforce(case)
     if engine == "lock":
         return _run_lock(case)
+    if engine == "effects":
+        return _run_effects(case)
+    if engine == "architecture":
+        return _run_architecture(case)
     return _run_reference(case)
 
 
@@ -188,13 +195,77 @@ def _run_check(case: Case) -> list[dict[str, Any]]:
 
 
 def _run_enforce(case: Case) -> list[dict[str, Any]]:
-    """Engine B — `cdec enforce`. Bodies only; no baseline, ever."""
+    """Engine B — `cdec enforce`. Bodies only; no baseline, ever.
+
+    `analysis:` in case.yaml picks the analyzer (`heuristic`, the default, or
+    `effects`); an `inputs/effects.yaml` feeds the effects analysis library
+    rules beyond the starter packs."""
     from code_constraints.enforce.engine import enforce
 
+    analysis = str(case.manifest.get("analysis", "heuristic"))
     return sorted(
         (
             {"rule": f.rule, "element": f.qualified_name, "detail": f.detail}
-            for f in enforce(case.src, case.language)
+            for f in enforce(case.src, case.language, analysis=analysis, config_dir=case.inputs)
+        ),
+        key=lambda d: (d["rule"], d["element"], d["detail"]),
+    )
+
+
+def _run_effects(case: Case) -> list[dict[str, Any]]:
+    """The effects engine — the behavioural rule types of `cdec check` (`E-`
+    keys). `inputs/rules.yaml` holds the rules (and any `contexts:`);
+    `inputs/effects.yaml`, when present, holds the project's library rules."""
+    from code_constraints.lint.config import load_rules
+    from code_constraints.lint.engine import SourceContext, run_checks
+
+    if not (case.inputs / "rules.yaml").is_file():
+        raise CaseError(f"{case.name}: effects cases need inputs/rules.yaml")
+    project = _parse(case, case.src)
+    rules = load_rules(case.inputs).rules
+    report = run_checks(
+        project,
+        rules,
+        has_diff=False,
+        source_context=SourceContext(
+            source=case.src, language=case.language, config_dir=case.inputs
+        ),
+    )
+    if report.skipped:
+        raise CaseError(f"{case.name}: rules were skipped: {report.skipped}")
+    return sorted(
+        (
+            {"rule": v.rule_id, "element": v.qualified_name, "detail": v.signature}
+            for v in report.violations
+        ),
+        key=lambda d: (d["rule"], d["element"], d["detail"]),
+    )
+
+
+def _run_architecture(case: Case) -> list[dict[str, Any]]:
+    """The solution architecture view (spec 21): the `architecture` rule type.
+    `inputs/` plays `.cdec/`: `architecture.yaml` is the declared layer (its
+    `root:` names `inputs/src`, the repository), `architecture.json` an optional
+    pinned baseline. The language is `polyglot`: each container is analysed in
+    its own language."""
+    from code_constraints.core.model import Project
+    from code_constraints.lint.config import load_rules
+    from code_constraints.lint.engine import SourceContext, run_checks
+
+    if not (case.inputs / "rules.yaml").is_file():
+        raise CaseError(f"{case.name}: architecture cases need inputs/rules.yaml")
+    report = run_checks(
+        Project(source_language="python"),
+        load_rules(case.inputs).rules,
+        has_diff=False,
+        source_context=SourceContext(source=case.src, config_dir=case.inputs),
+    )
+    if report.skipped:
+        raise CaseError(f"{case.name}: rules were skipped: {report.skipped}")
+    return sorted(
+        (
+            {"rule": v.rule_id, "element": v.qualified_name, "detail": v.signature}
+            for v in report.violations
         ),
         key=lambda d: (d["rule"], d["element"], d["detail"]),
     )

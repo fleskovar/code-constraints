@@ -20,6 +20,8 @@ GROUPS = (
     ("change", "Change control", "What may change after the reference model was set."),
     ("shape", "Shape", "Limits on the form of a class."),
     ("source", "Code tags and locks", "Checks that read the source code, not only the model."),
+    ("behaviour", "Behaviour",
+     "What the code does: effects, ownership, escapes and interactions (Python, C# and TypeScript)."),
 )
 
 _STARTERS: list[dict[str, Any]] = [
@@ -139,6 +141,20 @@ _STARTERS: list[dict[str, Any]] = [
         },
     },
     {
+        "type": "architecture",
+        "group": "change",
+        "title": "Services talk only through declared relations",
+        "summary": "Fails when the solution architecture derived from the code (services, "
+                   "databases, topics, external systems) has a relation that "
+                   "`.cdec/architecture.yaml` does not declare, a declared one that is gone, a "
+                   "write to data another service owns, or a change against the pinned baseline.",
+        "entry": {
+            "id": "declared-architecture",
+            "type": "architecture",
+            "severity": "error",
+        },
+    },
+    {
         "type": "max-class-fanout",
         "group": "shape",
         "title": "A class may not reference too many classes",
@@ -179,11 +195,14 @@ _STARTERS: list[dict[str, Any]] = [
         "type": "tag-conformance",
         "group": "source",
         "title": "The code obeys its own tags",
-        "summary": "Reads the method bodies and checks the `@sealed`, `@immutable`, `@factory` and `@no_instantiation` tags.",
+        "summary": "Reads the method bodies and checks the `@sealed`, `@immutable`, `@factory`, "
+                   "`@no_instantiation`, `@no_side_effects`, `@pure` and `@effects` tags. "
+                   "`analysis: effects` checks them through effect inference (Python, C#).",
         "entry": {
             "id": "tags-must-be-honoured",
             "type": "tag-conformance",
             "severity": "error",
+            "analysis": "effects",
         },
     },
     {
@@ -210,6 +229,175 @@ _STARTERS: list[dict[str, Any]] = [
             "id": "frozen-implementations",
             "type": "implementation-locks",
             "severity": "error",
+        },
+    },
+    {
+        "type": "forbidden-effects",
+        "group": "behaviour",
+        "title": "A layer must not do I/O",
+        "summary": "Fails when a selected function reads or writes a resource, emits a message, "
+                   "or reads a clock or randomness, directly or through any callee.",
+        "entry": {
+            "id": "domain-is-pure",
+            "type": "forbidden-effects",
+            "severity": "error",
+            "in": ["myapp.domain.**"],
+            "effects": ["R", "W", "E", "N"],
+            "message": "Domain code must not touch I/O, queues, clocks or randomness.\n",
+        },
+    },
+    {
+        "type": "effect-signature-lock",
+        "group": "behaviour",
+        "title": "Freeze what a function does, not how",
+        "summary": "Records the lanes a function touches and the kind of each effect; "
+                   "refactors pass, a new write, emit or clock read fails. Changes are "
+                   "accepted with `--automatic-exceptions effects --force`.",
+        "entry": {
+            "id": "checkout-behaviour",
+            "type": "effect-signature-lock",
+            "severity": "error",
+            "targets": ["myapp.checkout.Checkout.place"],
+        },
+    },
+    {
+        "type": "spine-lock",
+        "group": "behaviour",
+        "title": "Freeze the order of a main loop or a handler",
+        "summary": "Every function tagged `@spine(locked=True)` keeps its recorded spine: "
+                   "a step added, removed or moved, or a step's effects changed, fails. "
+                   "Record with `--automatic-exceptions spines`; accept a change with "
+                   "`--automatic-exceptions spines --target <function> --force`.",
+        "entry": {
+            "id": "locked-spines",
+            "type": "spine-lock",
+            "severity": "error",
+        },
+    },
+    {
+        "type": "writers-only",
+        "group": "behaviour",
+        "title": "Only the owner writes this state",
+        "summary": "Names the functions or classes allowed to write a lane; any other "
+                   "direct writer anywhere in the codebase fails.",
+        "entry": {
+            "id": "orders-single-writer",
+            "type": "writers-only",
+            "severity": "error",
+            "lane": "myapp.orders.OrderBook.orders",
+            "allow": ["myapp.orders.OrderBook"],
+        },
+    },
+    {
+        "type": "no-retained-escape",
+        "group": "behaviour",
+        "title": "Don't keep handles you were lent",
+        "summary": "A handle of the listed types must not outlive the call that received "
+                   "it: no storing it in a field, a queue or another thread.",
+        "entry": {
+            "id": "planner-not-retained",
+            "type": "no-retained-escape",
+            "severity": "error",
+            "of": ["myapp.game.Planner"],
+            "escape": ["retained", "published"],
+        },
+    },
+    {
+        "type": "forbidden-interactions",
+        "group": "behaviour",
+        "title": "The UI reads the domain, never writes it",
+        "summary": "Fails on an edge of the listed kinds between two groups of components, "
+                   "whether the write is direct or through a handle it was given.",
+        "entry": {
+            "id": "ui-reads-domain-only",
+            "type": "forbidden-interactions",
+            "severity": "error",
+            "from": ["myapp.ui.**"],
+            "to": ["myapp.domain.**"],
+            "kinds": ["W", "M"],
+        },
+    },
+    {
+        "type": "max-writers",
+        "group": "behaviour",
+        "title": "Few writers per piece of state",
+        "summary": "A lane may be written by at most this many components.",
+        "entry": {
+            "id": "state-has-few-writers",
+            "type": "max-writers",
+            "severity": "warning",
+            "lane": "myapp.**",
+            "max": 2,
+        },
+    },
+    {
+        "type": "context-boundaries",
+        "group": "behaviour",
+        "title": "No unguarded writes across threads",
+        "summary": "Fails when a component in one execution context (`contexts:`) writes "
+                   "state owned by another and nothing guards the lane.",
+        "entry": {
+            "id": "no-unguarded-cross-context-writes",
+            "type": "context-boundaries",
+            "severity": "error",
+            "forbid_overlays": ["unguarded_write"],
+        },
+    },
+    {
+        "type": "forbidden-hazards",
+        "group": "behaviour",
+        "title": "No stale reads across awaits",
+        "summary": "Fails when a function's execution spine shows a listed hazard: a value "
+                   "held across a suspension while others can write it, a lost update, "
+                   "a dual write, a retained handle.",
+        "entry": {
+            "id": "no-stale-reads",
+            "type": "forbidden-hazards",
+            "severity": "error",
+            "in": ["myapp.**"],
+            "hazards": ["held_value", "exposure"],
+        },
+    },
+    {
+        "type": "trace-agreement",
+        "group": "behaviour",
+        "title": "What runs is what the analysis predicts",
+        "summary": "Fails when an OpenTelemetry trace (OTLP/JSON in `.cdec/traces/`) shows an "
+                   "effect the static analysis does not predict, or a span in analysed code "
+                   "that no step accounts for: a rule in `.cdec/effects.yaml` is missing or "
+                   "wrong.",
+        "entry": {
+            "id": "traces-agree",
+            "type": "trace-agreement",
+            "severity": "error",
+            "traces": [".cdec/traces"],
+        },
+    },
+    {
+        "type": "require-guard",
+        "group": "behaviour",
+        "title": "Writes happen inside a transaction",
+        "summary": "Every write to the lane must sit inside a guard of it (a lock, a "
+                   "transaction), optionally of a given kind and strength.",
+        "entry": {
+            "id": "db-writes-in-transaction",
+            "type": "require-guard",
+            "severity": "error",
+            "lane": "db",
+            "guard": "transaction",
+        },
+    },
+    {
+        "type": "max-spine-steps",
+        "group": "behaviour",
+        "title": "Keep handlers readable",
+        "summary": "A function's execution spine has at most this many steps.",
+        "entry": {
+            "id": "short-handlers",
+            "type": "max-spine-steps",
+            "severity": "warning",
+            "in": ["myapp.handlers.**"],
+            "max": 20,
         },
     },
 ]

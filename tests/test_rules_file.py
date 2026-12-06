@@ -132,7 +132,7 @@ def test_refuses_to_write_a_section_it_does_not_own(rules_file):
     """A typo must not let the writer clobber the hand-written `rules:` list."""
     with pytest.raises(RulesFileError, match="non-managed"):
         write_sections(rules_file, {"rules": []})
-    assert MANAGED_KEYS == ("exceptions", "locks")
+    assert MANAGED_KEYS == ("exceptions", "locks", "effect_locks", "spine_locks")
 
 
 def test_invalid_yaml_is_reported_against_the_file(tmp_path):

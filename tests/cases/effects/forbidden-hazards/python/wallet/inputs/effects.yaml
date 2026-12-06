@@ -1,0 +1,10 @@
+python:
+  shop.infra.db.Pool.fetchval: {sql: true, lane: db, lane_kind: resource}
+  shop.infra.db.Pool.execute:  {sql: true, lane: db, lane_kind: resource}
+  shop.infra.db.Pool.transaction: {guard: transaction, lane: db}
+  shop.infra.db.EventBus.publish: {effects: [E], lane: bus, lane_kind: queue}
+resources:
+  db: {shared: true, guarantee: READ COMMITTED}
+multiplicity:
+  shop.handlers.WalletService.debit: N
+  shop.handlers.WalletServiceFixed.debit: N

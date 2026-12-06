@@ -1,0 +1,5 @@
+rules:
+  - id: db-writes-in-transaction
+    type: require-guard
+    lane: db
+    guard: transaction

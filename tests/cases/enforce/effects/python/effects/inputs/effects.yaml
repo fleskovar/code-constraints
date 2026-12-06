@@ -1,0 +1,6 @@
+# Project library rules, keyed by language. `orders.Bus.publish` is the
+# project's own stub client: a rule on a project function replaces its body.
+python:
+  orders.Bus.publish:
+    effects: [E]
+    lane: "topic:{arg0}"

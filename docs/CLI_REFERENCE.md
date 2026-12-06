@@ -34,11 +34,14 @@ configuration, and a passing *and* failing example — see the
    - [The reference model](#25-the-reference-model-cdec-reference)
    - [Web viewer & the design loop](#26-web-viewer)
    - [The project history](#27-the-project-history-cdec-history)
+   - [The behaviour model](#29-the-behaviour-model-cdec-esd-cdec-effects) — execution spine diagrams, effect queries and traces
+   - [The solution architecture](#210-the-solution-architecture-cdec-architecture) — containers, stores, topics and their relations
 3. [`.cdec/rules.yaml`](#3-cdecrulesyaml)
    - [Settings](#31-settings)
    - [`rules:`](#32-rules)
    - [`exceptions:`](#33-exceptions)
    - [`locks:`](#34-locks)
+   - [`effect_locks:` and `effects.yaml`](#34b-effect_locks-and-effectsyaml)
    - [`reference.xmi`](#35-referencexmi)
    - [`history/`](#36-history)
    - [`.gitignore` & `cache/`](#37-gitignore--cache)
@@ -347,8 +350,8 @@ cdec check [--config .cdec] [--source DIR] [--lang L] [--rules-file NAME] \
 | `--json-out` | from `rules.yaml` | Also write a JSON report to a file. |
 | `--log-out` | from `rules.yaml` | Tee the human report to a file. That file is directly patchable — see [§2.4](#24-accepting-known-violations-cdec-exceptions). |
 | `--automatic-exceptions` | — | Accept the current state instead of failing on it. See below. Repeatable, or comma-separated. Short form `-A`. |
-| `--force` | off | With `--automatic-exceptions locks`, also re-baseline **changed** implementations and prune released entries. The privileged operation. |
-| `--target` | every lock | With `--automatic-exceptions locks`, limit the operation to the locked elements that match these qualified-name globs. Repeatable, or comma-separated. Use it with `--force`, so that one approval accepts one change. |
+| `--force` | off | With `--automatic-exceptions locks`, also re-baseline **changed** implementations and prune released entries; with `--automatic-exceptions effects`, accept **changed** effect signatures and drop missing ones. The privileged operation. |
+| `--target` | every lock | With `--automatic-exceptions locks` or `effects`, limit the operation to the locked elements (or functions) that match these qualified-name globs. Repeatable, or comma-separated. Use it with `--force`, so that one approval accepts one change. |
 | `--bypass-locks` | off | Report lock violations but do not fail on them. Prints an audit banner and sets `summary.bypassed`. |
 | `--bypass-reason` | `""` | Why locks are being bypassed. Recorded in the output and the JSON report. |
 
@@ -402,10 +405,12 @@ possible. Each value accepts a different kind of "yes, this is fine":
 |---|---|
 | `rules` | Grandfather every currently-reported violation into the `exceptions:` list. Only **new** violations of the same rule fail afterwards — the ratchet. |
 | `locks` | Record digests for elements newly tagged `@locked`. Safe for anyone to run: without `--force` it only *adds*. |
-| `reference` | Re-snapshot `.cdec/reference.xmi` from the current source. |
-| `all` | All three. |
+| `effects` | Record the effect signatures of functions selected by an `effect-signature-lock` rule into `effect_locks:`. Without `--force` it only *adds*. |
+| `spines` | Record the shape of the spines a `spine-lock` rule freezes (its `targets`, and every `@spine(locked=True)` function) into `spine_locks:`. Without `--force` it only *adds*; `--target GLOB` limits it to some functions. |
+| `reference` | Re-snapshot `.cdec/reference.xmi` from the current source, and pin `.cdec/architecture.json` when an `architecture` rule is configured. |
+| `all` | All five. |
 
-Order is fixed and matters: `reference` and `locks` settle first, then the checks re-run,
+Order is fixed and matters: `reference`, `locks`, `effects` and `spines` settle first, then the checks re-run,
 and only what is *still* reported is grandfathered. The other way round would write
 exceptions for issues the re-snapshot was about to erase.
 
@@ -445,9 +450,11 @@ and consults no baseline or diff — the question is only what the code does rig
 Available for **python, csharp, odin, lua and julia**; the other languages have no tag
 syntax and the rule reports as skipped.
 
-> `no-side-effects` is captured, visualised, diffed and drift-frozen, but its **body
-> analysis is deliberately not implemented** — the rule will not flag a side-effecting
-> method tagged `@no_side_effects`. Treat the tag as documentation plus drift protection.
+With `analysis: effects` (Python and C#), `tag-conformance` checks the tags against
+the effect summaries of the behaviour model rather than the syntactic heuristic: it
+follows calls through helpers, and it also checks `no-side-effects`, `pure` and
+`effects`. Without the option the heuristic runs and `no-side-effects` is captured and
+frozen but not checked. See [catalogue §8](RULES_CATALOGUE.md#8--behavioural-rules-the-effects-engine).
 
 **`implementation-locks`** freezes the *body* of a class or function so it cannot change
 without an explicit, reviewable re-baseline. Identity is **AST-derived, not line-based**:
@@ -759,12 +766,13 @@ views, not your code.
 | **Recent folders** | The folders that the viewer opened before, each with its saved views. |
 | **Open a model file** | A `.xmi` or `.json` model file, with no source code. A second file gives a comparison. |
 
-The viewer has five pages for an open folder:
+The viewer has these pages for an open folder:
 
 | Page | Purpose |
 |---|---|
 | **Project** | The home of the project: every diagram and model file, the proposals to review, the folder of each step, a progress bar of the journey (greenfield or brownfield), and one button for each task. For a folder with no `.cdec/` folder, it creates the project config. A folder opens on this page. |
 | **Diagrams** | The class, package, activity and sequence diagrams. **Open…** lists every model and file. **New** chooses the model. **Original** adds an earlier model, and **Original / Changes / New** switches between the two models and their differences. In **Edit** mode, **Set as goal…** writes the edited diagram to `.cdec/reference.xmi` and records a goal. |
+| **Behaviour** | What the code does, in three tabs, drawn as `cdec esd`, `cdec components` and `cdec architecture` draw it. **Spine**: every function of the behaviour model (filter by name, by "writes", by "calls something unresolved"); the execution spine of the one you pick, with pan and zoom. Click a step for its effects and their provenance, and for **Open its spine** on a call to a known function; click a lane for its type; click a hazard to mark the steps it spans. **Show … on the class diagram** opens the class on the **Diagrams** page. With trace files in `.cdec/traces/`, **Traces** lays them over the spine (`--traces`) and lists the disagreements. **Components**: the component view of a scope (`all`, `subsystem:`, `context:`, `lane:`, `neighbourhood:`); click a component for its edges, an edge for the functions and lines behind it. **Architecture**: containers, topics, data stores and external systems against `.cdec/architecture.yaml` and the baseline, with the findings; click a finding to mark its relation, a relation for its evidence. **Watched spines** (functions tagged `@spine`) come first in the Spine list, with the state of their lock. **From the class diagram**: right-click a method for *Execution spine* or *Components around it*; right-click a class for *Component diagram* (the class and its neighbours, scope `component:`), *Solution architecture* (the container that holds its file selected) or *Spines of its methods*. **Keep and compare**: above every diagram, *Save to view* adds it to a shared view of `.cdec/views/` (a new one or one that exists) with a copy of it as it is now, the commit and the time. *Compare with* picks an older version: the copy a view recorded, a snapshot, a recent commit or any git revision. The changes are marked on the drawing (green added, amber changed, red removed) and listed; *Show the older version* draws the old one with what went away. *View* lists the diagrams a view keeps; one click opens each against its copy, and *Record all again* makes the code of now the new baseline. Spine and Components need a language of the behaviour model; Architecture works for any repository. The page writes only to `.cdec/views/`, and only when you save. |
 | **Rules** | What the project demands, in three tabs. **Rules**: each entry of `rules.yaml`, with its severity, **Change…** and **Remove**. **Constraints in the code**: each constraint tag, with the class or the method that has it. **Locks**: each locked element with the state of its digest. |
 | **Checks** | `cdec check`, in two tabs. **Run cdec check**: the options of the CLI (**Fail on**, the rule files, the baseline, the bypass of the locks), the command line, the verdict and the exit code, the issues to filter and group, and the change since the run before. Each issue has **Diagram**, **Editor** (the file at the line) and **Accept…**. **Text output** is the text of the CLI; **Download JSON** is `--format json`. **Accepted issues**: the `exceptions:` list, with **Withdraw** and the removal of stale entries. |
 | **Diagrams**, the **Timeline** drawer | A drawer at the bottom of the Diagrams page. A step shows on the diagram of the page. The snapshots of `.cdec/snapshots/` are on one line, oldest first from the epoch; the newest is the code of today. Two lanes above the line mark the changes of the rules and of the locks. Each plan (a proposal) is a branch below the line, from the snapshot that it starts from to the snapshot where the code reached it. A right click on a snapshot sets the epoch, renames or deletes it. A right click on a plan locks it: the plan becomes the goal, the rule `locked-plan` makes `cdec check` fail until the code matches it, and a Stop hook in `.claude/settings.local.json` makes Claude Code run `cdec check` before it ends a turn. **Decision log** lists `.cdec/history/`. |
@@ -821,6 +829,10 @@ Each task of the CLI has a place in the viewer:
 | Lock a plan for the coding agent | **Diagrams**, Timeline drawer, right-click the plan, **Lock the plan…** | `cdec plan lock`, `cdec plan unlock` |
 | Turn the agent hook on or off | Timeline drawer or **Checks**, **Agent hook** | `cdec agent-hook on`, `cdec agent-hook off` |
 | Accept the code as the reference | **Accept the code as the reference** wizard | `cdec check -A reference` |
+| See what a function does: its steps, lanes, waits and hazards | **Behaviour**, **Spine** | `cdec esd FUNCTION` |
+| Lay recorded traces over a spine or the architecture | **Behaviour**, **Traces** | `cdec esd --traces`, `cdec architecture --traces`, `cdec traces` |
+| See which components read, write, call and hold which | **Behaviour**, **Components** | `cdec components --scope …` |
+| See the services, stores, topics and external systems | **Behaviour**, **Architecture** | `cdec architecture` |
 | Run the check in CI, set up a coding agent | **Run the check automatically** wizard | writes `cdec-ci.sh` / `cdec-ci.bat`; shows the CI, pre-commit, hcm and MCP texts |
 
 The wizards:
@@ -908,6 +920,196 @@ Three other commands write an entry:
 | `cdec init` | `start` |
 | `cdec reference set MODEL` | `goal` |
 | `cdec check --automatic-exceptions reference` | `checkpoint`. The model became the reference, so an open goal closes. |
+
+### 2.9 The behaviour model (`cdec esd`, `cdec effects`)
+
+Python, C# and TypeScript. These commands are read-only and use the same effect summaries as the
+behaviour rules. `SOURCE` and `--lang` default to `.cdec/rules.yaml`.
+
+```
+cdec esd FUNCTION [SOURCE] [--lang L] [--format text|json|svg] [-o FILE] [--config .cdec] [--traces FILES] [--against V]
+cdec effects of FUNCTION [SOURCE] [--direct] [--format text|json]
+cdec effects who-writes LANE_GLOB [SOURCE] [--format text|json]
+cdec effects who-holds TYPE_GLOB [SOURCE]
+cdec effects unresolved [SOURCE]
+cdec components [SOURCE] [--scope S] [--lang L] [--format text|json|svg] [-o FILE] [--config .cdec] [--against V]
+cdec spines [SOURCE] [--lang L] [--format text|json] [--against V] [--fail-on-change]
+cdec explain KEY [--diagram] [--source DIR] [--config .cdec]
+cdec traces [FILES...] [--source DIR] [--lang L] [--format text|json] [--coverage] [--config .cdec]
+```
+
+`cdec esd` draws the **execution spine diagram** of one function: its steps in program
+order (calls, awaits, yields, returns), the lanes it touches (its own state, collaborators,
+resources, queues, the scheduler that resumes it), loops, guards and branches, the windows
+in which it is suspended or a task is pending, and its effect signature. `-o x.svg` and
+`-o x.json` pick the format from the extension. The SVG is deterministic: the same code
+gives the same bytes. An unknown name suggests near matches.
+
+```
+$ cdec esd Game.EntityViewer.HitFlash
+HitFlash(): IEnumerator  ×?  (Game/EntityViewer.cs:22)
+lanes: entities [resource], material [object], unity runner [resumer]
+    s0 entry      HitFlash()
+    s1 call       TryGetEntity()  → e: Entity  [R]  — read ← entities (entities[*])
+      ┌ then of `!SceneManager.Instance.TryGetEntity(_id, out Entity e)`
+    s2 return     yield break
+      └
+    s3 call       SetFloat()  [M]  — mutate → material
+    s4 yield      WaitForSeconds(0.1f)  — emit → unity runner (suspend)
+      ≈≈ suspended (unity runner: ≥ 0.1f s scaled) ≈≈
+    s5 call       SetFloat()  [M]  — resume ← unity runner; mutate → material
+effects: entities: R (entities[*]) · material: M
+```
+
+`cdec effects of` prints a function's signature with the evidence chain of each effect
+(`place → save → Session.add`); `--direct` keeps only its own. `who-writes` lists every
+function that writes, mutates or emits on a lane. `who-holds` lists functions that keep a
+handle of a type beyond the call. `unresolved` lists the calls the analysis could not
+resolve, most frequent first: each one is a `?` somewhere, and an entry in
+`.cdec/effects.yaml` ([§3.4b](#34b-effect_locks-and-effectsyaml)) resolves it.
+
+The diagram ends with the **hazards** the spine shows. These include a value held across a
+suspension while others can write it (`held_value`), a lost update (`exposure`), a dual
+write, an unawaited task, a retained `self`, and an owner's write that overwrites a
+collaborator's. The text form also lists each owner field the function touches, with its
+role (`input`, `output`, `inout`, `scratch`) and its sequence of writes, plus the retention
+and exposure windows. The full list of hazards is in
+[RULES_CATALOGUE §8](RULES_CATALOGUE.md#hazards--what-a-spine-shows).
+
+`cdec components` draws the **component view**: which classes, lanes and resources read,
+write, mutate, emit on, call, create and hold which. Components are grouped by the
+execution context set in `contexts:` in `rules.yaml` or by `@context` tags. Each edge
+lists the functions and lines behind it, and edges that a behaviour rule cares about carry
+an overlay: `!unguarded_write`, `!held_read` or `!retained_access`. `--scope` takes one of
+`all` (the default), `subsystem:<namespace>`, `context:<name>`, `lane:<glob>`,
+`neighbourhood:<function>[:depth]` or `component:<A,B,…>[:depth]` (the classes or lanes
+named and what is within `depth` edges of them). An unknown scope exits with 2. In `--format svg`, each
+context is a column. An edge inside a column runs in its own lane to the right of the
+boxes. An edge between columns is a curve. The **Behaviour** page of `cdec ui` shows the
+same drawing.
+
+```
+$ cdec components --scope subsystem:Game
+components (subsystem:Game): 12 components, 12 edges
+  Game.SceneManager → Game.SceneManager._inputs  R,W  [simulation]  (AdvanceFrame:49, AdvanceFrame:53)
+  Game.View.EntityViewer → Game.SceneManager._entities  R  [view → simulation]  !held_read  (HitFlash:15, HitFlashFixed:23)
+  Net.Receiver → Game.SceneManager._inputs  W  [network → simulation]  !unguarded_write  (OnPacket:15)
+  …
+```
+
+**Watched spines and older versions.** `cdec spines` lists the functions tagged `@spine`
+(C# `[Spine]`) with their title and constraints. `--against V` compares a diagram, or every
+watched spine, with an older version of it. `V` is one of:
+
+- `rev:<git ref>`: the code at a commit, branch or tag (`rev:main`, `rev:HEAD~3`), parsed
+  from a temporary checkout;
+- `snapshot:<id>`: the copy a snapshot recorded (every snapshot records the watched spines);
+- `view:<name>`: the copy a shared view of `.cdec/views/` recorded (see the Behaviour page);
+- a `.json` file written by `--format json`.
+
+The text output lists the steps added (`+`), removed (`-`) and changed (`~`, with their
+effects), then the lanes and hazards. With `--format json`, `esd` and `components` print
+`{doc, against, label, diff}`. `cdec spines --against rev:origin/main --fail-on-change`
+exits with 1 when a watched spine changed, so a pull request shows how its main loops
+changed.
+
+```
+$ cdec spines --against rev:HEAD
+game.Game.tick  "Game loop"  allow=['self'] locked
+  against git HEAD: steps: 1 added
+  + call: draw()  M self(renderer.frames)
+1 watched spine(s), 1 changed
+```
+
+`cdec explain KEY` prints the evidence behind one finding of `cdec check`:
+
+- its rule, location and message;
+- for `E-` keys, the call chain behind each effect;
+- for a hazard, its steps, the other writers and the fix;
+- the command that accepts the finding, or the re-baseline command when the finding is
+  not acceptable as an exception.
+
+`--diagram` appends the function's spine. A key that is not reported any more exits with 2.
+
+**Traces.** `--traces` lays OpenTelemetry traces over a spine. It takes OTLP/JSON files,
+globs or folders, relative to the current folder, and can be repeated. Steps the traces
+show are marked `◉×n`, with the number of traced invocations, and the effects they confirm
+become `observed`. A `?` is replaced by the effects observed under it. A hazard the traces
+demonstrate is shown as `[error, observed]`, with the trace that demonstrates it.
+
+`cdec traces` is the disagreement report for every function the traces touch:
+
+- `unpredicted`: an effect a resolved step does not have statically;
+- `unmatched`: a span in analysed code that no step accounts for;
+- `filled`: a `?` the traces resolve;
+- `unobserved`: an effect no trace shows (only with `--coverage`).
+
+It also lists the hazards the traces demonstrate. It exits with 1 when there is an
+`unpredicted` or `unmatched` span, and with 2 when no trace file matches. Without `FILES`,
+it reads `.cdec/traces/`. Span matching and the semantic conventions are described in
+[RULES_CATALOGUE §8](RULES_CATALOGUE.md#traces--observed-vs-possible).
+
+```
+$ cdec traces .cdec/traces
+16 span(s); 2 function(s) observed; 0 span(s) outside the analysed code
+  shop.handlers.WalletQueries.balance  ◉×1
+  shop.handlers.WalletService.debit  ◉×2
+
+hazards the traces demonstrate:
+  [error] shop.handlers.WalletService.debit: exposure: Lost update on db (wallets): … Observed: …
+
+disagreements:
+  [unpredicted] shop.handlers.WalletQueries.balance (shop/handlers/wallet.py:32): `get_or_load()` at s1 writes cache in trace c3c3c3c3, which its static effects do not include: …
+  [filled] shop.handlers.WalletService.debit (shop/handlers/wallet.py:23): `record()` at s5 is `?` statically; traces show it writes db (audit_log) in plugins.audit.SqlAudit.record. …
+```
+
+### 2.10 The solution architecture (`cdec architecture`)
+
+Read-only, except for `--derive` and `--pin`. The view and the rule are described in
+[RULES_CATALOGUE §9](RULES_CATALOGUE.md#9--solution-architecture).
+
+```
+cdec architecture [ROOT] [--format text|json|svg] [-o FILE] [--config .cdec]
+cdec architecture --derive [--force]     # write a first .cdec/architecture.yaml
+cdec architecture --pin                  # pin the view as .cdec/architecture.json
+cdec architecture --traces FILES         # mark the relations that ran
+```
+
+The command draws **containers** (services, apps, jobs), **data stores**, **topics** and
+**external systems**, and the relations between them. They are derived from:
+
+- entry points (`.csproj`, `package.json`, FastAPI/Flask/Django apps);
+- compose, Kubernetes, Helm and Terraform files;
+- each container's effects, analysed in its own language with `.cdec/effects.yaml`.
+
+`ROOT` defaults to `root:` in `.cdec/architecture.yaml`, and otherwise to the folder that
+holds `.cdec/`. Each relation says whether it is **declared**, **derived** or both. A
+relation that is only derived is `undeclared`; one that is only declared is `stale`. The
+text form ends with the **unresolved** effects (a URL built at run time, a lane with two
+candidate stores) and the findings against the declared layer and the baseline. `-o x.svg`
+and `-o x.json` pick the format from the extension, and the SVG is deterministic.
+
+```
+$ cdec architecture
+…
+relations:
+  relation                           style  kinds  declared  derived  finding
+  orders → kafka (orders)            async  E      yes       yes      dual_write@app.OrderService.place
+  payments → postgres (orders)       data   W      no        yes      undeclared
+  notifications → kafka (payments)   async  R      yes       no       stale
+…
+```
+
+`--traces` matches spans to containers by `service.name`. A relation that ran is marked
+`observed`, and a relation of a traced container that no span shows is marked `observed: no`.
+An unresolved URL is filled when a span sits at its code location. A relation that ran but
+that no code derives is reported as `unpredicted`. A declared relation that ran is not stale,
+even when no code derives it.
+
+`--derive` declares every derived relation, so the next change shows as a finding. It
+refuses to overwrite an existing file without `--force`. The `architecture` rule type
+turns the findings into `cdec check` issues with `R-` keys. `cdec check
+--automatic-exceptions reference` re-pins the baseline along with `reference.xmi`.
 
 ### 2.8 The Timeline (`cdec snapshot`, `cdec timeline`, `cdec plan`)
 
@@ -1130,6 +1332,61 @@ upgrading the tool never looks like tampering.
 This is the section to put behind a CODEOWNERS entry — see the privilege boundary in
 [§2.3](#the-source-reading-rules).
 
+### 3.4b `effect_locks:` and `effects.yaml`
+
+`effect_locks:` is the ledger of the `effect-signature-lock` rule, written by
+`cdec check --automatic-exceptions effects`. The signature is kept in the readable form,
+so that a re-baseline is a diff a reviewer can read:
+
+```yaml
+effect_locks:
+- target: shop.Checkout.place
+  signature: 'bus: E · db: W'
+  digest: 4c1e…
+```
+
+Kinds are `R` read, `W` write, `M` mutate, `E` emit, `N` nondeterminism (clock,
+randomness) and `?` an unresolved call. Put this section behind CODEOWNERS with `locks:`.
+
+`spine_locks:` is the ledger of the `spine-lock` rule, written by
+`cdec check --automatic-exceptions spines`. Each watched spine is kept as its steps, one
+readable line each, with no line numbers, so the review of a re-baseline is the list of
+steps that changed:
+
+```yaml
+spine_locks:
+- target: game.Game.tick
+  steps:
+  - 'entry: tick(dt)'
+  - 'call: step()  M self(world.entities)'
+  - 'call: draw()  M self(renderer.frames)'
+  hazards: []
+  digest: 9b2e…
+```
+
+`.cdec/effects.yaml` (optional) says what library calls do, keyed by language. Entries in
+the file win over the starter packs:
+
+```yaml
+packs: [sqlalchemy, unity]       # extra starter packs; the standard library is on by default
+python:
+  orders.Bus.publish: {effects: [E], lane: "topic:{arg0}", lane_kind: queue}
+  shop.Db.transaction: {guard: transaction, lane: db}
+csharp:
+  Game.SceneManager.TryGetEntity: {effects: [R], lane: entities, target: "entities[{arg0}]"}
+resources:                       # read by the hazard analysis and the component view
+  db:       {shared: true, guarantee: READ COMMITTED}
+  entities: {shared: true, guarantee: none, writers: [Net.Receiver.OnPacket]}
+multiplicity:                    # functions that run as many concurrent instances
+  shop.handlers.WalletService.debit: N
+```
+
+`guarantee` decides whether a read-then-write can lose an update: `serializable`,
+`repeatable read`, `snapshot` and `single-writer` prevent it, and `none` and
+`read committed` do not. `writers` names writers that are not in the source.
+
+The summaries are cached in `.cdec/cache/`; set `CDEC_BEHAVIOUR_CACHE=0` to disable it.
+
 ### 3.5 `reference.xmi`
 
 The committed model snapshot of the architecture. It is the baseline for:
@@ -1147,6 +1404,10 @@ cdec reference set target.json                 # declare what it SHOULD BECOME
 
 Commit the regenerated file in the same pull request that makes the architectural change,
 so reviewers see the model delta in the diff.
+
+`architecture.yaml` and `architecture.json` are the declared layer and the pinned baseline
+of the solution architecture ([§2.10](#210-the-solution-architecture-cdec-architecture)).
+Commit both; `--automatic-exceptions reference` rewrites the second.
 
 ### 3.6 `history/`
 
@@ -1189,7 +1450,9 @@ in `.cdec/` should be committed.
 > [Rules & constraints catalogue §2](RULES_CATALOGUE.md#2--source-level-constraint-tags).
 
 Tags are applied in source as **Python decorators** (imported from the `cdec_rules`
-shim) or **C# attributes** (`using CodeConstraints.Rules;`). They are captured on the model,
+shim), **C# attributes** (`using CodeConstraints.Rules;`) or **TypeScript decorators**
+(imported from the `cdec-rules.ts` shim; a free function takes a `//@cdec spine(...)`
+comment on the line above it). They are captured on the model,
 round-trip through XMI, render as badges in the web viewer, participate in the diff, and
 are enforced. A tag is only recognised when imported from the shim namespace, so
 unrelated decorators never false-match.
@@ -1206,7 +1469,10 @@ bundled Claude agents/skill) into your project root. It reads the language from
 | `factory` | `@factory` / `[Factory]` | class, method | `tag-conformance` (body) | The designated constructor of the types in `creates`; construction elsewhere is forbidden. |
 | `immutable` | `@immutable` / `[Immutable]` | class | `tag-conformance` (body) | Fields may not be reassigned after construction. |
 | `sealed` | `@sealed` / `[Sealed]` | class | `tag-conformance` (structural) | May not be subclassed (composition over inheritance). |
-| `no-side-effects` | `@no_side_effects` / `[NoSideEffects]` | method | `frozen-rules` only | Must be side-effect-free. Body analysis is deferred; the tag is still captured, visualised, and frozen. |
+| `no-side-effects` | `@no_side_effects` / `[NoSideEffects]` | method | `tag-conformance` with `analysis: effects` (Python, C#); otherwise `frozen-rules` only | No write, mutation of non-local state, or emit, directly or through a callee. Reads and nondeterminism are allowed. |
+| `pure` | `@pure` / `[Pure]` | method, function | `tag-conformance` with `analysis: effects` | No effect at all, including reads and nondeterminism; an unresolved call fails it. |
+| `effects` | `@effects(reads=…, writes=…, emits=…)` / `[Effects(...)]` | method, function | `tag-conformance` with `analysis: effects` | The declared lanes are an upper bound on what the function touches. |
+| `spine` | `@spine(name=…, allow=…, forbid=…, locked=…)` / `[Spine(...)]` | method, function | `tag-conformance` (`allow`, `forbid`); `spine-lock` (`locked`) | A watched function, such as a game loop or a request handler. It gets a UML sequence (Python, C#), is listed first on the Behaviour page and by `cdec spines`, and is recorded in every snapshot. `allow` bounds the lanes it touches, `forbid` names hazards it must not show. |
 | `layer` | `@layer("name")` / `[Layer("name")]` | class | `layer-dependencies` | Assigns the class to an architectural layer for dependency-direction checks. |
 | `locked` | `@locked` / `[Locked]` | class, method, function | `implementation-locks` | The implementation is frozen: any semantic change to the body fails CI until re-baselined. Optional `reason` / `owner` are recorded in the ledger and echoed in violations. |
 
@@ -1266,6 +1532,26 @@ model, and are the three that used to be separate commands. See
 | `implementation-locks` | `targets`, `include_docstrings` | A frozen body changed, was deleted, lost its tag, or was never baselined. **Not acceptable as an exception.** |
 | `reference-architecture` | `reference`, `categories` | The code deviates structurally from the reference model in any way. |
 | `abstraction-candidates` | `threshold`, `min_tokens`, `verdicts`, `units` | Two functions, methods or classes are candidates for one shared abstraction. The key names the pair. |
+
+**Behaviour rules** (Python, C# and TypeScript; default `scope: snapshot`) — these read the effect
+summaries of the behaviour model ([§2.9](#29-the-behaviour-model-cdec-esd-cdec-effects)).
+Their keys start with `E-`.
+
+| `type` | Key options | Fires when… |
+|--------|-------------|-------------|
+| `forbidden-effects` | `in`, `effects`, `allow`, `allow_self`, `transitive`, `unknown` | A selected function has an effect of a forbidden kind, directly or through a callee, on a lane not listed in `allow`. |
+| `effect-signature-lock` | `targets` | A target's effect signature differs from the one recorded in `effect_locks:` (a new write, emit, clock read or unresolved call), or none is recorded. Refactors that keep the effects pass. **Not acceptable as an exception.** |
+| `spine-lock` | `targets` (optional) | The shape of a watched spine (its steps and their effects, its lanes and hazards, in order) differs from the one recorded in `spine_locks:`, or none is recorded. Every `@spine(locked=True)` function is a target. Moving code passes; a new, removed or reordered step fails. **Not acceptable as an exception.** |
+| `forbidden-hazards` | `in`, `hazards`, `traces`, `evidence` | A selected function's execution spine shows a listed hazard (`held_value`, `exposure`, `dual_write`, …). |
+| `require-guard` | `lane`, `guard`, `strength`, `in` | A write to the lane is outside a guard of it (lock, transaction), or of the wrong kind or strength. |
+| `max-spine-steps` | `in`, `max` | A selected function's spine has more than `max` steps. |
+| `forbidden-interactions` | `from`, `to`, `kinds` | A component in `from` reads, writes, calls, creates or holds one in `to` with a listed kind, directly or through a call. |
+| `max-writers` | `lane`, `max` | A lane is written by more than `max` distinct components. |
+| `context-boundaries` | `forbid_overlays`, `contexts` | A component-view edge carries a listed overlay (default `unguarded_write`: a write across execution contexts into a lane nothing guards). |
+| `writers-only` | `lane`, `allow`, `kinds` | A function or class not in `allow` writes the lane directly. |
+| `no-retained-escape` | `of`, `escape` | A handle of a listed type outlives the call that received it (stored in a field, published to a queue). |
+| `trace-agreement` | `traces`, `checks`, `in` | An OpenTelemetry trace shows an effect the static analysis does not predict (`unpredicted`), or a span in analysed code that no step accounts for (`unmatched`). `filled` and `unobserved` are opt-in. |
+| `architecture` | `hazards`, `checks`, `baseline`, `traces` | The derived solution architecture disagrees with `.cdec/architecture.yaml` (an undeclared, stale or wrongly-typed relation, a write to data another container owns, a listed hazard on a relation) or with the pinned `architecture.json`. Keys are `R-`. |
 
 Every rule also accepts the common fields `id`, `type`, `severity`, `scope`, `message`,
 and `ignore` (§3.2). See the comment block at the top of the generated `rules.yaml` for

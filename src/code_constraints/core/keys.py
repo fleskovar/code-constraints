@@ -29,6 +29,7 @@ what keeps a waiver written before the CLI was unified still valid after it:
     F-  source-tag conformance          (Engine B — implementation obeys its tags)
     L-  implementation locks            (Engine C — frozen body changed)
     R-  reference-architecture gate     (structural deviation from reference.xmi)
+    E-  effects engine                  (what code does: effects, escapes, interactions)
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ ENGINE_PREFIX: dict[str, str] = {
     "enforce": "F",
     "lock": "L",
     "reference": "R",
+    "effects": "E",
 }
 PREFIX_ENGINE: dict[str, str] = {v: k for k, v in ENGINE_PREFIX.items()}
 
@@ -51,7 +53,7 @@ PREFIX_ENGINE: dict[str, str] = {v: k for k, v in ENGINE_PREFIX.items()}
 # same engine into one waiver — annoying, never unsound.
 _KEY_HEX_LEN = 8
 
-KEY_RE = re.compile(rf"\b([VFLR])-([0-9A-F]{{{_KEY_HEX_LEN}}})\b")
+KEY_RE = re.compile(rf"\b([VFLRE])-([0-9A-F]{{{_KEY_HEX_LEN}}})\b")
 
 
 class UnknownEngine(ValueError):

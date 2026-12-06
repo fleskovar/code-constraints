@@ -152,10 +152,11 @@ def test_severity_carries_through_to_the_violation(project):
 def test_a_language_without_tags_is_skipped_not_silently_passed(tmp_path):
     src = tmp_path / "src"
     src.mkdir()
-    (src / "a.ts").write_text("export class Alpha {}\n", encoding="utf-8")
+    # Svelte has no tag syntax (TypeScript has: decorators and `//@cdec`).
+    (src / "Alpha.svelte").write_text('<script lang="ts">let a = 1;</script>\n', encoding="utf-8")
     (tmp_path / ".cdec").mkdir()
     (tmp_path / ".cdec" / "rules.yaml").write_text(
-        "language: typescript\nsource: src\n\n" + TAG_RULE, encoding="utf-8"
+        "language: svelte\nsource: src\n\n" + TAG_RULE, encoding="utf-8"
     )
     report = _check(tmp_path)
     assert report.violations == []

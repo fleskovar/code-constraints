@@ -6,6 +6,14 @@ moment. One snapshot is two files:
     .cdec/snapshots/20261119-101500-3f2a9c1b.yaml   name, fingerprint, time, branch, commit
     .cdec/snapshots/20261119-101500-3f2a9c1b.xmi    the model
 
+and, when the project watches behaviour diagrams (`@spine` functions, the
+diagrams of the shared views), a third:
+
+    .cdec/snapshots/20261119-101500-3f2a9c1b.diagrams.json   those diagrams then
+
+so a main loop can be compared from one step of the Timeline to the next
+(`code_constraints.diagrams`).
+
 The fingerprint is a hash of the model structure. Source locations, the canvas
 layout and the provenance are not part of it, so a blank line in a file does
 not make a new snapshot. A snapshot with the fingerprint of the newest one is
@@ -61,6 +69,8 @@ class Snapshot:
     # that did not record them.
     rules: list[dict[str, str]] | None = None
     locks: dict[str, str] | None = None
+    # A hash of the watched behaviour diagrams ("" when none were recorded).
+    diagrams: str = ""
 
 
 def governance(config_dir: Path) -> tuple[list[dict[str, str]], dict[str, str]]:
@@ -126,10 +136,15 @@ def take(config_dir: Path, model: Project, name: str = "") -> tuple[Snapshot, bo
     stamp_snapshot(model)
     fp = fingerprint(model)
     rules, locks = governance(config_dir)
+    recorded = _watched_diagrams(config_dir, model)
+    from code_constraints.diagrams import diagrams_digest
+
+    digest = diagrams_digest(recorded)
     # Only the newest snapshot counts: after a roll-back of the code, the old
     # model is a new step on the line.
     same = next(iter(listing(config_dir)), None)
-    if same is not None and (same.fingerprint, same.rules, same.locks) == (fp, rules, locks):
+    if same is not None and (same.fingerprint, same.rules, same.locks, same.diagrams) == (
+            fp, rules, locks, digest):
         return same, False
     now = datetime.now(UTC).replace(microsecond=0)
     # The time is the sort key, so two snapshots never share one second.
@@ -150,12 +165,29 @@ def take(config_dir: Path, model: Project, name: str = "") -> tuple[Snapshot, bo
         packages=sum(1 for _ in _walk_packages(model.packages)),
         rules=rules,
         locks=locks,
+        diagrams=digest,
     )
     snap.name = name.strip() or _default_name(snap)
     folder(config_dir).mkdir(parents=True, exist_ok=True)
     write_project(model, model_path(config_dir, snap.id))
+    if recorded:
+        from code_constraints.diagrams import snapshot_path
+
+        snapshot_path(config_dir, snap.id).write_text(
+            json.dumps(recorded, ensure_ascii=False, sort_keys=True), encoding="utf-8")
     _save(config_dir, snap)
     return snap, True
+
+
+def _watched_diagrams(config_dir: Path, model: Project) -> dict[str, dict[str, Any]] | None:
+    """The watched behaviour diagrams of the code of the model. A failure
+    there never stops a snapshot: the model is what a snapshot is for."""
+    from code_constraints.diagrams import record_for_snapshot
+
+    try:
+        return record_for_snapshot(config_dir, model)
+    except Exception:  # noqa: BLE001 - see above
+        return None
 
 
 def rename(config_dir: Path, snapshot_id: str, name: str) -> Snapshot:
@@ -192,6 +224,7 @@ def delete(config_dir: Path, snapshot_id: str) -> None:
     if find(config_dir, snapshot_id) is None:
         raise KeyError(snapshot_id)
     model_path(config_dir, snapshot_id).unlink(missing_ok=True)
+    (folder(config_dir) / f"{snapshot_id}.diagrams.json").unlink(missing_ok=True)
     (folder(config_dir) / f"{snapshot_id}.yaml").unlink(missing_ok=True)
 
 

@@ -38,6 +38,29 @@ def build_sequence_from_tag(
     )
 
 
+def build_sequence_from_method(
+    node: Node, source: bytes, *, name: str, root: str, file: str
+) -> Sequence | None:
+    """The sequence of a whole method: the `[Spine]` tag draws one for the
+    method it marks, as a `<uml-sequence>` region would for its lines."""
+    body = node.child_by_field_name("body")
+    if body is None or body.type != "block":
+        return None
+    stmts = [c for c in body.named_children if c.type != "comment"]
+    if not stmts:
+        return None
+    state = _State(root=root, source=source)
+    _emit_messages(stmts, [], state)
+    return Sequence(
+        name=name,
+        lifelines=list(state.lifelines.values()),
+        messages=state.messages,
+        fragments=state.fragments,
+        location=SourceLocation(file=file, start_line=node.start_point[0] + 1,
+                                end_line=node.end_point[0] + 1),
+    )
+
+
 class _State:
     def __init__(self, root: str, source: bytes) -> None:
         self.root = root

@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "unguarded_write:Net.Receiver->Game.SceneManager._inputs",
+    "element": "Net.Receiver",
+    "rule": "no-unguarded-cross-context-writes"
+  },
+  {
+    "detail": "held_read:Game.View.EntityViewer->Game.SceneManager._entities",
+    "element": "Game.View.EntityViewer",
+    "rule": "view-reads-not-held"
+  }
+]

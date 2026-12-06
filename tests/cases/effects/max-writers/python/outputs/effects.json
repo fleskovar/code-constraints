@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "writers:2",
+    "element": "game.Planner.commands",
+    "rule": "planner-state-single-writer"
+  },
+  {
+    "detail": "writers:2",
+    "element": "game.Planner.count",
+    "rule": "planner-state-single-writer"
+  }
+]

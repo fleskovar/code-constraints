@@ -388,6 +388,8 @@ export interface ProjectDraft {
 export interface ServerViewListing {
   name: string;
   filename: string;
+  /** How many behaviour diagrams the view keeps. */
+  diagrams?: number;
 }
 
 export interface ServerView {
@@ -397,6 +399,8 @@ export interface ServerView {
   visible: string[];
   /** Optional canvas positions keyed by qualified class name. */
   positions?: Record<string, { x: number; y: number }>;
+  /** Behaviour diagrams of the view, each with its recorded copy (kept as is). */
+  diagrams?: unknown[];
 }
 
 // ---------- workspace: recent paths and auto-saved views (.cdec_cache) ----------
@@ -451,6 +455,258 @@ export interface RecentPath {
 
 /** An Error for a failed response. FastAPI puts the reason in a JSON
  *  `detail` field; show that text rather than the raw JSON body. */
+// ---------- behaviour views (the Behaviour page) ----------
+
+/** One function of the behaviour model, for the function list. */
+export interface BehaviourFunction {
+  qn: string;
+  name: string;
+  /** The class it belongs to, or "" for a module function. */
+  owner: string;
+  file: string;
+  line: number;
+  flavor: string;
+  /** The effect signature as one line, e.g. `db: RW (wallets) · bus: E`. */
+  effects: string;
+  writes: boolean;
+  unknown: boolean;
+}
+
+export interface BehaviourIndex {
+  language: string;
+  source: string;
+  functions: BehaviourFunction[];
+  unresolved: number;
+  /** `.cdec/traces/` holds trace files. */
+  traces: boolean;
+  /** `.cdec/architecture.yaml` exists. */
+  architecture: boolean;
+  /** The functions tagged `@spine`: watched, listed first. */
+  spines: BehaviourSpine[];
+}
+
+/** A function tagged `@spine` (C# `[Spine]`). `lock`: the state of its shape
+ *  when it is locked; "unchecked" when rules.yaml has no `spine-lock` rule. */
+export interface BehaviourSpine {
+  qn: string;
+  name: string;
+  owner: string;
+  file: string;
+  line: number;
+  allow: string[];
+  forbid: string[];
+  locked: boolean;
+  lock: "" | "recorded" | "changed" | "unrecorded" | "unchecked";
+}
+
+export type DiagramKind = "spine" | "components" | "architecture";
+
+export type DiagramDiffStatus = "same" | "added" | "removed" | "changed";
+
+export interface DiffStep {
+  status: DiagramDiffStatus;
+  old?: { id: string; kind: string; label: string; effects: string[] };
+  new?: { id: string; kind: string; label: string; effects: string[] };
+  effectsAdded?: string[];
+  effectsRemoved?: string[];
+}
+
+export interface DiffSets {
+  added: string[];
+  removed: string[];
+}
+
+/** What changed from an older version of a diagram to now. */
+export interface DiagramDiff {
+  kind: DiagramKind;
+  summary: string;
+  same: boolean;
+  existed: { old: boolean; new: boolean };
+  // spine
+  steps?: DiffStep[];
+  lanes?: DiffSets;
+  hazards?: DiffSets;
+  signature?: DiffSets;
+  // components
+  components?: DiffSets;
+  edges?: { status: DiagramDiffStatus; from: string; to: string; kinds: string[]; kindsAdded?: string[]; kindsRemoved?: string[] }[];
+  // architecture
+  containers?: DiffSets;
+  relations?: {
+    status: DiagramDiffStatus;
+    from: string;
+    to: string;
+    via: string;
+    kinds: string[];
+    kindsAdded?: string[];
+    kindsRemoved?: string[];
+  }[];
+}
+
+export interface CompareView {
+  against: string;
+  label: string;
+  diff: DiagramDiff;
+  /** The older document and its drawing; null when the diagram did not exist then. */
+  old: { doc: unknown; svg: string } | null;
+}
+
+export interface ViewDiagram {
+  kind: DiagramKind;
+  target: string;
+  title: string;
+  recorded: { at?: string; commit?: string; branch?: string; dirty?: boolean };
+}
+
+export interface ViewSummary {
+  filename: string;
+  name: string;
+  classes: number;
+  diagrams: ViewDiagram[];
+}
+
+export interface BehaviourVersions {
+  snapshots: { id: string; name: string; created: string; commit: string; diagrams: boolean }[];
+  views: ViewSummary[];
+  commits: { ref: string; summary: string; date: string }[];
+}
+
+export type Provenance = "static" | "observed" | "annotated" | "overlay";
+
+export interface EsdEffect {
+  kind: string;
+  lane: string;
+  target?: string;
+  provenance: Provenance;
+  predicted?: boolean;
+}
+
+export interface EsdMessage {
+  kind: string;
+  lane: string;
+  label: string;
+  provenance: Provenance;
+  via?: string;
+}
+
+export interface EsdStep {
+  id: string;
+  kind: string;
+  label: string;
+  loc: { file: string; line: number };
+  effects: EsdEffect[];
+  messages: EsdMessage[];
+  callee?: { symbol: string; provenance?: Provenance; known?: boolean };
+  resumeCondition?: string;
+  observed?: { count: number };
+}
+
+export interface EsdHazard {
+  id: string;
+  kind: string;
+  severity: string;
+  message: string;
+  evidence: Provenance;
+  from?: string;
+  to?: string;
+  lane?: string;
+  fix?: string;
+}
+
+export interface EsdLane {
+  id: string;
+  label: string;
+  kind: string;
+  provenance: Provenance;
+  type?: { display: string; symbol?: string };
+}
+
+export interface EsdDoc {
+  focal: {
+    name: string;
+    signature: string;
+    multiplicity: string;
+    loc: { file: string; line: number };
+    owner?: { display: string; symbol?: string };
+  };
+  lanes: EsdLane[];
+  steps: EsdStep[];
+  hazards: EsdHazard[];
+  effectSignature: Record<string, EsdEffect[]>;
+  observed?: { invocations: number; spans: number };
+  disagreements?: { category: string; severity: string; detail: string; message: string }[];
+}
+
+export interface EsdView {
+  doc: EsdDoc;
+  svg: string;
+  text: string;
+  /** The traces matched this function. */
+  observed: boolean;
+}
+
+export interface ComponentEdge {
+  from: string;
+  to: string;
+  kinds: string[];
+  crossContext: boolean;
+  overlay?: string;
+  evidence: { function: string; file: string; line: number; kind: string; text: string }[];
+}
+
+export interface ComponentsView {
+  doc: {
+    scope: string;
+    components: { id: string; kind: string; context?: string; label?: string }[];
+    edges: ComponentEdge[];
+  };
+  svg: string;
+}
+
+export interface ArchRelation {
+  from: string;
+  to: string;
+  via?: string;
+  style: string;
+  kinds: string[];
+  declared: boolean;
+  derived: boolean;
+  observed?: boolean;
+  hazards?: string[];
+  evidence: { container: string; esd: string; file: string; line: number; provenance: string }[];
+}
+
+export interface ArchitectureView {
+  doc: {
+    containers: {
+      id: string;
+      label: string;
+      kind: string;
+      technology?: string;
+      multiplicity?: string;
+      path?: string;
+      language?: string;
+    }[];
+    relations: ArchRelation[];
+    unresolved: {
+      container: string;
+      esd: string;
+      kind: string;
+      lane: string;
+      file: string;
+      line: number;
+      reason: string;
+    }[];
+    skipped: Record<string, string>;
+  };
+  svg: string;
+  declared: boolean;
+  traces: boolean;
+  findings: { category: string; element: string; detail: string; message: string }[];
+  /** With `focus`: the container whose folder holds the file. */
+  focus: string;
+}
+
 async function httpError(res: Response): Promise<Error> {
   const body = await res.text();
   let detail: unknown = body;
@@ -963,6 +1219,51 @@ export const api = {
     note: string,
   ): Promise<{ path: string; classes: number; history: string }> {
     return postJson(`/api/projects/${projectId}/reference/snapshot`, { title, note });
+  },
+  behaviour(projectId: string): Promise<BehaviourIndex> {
+    return jsonFetch(`/api/projects/${projectId}/behaviour`);
+  },
+  esd(projectId: string, fn: string, traces = false): Promise<EsdView> {
+    const q = new URLSearchParams({ fn, traces: String(traces) });
+    return jsonFetch(`/api/projects/${projectId}/behaviour/esd?${q}`);
+  },
+  components(projectId: string, scope: string): Promise<ComponentsView> {
+    const q = new URLSearchParams({ scope });
+    return jsonFetch(`/api/projects/${projectId}/behaviour/components?${q}`);
+  },
+  architecture(projectId: string, traces = false, focus = ""): Promise<ArchitectureView> {
+    const q = new URLSearchParams({ traces: String(traces), focus });
+    return jsonFetch(`/api/projects/${projectId}/architecture?${q}`);
+  },
+  /** A diagram now against an older version: `rev:<ref>`, `snapshot:<id>`, `view:<file>`. */
+  compareDiagram(projectId: string, kind: DiagramKind, target: string, against: string): Promise<CompareView> {
+    const q = new URLSearchParams({ kind, target, against });
+    return jsonFetch(`/api/projects/${projectId}/behaviour/compare?${q}`);
+  },
+  behaviourVersions(projectId: string): Promise<BehaviourVersions> {
+    return jsonFetch(`/api/projects/${projectId}/behaviour/versions`);
+  },
+  /** Add a diagram to a shared view (created with `name` when missing), recorded as it is now. */
+  addDiagramToView(
+    projectId: string,
+    filename: string,
+    body: { kind: DiagramKind; target: string; title?: string; name?: string },
+  ): Promise<ViewSummary> {
+    return jsonFetch(`/api/projects/${projectId}/views/${encodeURIComponent(filename)}/diagrams`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  },
+  removeDiagramFromView(projectId: string, filename: string, kind: DiagramKind, target: string): Promise<ViewSummary> {
+    const q = new URLSearchParams({ kind, target });
+    return jsonFetch(`/api/projects/${projectId}/views/${encodeURIComponent(filename)}/diagrams?${q}`, {
+      method: "DELETE",
+    });
+  },
+  /** Record every diagram of a view again, as the code is now. */
+  recordView(projectId: string, filename: string): Promise<ViewSummary> {
+    return jsonFetch(`/api/projects/${projectId}/views/${encodeURIComponent(filename)}/record`, { method: "POST" });
   },
   locks(projectId: string): Promise<LocksOverview> {
     return jsonFetch(`/api/projects/${projectId}/locks`);

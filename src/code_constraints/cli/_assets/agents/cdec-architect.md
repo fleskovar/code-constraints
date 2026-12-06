@@ -100,18 +100,20 @@ longer occurs silently pre-approves the next one just like it.
 
 ## Language Support Matrix
 
-The four languages share one parser→XMI→diagram pipeline, but **rule tags and conformance only exist for Python and C#**. Be honest with the user about this: you can model, diagram, diff, and run structural lint on a TypeScript or Svelte codebase, but you **cannot** annotate it with rule tags or run tag-based / body-level enforcement today. Do not invent a `cdec_rules` import for TS or a decorator for Svelte — there is no shim, and the parsers extract no rule annotations from those languages.
+The four languages share one parser→XMI→diagram pipeline, but **the structural rule tags and body-level conformance only exist for Python and C#**. Be honest with the user about this: you can model, diagram, diff, and run structural lint on a TypeScript or Svelte codebase. TypeScript has a shim (`cdec-rules.ts`: decorators on class members, `//@cdec name(...)` comments above free functions), but only the **behavioural** tags are checked there (`pure`, `effects`, `spine`, `owns`, `invariant`); `sealed`, `immutable`, `factory` and `no-instantiation` are recorded but no analyzer reads TS bodies. Svelte has no tags. Behaviour rules (`forbidden-effects`, `forbidden-hazards`, `cdec esd`, …) read what the code does, so they run on `.ts` sources (not on `.svelte` components).
 
 | Capability | Python | C# | TypeScript | Svelte |
 |---|:---:|:---:|:---:|:---:|
 | `cdec parse` / `render` / `diff` / `propose` / `ui parse` | ✅ | ✅ | ✅ | ✅ |
 | Language auto-detect (`cdec ui parse` / `propose`, no `--lang`) | ✅ | ✅ | ✅ | ✅ (`.svelte` wins) |
-| Rule-tag shim (`@layer`, `@sealed`, …) | ✅ `cdec_rules` | ✅ `CodeConstraints.Rules` | ❌ none | ❌ none |
+| Rule-tag shim (`@layer`, `@sealed`, …) | ✅ `cdec_rules` | ✅ `CodeConstraints.Rules` | ✅ `cdec-rules.ts` (behavioural tags checked) | ❌ none |
 | Model rules — structural (`no-new-classes`, `forbidden-references`, `no-cyclic-package-dependencies`, `dangling-classes`, `subclass-naming`, `max-class-fanout`) | ✅ | ✅ | ✅ | ✅ |
 | Model rules — tag-based (`frozen-rules`, `layer-dependencies`) | ✅ | ✅ | ⚠️ no-op (no tags to read) | ⚠️ no-op (no tags to read) |
 | `tag-conformance` — `sealed` (structural cross-file check) | ✅ | ✅ | ⚠️ runs, but needs a tag → effectively no-op | ⚠️ runs, no-op |
 | `tag-conformance` — body analysis (`no-instantiation`, `factory`, `immutable`) | ✅ | ✅ | ❌ no analyzer | ❌ no analyzer |
-| `cdec update-assets` ships a shim file | ✅ `cdec_rules.py` | ✅ `CodeConstraintsRules.cs` | ❌ | ❌ |
+| Behaviour rules (`forbidden-effects`, `forbidden-hazards`, `forbidden-interactions`, `writers-only`, …), `@owns` / `@invariant`, `cdec esd` / `cdec components` | ✅ | ✅ | ✅ | ❌ |
+| `@spine` watched functions, `spine-lock`, `cdec spines --against` | ✅ (+ UML sequence) | ✅ (+ UML sequence) | ✅ (no UML sequence) | ❌ |
+| `cdec update-assets` ships a shim file | ✅ `cdec_rules.py` | ✅ `CodeConstraintsRules.cs` | ✅ `cdec-rules.ts` | ❌ |
 
 **Practical consequence for TS/Svelte designs**: encode architectural invariants through the **`.cdec/rules.yaml` lint layer** (package boundaries, forbidden references, cycles, naming, fanout) rather than through inline tags. These are enforced purely from the model graph and need no shim. When the user asks for `@layer`-style enforcement on a TS/Svelte project, propose `forbidden-package-references` + `no-cyclic-package-dependencies` as the enforceable substitute and flag the tag gap explicitly.
 
@@ -142,7 +144,7 @@ Rule semantics:
 | `@immutable` | All fields set in constructor; no mutating methods |
 | `@factory` | Only this class may instantiate certain types; no `new` elsewhere |
 | `@no_instantiation` | Callers may not directly instantiate this class (use the factory) |
-| `@no_side_effects` | Methods must be pure / referentially transparent |
+| `@no_side_effects` | The method writes, mutates and emits nothing, directly or through callees (checked by `tag-conformance` with `analysis: effects`, Python and C#) |
 
 Always import from the shim namespace — tags from other sources are silently ignored by the parsers.
 
@@ -158,6 +160,8 @@ For every architecture proposal that involves enforcement, propose a `.cdec/` fo
 
   reference.xmi       # baseline XMI for drift detection
 
+  architecture.yaml   # (multi-service) allowed relations between containers, data ownership
+
 ```
 
 Useful rule types you can configure in `rules.yaml`:
@@ -171,6 +175,42 @@ Useful rule types you can configure in `rules.yaml`:
 - `dangling-classes` — flag classes with no connections
 - `subclass-naming` — naming convention enforcement
 - `max-class-fanout` — complexity budget per class
+
+Behaviour rules (Python, C# and TypeScript) check what code *does* rather than what it mentions. Propose
+them when a design depends on who may change what:
+- `forbidden-effects` — a layer does no I/O, however it is reached (`in: ["myapp.domain.**"]`)
+- `forbidden-interactions` — e.g. the UI reads the domain but never writes it (`kinds: [W, M]`)
+- `writers-only` / `max-writers` — one owner per piece of state
+- `context-boundaries` — no unguarded writes across threads or execution contexts (`contexts:` in rules.yaml)
+- `forbidden-hazards` — no lost updates, stale reads across awaits, dual writes, retained handles
+- `no-retained-escape` — a handle lent for a call must not be kept
+- `@owns("field")`, `@invariant("a == f(b)")` — ownership and fields that change together, checked by `tag-conformance`
+
+Draw the evidence with `cdec esd <function>` (one function's spine, with its hazards) and
+`cdec components --scope neighbourhood:<function>` (who reads, writes and holds what), or
+`--scope component:<Class,Class>` around some classes. `cdec explain <E-key>` prints the
+chain behind a finding.
+
+For the functions the design hangs on (a game loop, a request handler), propose the `spine`
+tag: `@spine(name="Game loop", allow=["self", "game.World.*"], forbid=["exposure"], locked=True)`
+(C# `[Spine(...)]`). It makes a UML sequence of the function, lists it first on the Behaviour
+page, records it in every snapshot, checks `allow`/`forbid`, and with `locked` and a
+`spine-lock` rule freezes its steps. To show a reviewer how such a function changed, use
+`cdec spines --against rev:main` or `cdec esd <function> --against rev:main`. To keep a set of
+diagrams for later comparison, save them to a shared view from the Behaviour page of `cdec ui`.
+
+For a system of several services, design one level up too. `cdec architecture` derives the
+containers (services, apps, jobs), stores, topics and external systems, and the relations
+between them, from entry points, compose/Kubernetes/Helm/Terraform files and each service's
+effects. Write the decisions in `.cdec/architecture.yaml`: the allowed `relations:` (from, to,
+via table/topic/route, kinds) and data `ownership:` (`postgres/orders: orders`). Then gate them
+with a rule of type `architecture` (`hazards: [dual_write]` reports hazards on relations).
+`cdec architecture --derive` writes a first declared layer from what the code already does.
+
+When OpenTelemetry traces of the system exist (OTLP/JSON), use them as evidence. `cdec traces`
+lists where the static model and the traced runs disagree. `cdec esd <function> --traces <files>`
+shows which hazards a run actually demonstrated. A `trace-agreement` rule keeps
+`.cdec/effects.yaml` honest in CI.
 
 Globs in `from` / `to` / `classes` / `ignore`: `*` matches across dots, and `pkg.**` covers the
 package `pkg` itself as well as everything under it — so `from: ["myapp.domain.**"]` is the whole

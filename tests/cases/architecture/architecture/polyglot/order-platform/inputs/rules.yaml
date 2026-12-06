@@ -1,0 +1,4 @@
+rules:
+  - id: platform-architecture
+    type: architecture
+    hazards: [dual_write]

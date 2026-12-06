@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "Normalise:M:param:prices",
+    "element": "Shop.Pricing",
+    "rule": "no-side-effects"
+  },
+  {
+    "detail": "QuoteAndKeep:W:db",
+    "element": "Shop.Pricing",
+    "rule": "no-side-effects"
+  },
+  {
+    "detail": "Stamped:N:ambient",
+    "element": "Shop.Pricing",
+    "rule": "no-side-effects"
+  }
+]

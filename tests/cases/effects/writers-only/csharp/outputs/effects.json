@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "W:Game.SceneManager._inputs",
+    "element": "Net.Receiver.OnPacket",
+    "rule": "inputs-single-writer"
+  }
+]

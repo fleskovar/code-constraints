@@ -524,3 +524,66 @@ def test_an_agent_follows_a_locked_plan_to_its_end(project) -> None:
     assert _call(project, "cdec_design", out="again.json", start=start)["classes"] >= 1
     with pytest.raises(ToolError, match="unknown snapshot: nope"):
         _call(project, "cdec_snapshot_edit", action="delete", snapshot="nope")
+
+
+# ---------------- behaviour model ----------------
+
+def test_esd_and_effects_tools(tmp_path) -> None:
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "fixtures" / "esd" / "python"
+    import shutil
+
+    shutil.copytree(fixture / "src", tmp_path / "src")
+    shutil.copytree(fixture / ".cdec", tmp_path / ".cdec")
+    args = {"source": "src", "lang": "python"}
+
+    esd = _call(tmp_path, "cdec_esd", function="shop.OrderHandler.handle", format="json", **args)
+    assert esd["ok"] and esd["warnings"] == [] and esd["steps"] == 11
+    assert esd["diagram"]["windows"][0]["kind"] == "pending"
+
+    wrote = _call(tmp_path, "cdec_esd", function="shop.OrderHandler.handle", format="svg",
+                  out="handle.svg", **args)
+    assert wrote["wrote"] == "handle.svg" and "diagram" not in wrote
+    assert (tmp_path / "handle.svg").read_text(encoding="utf-8").startswith("<svg")
+
+    eff = _call(tmp_path, "cdec_effects_of", function="shop.OrderHandler.handle", **args)
+    assert "bus" in eff["signature"]
+
+    writers = _call(tmp_path, "cdec_who_writes", lane="db", **args)
+    assert any(r["function"] == "shop.OrderHandler.handle" for r in writers["writers"])
+
+
+def test_interactions_and_explain_tools(tmp_path, monkeypatch) -> None:
+    import shutil
+    from pathlib import Path
+
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    fixture = Path(__file__).parent / "fixtures" / "rollback" / "csharp"
+    shutil.copytree(fixture / "src", tmp_path / "src")
+    shutil.copytree(fixture / ".cdec", tmp_path / ".cdec")
+    rules = (tmp_path / ".cdec" / "rules.yaml").read_text(encoding="utf-8")
+    (tmp_path / ".cdec" / "rules.yaml").write_text(
+        rules.replace("source: ../src", "source: src").replace(
+            "rules: []",
+            "rules:\n  - id: no-unguarded-writes\n    type: context-boundaries\n"),
+        encoding="utf-8")
+    monkeypatch.setenv("CDEC_BEHAVIOUR_CACHE", "0")
+    args = {"source": "src", "lang": "csharp"}
+
+    graph = _call(tmp_path, "cdec_interactions", scope="subsystem:Game", **args)
+    assert graph["ok"] and "unguarded_write" in graph["overlays"]
+    edges = {(e["from"], e["to"]): e for e in graph["graph"]["edges"]}
+    assert edges[("Net.Receiver", "Game.SceneManager._inputs")]["overlay"] == "unguarded_write"
+    with pytest.raises(ToolError):
+        _call(tmp_path, "cdec_interactions", scope="nowhere:x", **args)
+
+    issues = _call(tmp_path, "cdec_issues", engine="effects")["issues"]
+    assert [i["rule_id"] for i in issues] == ["no-unguarded-writes"]
+    out = _call(tmp_path, "cdec_explain", key=issues[0]["key"])
+    assert out["issue"]["key"] == issues[0]["key"]
+    assert "unguarded_write" in out["explanation"]
+    assert f"cdec exceptions allow {issues[0]['key']}" in out["explanation"]
+    with pytest.raises(ToolError, match="no issue with key"):
+        _call(tmp_path, "cdec_explain", key="E-00000000")

@@ -1,0 +1,5 @@
+rules:
+  - id: handlers-safe
+    type: forbidden-hazards
+    in: ["shop.handlers.**"]
+    hazards: [exposure, unobserved_future, dual_write]

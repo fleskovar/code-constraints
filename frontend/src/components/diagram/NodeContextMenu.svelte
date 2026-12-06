@@ -10,6 +10,7 @@
     selectedIds,
     setSelected,
   } from "../../lib/state/diagram.svelte";
+  import { behaviourNav, openBehaviour, takeMember } from "../../lib/state/behaviourNav.svelte";
 
   // The menu a right click on a canvas node opens. Must be mounted inside
   // <SvelteFlowProvider>. The canvas calls `open(event, node)` from
@@ -21,7 +22,8 @@
   // `editable` turns on the items that change the draft.
   let { allIds, xmiId, editable = false }: { allIds: string[]; xmiId?: string; editable?: boolean } = $props();
 
-  const { fitView, screenToFlowPosition } = useSvelteFlow();
+  const { fitView, screenToFlowPosition, getNode } = useSvelteFlow();
+  const nodeData = (id: string) => getNode(id)?.data as { qualifiedName?: string } | undefined;
 
   interface Target {
     id: string;
@@ -31,6 +33,11 @@
     file: string | null;
     /** What Hide and Focus act on: the selection when the node is part of it. */
     ids: string[];
+    /** The qualified name of the class, and of each class of the selection. */
+    qualifiedName: string;
+    qualifiedNames: string[];
+    /** The method row under the right click, if any. */
+    method: string | null;
   }
 
   // The kinds that a new class can have, in the order of the legend.
@@ -53,7 +60,19 @@
     // file manager does. Inside the selection it keeps the selection.
     const inSelection = selected.includes(node.id);
     if (!inSelection) setSelected(node.id, false);
-    const data = node.data as { name?: string; kind?: string; package?: string; location?: { file?: string } | null };
+    const data = node.data as {
+      name?: string;
+      kind?: string;
+      package?: string;
+      qualifiedName?: string;
+      location?: { file?: string } | null;
+    };
+    const method = takeMember();
+    const qnOf = (id: string) => {
+      const d = nodeData(id);
+      return d?.qualifiedName ?? flowGraphIndex.qnameById.get(id) ?? id;
+    };
+    const ids = inSelection ? selected : [node.id];
     const at = "clientX" in event ? event : event.changedTouches[0];
     menu = {
       x: at.clientX,
@@ -64,7 +83,10 @@
         kind: data.kind ?? "class",
         package: data.package ?? "",
         file: data.location?.file ?? null,
-        ids: inSelection ? selected : [node.id],
+        ids,
+        qualifiedName: data.qualifiedName ?? qnOf(node.id),
+        qualifiedNames: ids.map(qnOf),
+        method,
       },
       at: screenToFlowPosition({ x: at.clientX, y: at.clientY }),
     };
@@ -242,6 +264,55 @@
         <span>New derived class…</span>
       </button>
     {/if}
+    {#if xmiId && behaviourNav.enabled}
+      <hr />
+      {#if t.method && !many}
+        <div class="group" title="What {t.method}() does when it runs">{t.name}.{t.method}()</div>
+        <button
+          role="menuitem"
+          title="Its steps in program order, the lanes it touches, where it waits, its hazards"
+          onclick={() =>
+            run((x) => openBehaviour({ tab: "spine", member: { owner: x.qualifiedName, method: x.method!, file: x.file } }))}
+        >
+          <span>Execution spine</span>
+        </button>
+        <button
+          role="menuitem"
+          title="Which components {t.method}() reads, writes, calls and holds"
+          onclick={() =>
+            run((x) =>
+              openBehaviour({ tab: "components", member: { owner: x.qualifiedName, method: x.method!, file: x.file } }),
+            )}
+        >
+          <span>Components around it</span>
+        </button>
+      {/if}
+      <div class="group">{many ? `${t.ids.length} classes` : t.name}</div>
+      <button
+        role="menuitem"
+        title="The components the {many ? 'classes' : 'class'} and {many ? 'their' : 'its'} fields interact with"
+        onclick={() => run((x) => openBehaviour({ tab: "components", scope: `component:${x.qualifiedNames.join(",")}` }))}
+      >
+        <span>Component diagram</span>
+      </button>
+      {#if !many}
+        <button
+          role="menuitem"
+          disabled={!t.file}
+          title={t.file ? "The service, store and topics around the container that holds this class" : "No source file is recorded for this class"}
+          onclick={() => run((x) => openBehaviour({ tab: "architecture", focusFile: x.file ?? "" }))}
+        >
+          <span>Solution architecture</span>
+        </button>
+        <button
+          role="menuitem"
+          title="The spines of the methods of {t.name}"
+          onclick={() => run((x) => openBehaviour({ tab: "spine", filter: x.qualifiedName }))}
+        >
+          <span>Spines of its methods</span>
+        </button>
+      {/if}
+    {/if}
     {#if xmiId}
       <hr />
       <button
@@ -278,6 +349,17 @@
   }
   .node-menu:focus {
     outline: none;
+  }
+  .group {
+    padding: 0.15rem 0.5rem 0.1rem;
+    font-size: 0.68rem;
+    color: var(--muted, #6b7280);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    max-width: 18rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .title {
     padding: 0.2rem 0.5rem 0.3rem;

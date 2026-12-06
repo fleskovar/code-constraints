@@ -1,0 +1,7 @@
+typescript:
+  EventBus.publish: {effects: [E], lane: bus, lane_kind: queue}
+resources:
+  db: {shared: true, guarantee: READ COMMITTED}
+multiplicity:
+  shop.handlers.WalletService.debit: N
+  shop.handlers.WalletServiceFixed.debit: N

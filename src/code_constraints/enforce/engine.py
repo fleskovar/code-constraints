@@ -21,7 +21,70 @@ from code_constraints.enforce.model import Finding
 SEALED_RULE = "sealed"
 
 
-def enforce(root: str | Path, lang: str) -> list[Finding]:
+#: `tag-conformance` `analysis:` values. `heuristic` is today's behaviour;
+#: `effects` delegates four tags to the effects engine (proposal 4.5).
+ANALYSES = ("heuristic", "effects")
+
+
+def enforce(
+    root: str | Path,
+    lang: str,
+    *,
+    analysis: str = "heuristic",
+    config_dir: Path | None = None,
+) -> list[Finding]:
+    """Run the conformance analyzers.
+
+    With `analysis="effects"` and a language that has an effects walker, the
+    `immutable`, `no-side-effects`, `factory` and `no-instantiation` tags are
+    checked through effect summaries instead of the name-based heuristics. The
+    `pure` and `effects` tags exist only there, so they are checked through
+    effect summaries whenever they are used, whatever the analysis mode.
+    """
+    if analysis not in ANALYSES:
+        raise ValueError(f"analysis must be one of {', '.join(ANALYSES)}; got {analysis!r}")
+    findings = _enforce_heuristic(root, lang)
+    from code_constraints.effects import EFFECT_LANGUAGES
+
+    if lang not in EFFECT_LANGUAGES:
+        return findings
+    from code_constraints.effects.conformance import DELEGATED, has_effect_tags, tag_findings
+
+    delegated = analysis == "effects"
+    root_path = Path(root).resolve()
+    project = _parse(root_path, lang)
+    if not delegated and not has_effect_tags(project) and not _free_function_tags(root_path, lang):
+        return findings
+    from code_constraints.effects import build_behaviour
+
+    model = build_behaviour(root_path, lang, project, config_dir)
+    if delegated:
+        findings = [f for f in findings if f.rule not in DELEGATED]
+    findings.extend(tag_findings(model, project, delegated=delegated))
+    return findings
+
+
+def _free_function_tags(root: Path, lang: str) -> bool:
+    """TypeScript free functions are not in the UML model, so a tag on one
+    (`//@cdec spine`) is found by a cheap scan of the sources."""
+    if lang != "typescript":
+        return False
+    from code_constraints.effects.conformance import EFFECT_TAGS
+
+    marks = tuple(f"@cdec {t}" for t in EFFECT_TAGS)
+    for path in root.rglob("*.ts"):
+        if "node_modules" in path.parts:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(m in text for m in marks):
+            return True
+    return False
+
+
+def _enforce_heuristic(root: str | Path, lang: str) -> list[Finding]:
     from code_constraints import backend
 
     if backend.uses_odin(root):

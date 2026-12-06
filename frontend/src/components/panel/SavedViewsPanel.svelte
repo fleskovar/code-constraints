@@ -14,6 +14,7 @@
     type ServerViewListing,
     type XmiInfo,
   } from "../../lib/api";
+  import { behaviourNav, openBehaviour } from "../../lib/state/behaviourNav.svelte";
   import CollapsibleSection from "./CollapsibleSection.svelte";
 
   let { graph, xmi }: { graph: ClassGraph | null; xmi: XmiInfo } = $props();
@@ -186,6 +187,13 @@
             <button class="icon-btn" title="Cancel" onclick={onRenameCancel}>✕</button>
           {:else}
             <span class="view-name" title={v.filename}>{v.name}</span>
+            {#if v.diagrams && behaviourNav.enabled}
+              <button
+                class="action-btn"
+                title="Open the behaviour diagrams of this view, each compared with the copy it recorded"
+                onclick={() => openBehaviour({ tab: "spine", view: v.filename })}
+              >{v.diagrams} diagram{v.diagrams === 1 ? "" : "s"}</button>
+            {/if}
             <button class="action-btn" onclick={() => onLoad(v.filename)}>Load</button>
             <button class="icon-btn" title="Rename" onclick={() => onRenameStart(v.filename, v.name)}>✎</button>
             <button class="icon-btn danger" title="Delete" onclick={() => onDelete(v.filename)}>✕</button>

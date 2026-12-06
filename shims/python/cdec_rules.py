@@ -92,3 +92,74 @@ def sealed(obj: _T) -> _T:
 def immutable(obj: _T) -> _T:
     """Forbid reassigning the tagged class's fields after construction."""
     return obj
+
+
+# ---- behavioural tags (effects engine) -------------------------------------
+#
+# These are read by the effects engine (`tag-conformance` with
+# `analysis: effects`, and the behavioural rule types). Effect kinds are
+# R (read a resource), W (write), M (mutate state), E (emit a message) and
+# N (non-determinism: clocks, randomness).
+
+
+def pure(obj: _T) -> _T:
+    """Declare the tagged function free of any effect, including unresolved
+    calls: a call cdec cannot resolve fails `@pure`."""
+    return obj
+
+
+def effects(*args: Any, **kwargs: Any):
+    """Declare the tagged function's effect signature, e.g.
+    `@effects(reads=["db.orders"], writes=["db.orders"], emits=["orders.placed"])`.
+
+    The inferred signature must match: an effect the tag does not list, or a
+    listed lane that is never touched, fails `cdec check`. Lanes are globs.
+    `nondeterministic=True` permits clocks and randomness."""
+    if len(args) == 1 and not kwargs and callable(args[0]):
+        return args[0]
+    return _passthrough
+
+
+def spine(*args: Any, **kwargs: Any):
+    """Watch the tagged function, such as a main loop or a request handler.
+
+    cdec draws its execution spine and its sequence diagram, lists it first on
+    the Behaviour page of `cdec ui`, and records it in every snapshot, so its
+    evolution can be compared across versions and plans. Options:
+
+    * `name` (str): a title for the diagrams;
+    * `allow` (list[str]): the only lanes it may touch, directly or through
+      any callee (globs);
+    * `forbid` (list[str]): hazards it must not show, e.g. `["exposure"]`;
+    * `locked` (bool): freeze its shape. An added, removed or changed step
+      fails rule `spine-lock` until `cdec check -A spines --target ... --force`.
+
+        @spine(name="Game loop", allow=["game.world.*"], forbid=["exposure"], locked=True)
+        def tick(self, dt): ...
+    """
+    if len(args) == 1 and not kwargs and callable(args[0]):
+        return args[0]
+    return _passthrough
+
+
+def context(*args: Any, **kwargs: Any):
+    """Name the execution context the class or function runs in, e.g.
+    `@context("simulation")` — used by the component view and by
+    `context-boundaries`."""
+    return _passthrough
+
+
+def multiplicity(*args: Any, **kwargs: Any):
+    """How many instances run at once: `@multiplicity("1")`, `"N"` or `"?"`."""
+    return _passthrough
+
+
+def owns(*args: Any, **kwargs: Any):
+    """Declare data ownership: only the tagged class may write the lane,
+    e.g. `@owns("db.orders")`."""
+    return _passthrough
+
+
+def invariant(*args: Any, **kwargs: Any):
+    """Name fields that must change together, e.g. `@invariant("total == sum(items)")`."""
+    return _passthrough

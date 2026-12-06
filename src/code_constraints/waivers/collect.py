@@ -168,11 +168,16 @@ def _engines_of(rule: Rule) -> set[str]:
     because the tag-conformance rule happened to pass would be wrong only if
     that rule never ran at all.
     """
-    return {
+    known = {
         "tag-conformance": {"enforce"},
         "implementation-locks": {"lock"},
         "reference-architecture": {"reference"},
-    }.get(rule.type_name, {"check"})
+    }
+    if rule.type_name in known:
+        return known[rule.type_name]
+    # The effects rules declare their key engine on the class.
+    engine = getattr(type(rule), "engine", "")
+    return {engine} if engine else {"check"}
 
 
 __all__ = ["CollectOptions", "Collected", "PipelineError", "collect_issues"]

@@ -8,6 +8,7 @@ renders no images. No auth — local use only.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -420,6 +421,8 @@ class LayerDependencies(BaseModel):
 class ViewListing(BaseModel):
     name: str
     filename: str
+    # How many behaviour diagrams the view keeps (spines, components, architecture).
+    diagrams: int = 0
 
 
 _SAFE_VIEW_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,57}\.json$")
@@ -489,12 +492,15 @@ def list_views(project_id: str) -> list[ViewListing]:
         return []
     results: list[ViewListing] = []
     for f in sorted(views_dir.glob("*.json")):
+        diagrams = 0
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
             name = data.get("name") or f.stem
+            if isinstance(data.get("diagrams"), list):
+                diagrams = len(data["diagrams"])
         except (OSError, ValueError, AttributeError):  # unreadable, not JSON, not an object
             name = f.stem
-        results.append(ViewListing(name=name, filename=f.name))
+        results.append(ViewListing(name=name, filename=f.name, diagrams=diagrams))
     return results
 
 
@@ -536,6 +542,13 @@ async def save_view(project_id: str, filename: str, request: Request) -> Respons
     cdec_dir = _find_cdec_dir(Path(info.path))
     views_dir = cdec_dir / "views"
     views_dir.mkdir(parents=True, exist_ok=True)
+    # The class diagram saves its classes only: the behaviour diagrams a view
+    # keeps (and the copies they recorded) stay unless the body names its own.
+    if "diagrams" not in body and (views_dir / filename).is_file():
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            kept = json.loads((views_dir / filename).read_text(encoding="utf-8")).get("diagrams")
+            if isinstance(kept, list) and kept:
+                body["diagrams"] = kept
     (views_dir / filename).write_text(
         json.dumps(body, indent=2, ensure_ascii=False), encoding="utf-8"
     )
@@ -1874,6 +1887,8 @@ class SnapshotInfo(BaseModel):
     # The rules in force and the lock digests then. None: not recorded.
     rules: list[dict[str, str]] | None = None
     locks: dict[str, str] | None = None
+    # A hash of the behaviour diagrams it recorded ("" when none).
+    diagrams: str = ""
 
 
 class SnapshotTaken(BaseModel):
@@ -3132,6 +3147,13 @@ def check_run(project_id: str, body: CheckRun) -> dict[str, Any]:
 
 def _record_rule_change(cfg_dir: Path, title: str) -> None:
     timeline_ops.record_rule_change(cfg_dir, title)
+
+
+# ---------- behaviour views (the Behaviour page) ----------
+
+from code_constraints.web.behaviour import router as _behaviour_router
+
+app.include_router(_behaviour_router)
 
 
 # ---------- static SPA mount ----------

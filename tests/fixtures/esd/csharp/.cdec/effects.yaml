@@ -1,0 +1,6 @@
+packs: [unity]
+csharp:
+  Game.SceneManager.TryGetEntity:
+    effects: [R]
+    lane: entities
+    target: "entities[{arg0}]"

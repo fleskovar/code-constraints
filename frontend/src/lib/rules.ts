@@ -40,6 +40,22 @@ const PRESENTATION: Record<string, RulePresentation> = {
     color: "#1d4ed8",
     summary: "Assigns the class to an architectural layer.",
   },
+  spine: {
+    label: "spine",
+    color: "#7c3aed",
+    summary:
+      "A watched function: its spine and sequence diagram are drawn and recorded in every snapshot. Right-click it for its spine.",
+  },
+  pure: {
+    label: "pure",
+    color: "#0e7490",
+    summary: "No effects at all, and no unresolved calls.",
+  },
+  effects: {
+    label: "effects",
+    color: "#0369a1",
+    summary: "The declared effect signature; the inferred one must match.",
+  },
   locked: {
     label: "locked",
     color: "#a16207",

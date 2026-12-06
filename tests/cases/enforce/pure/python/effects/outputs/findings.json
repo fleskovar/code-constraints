@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "apply:?:?",
+    "element": "calc.maths.apply",
+    "rule": "pure"
+  },
+  {
+    "detail": "jitter:N:ambient",
+    "element": "calc.maths.jitter",
+    "rule": "pure"
+  },
+  {
+    "detail": "scale:M:param:xs",
+    "element": "calc.maths.scale",
+    "rule": "pure"
+  }
+]

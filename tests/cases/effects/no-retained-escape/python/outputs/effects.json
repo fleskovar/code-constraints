@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "retained:game.Planner:planner",
+    "element": "game.AuditSystem.collect",
+    "rule": "planner-not-retained"
+  }
+]

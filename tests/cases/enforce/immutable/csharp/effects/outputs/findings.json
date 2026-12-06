@@ -1,0 +1,27 @@
+[
+  {
+    "detail": "AddLine.Lines",
+    "element": "Orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "ApplyDiscount.Total",
+    "element": "Orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "Orders.Till.Close.Lines",
+    "element": "Orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "Orders.Till.Close.Total",
+    "element": "Orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "Reset.Total",
+    "element": "Orders.Receipt",
+    "rule": "immutable"
+  }
+]

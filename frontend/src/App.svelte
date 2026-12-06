@@ -18,6 +18,8 @@
   import { closeWizard, wizards } from "./components/journey/wizards.svelte";
   import HomePage, { type HomeIntent } from "./components/HomePage.svelte";
   import DiagramViewer from "./components/DiagramViewer.svelte";
+  import BehaviourPage from "./components/behaviour/BehaviourPage.svelte";
+  import { behaviourNav } from "./lib/state/behaviourNav.svelte";
   import ModelBar from "./components/ModelBar.svelte";
   import EditorPage from "./components/editor/EditorPage.svelte";
   import EditorModals from "./components/editor/EditorModals.svelte";
@@ -27,8 +29,9 @@
 
   // One page for each part of a project: the codebase (`guide`, shown as
   // "Project"), the diagrams (`browse`), the constraints and rules (`rules`),
-  // and the check reports (`checks`). The timeline is a drawer of the diagrams.
-  type Mode = "guide" | "browse" | "rules" | "checks" | "editor";
+  // the check reports (`checks`), and what the code does (`behaviour`: spines,
+  // components, the solution architecture). The timeline is a drawer of the diagrams.
+  type Mode = "guide" | "browse" | "behaviour" | "rules" | "checks" | "editor";
 
   let project = $state<ProjectInfo | null>(null);
   // The model of the code: the parse. The project page and the wizards read it.
@@ -110,6 +113,20 @@
     openInEdit = edit;
     mode = next;
   }
+
+  // The class diagram asks for a behaviour diagram (a right click on a method
+  // or a class): the Behaviour page reads the request and opens it.
+  $effect(() => {
+    behaviourNav.enabled = !!project && !isSynthetic && ["python", "csharp", "typescript"].includes(project.lang);
+  });
+  let lastRequest = 0;
+  $effect(() => {
+    const req = behaviourNav.request;
+    if (req && req.seq !== lastRequest) {
+      lastRequest = req.seq;
+      go("behaviour");
+    }
+  });
 
   // Edit a model on the Diagrams page as a plan. Save writes the plan
   // `plan.name` (a revision), or a new plan that starts from the snapshot `plan.base`.
@@ -609,6 +626,12 @@
         >
         {#if !isSynthetic}
           <button
+            class:active={mode === "behaviour"}
+            onclick={() => go("behaviour")}
+            title="What the code does: execution spines, the component view, the services and their relations"
+            >Behaviour</button
+          >
+          <button
             class:active={mode === "rules"}
             onclick={() => go("rules")}
             title="The rules of rules.yaml, the constraint tags in the code, the locks"
@@ -668,6 +691,8 @@
         onTimeline={openTimeline}
         onEdit={editPlan}
       />
+    {:else if mode === "behaviour"}
+      <BehaviourPage {project} {onShowClasses} />
     {:else if mode === "rules"}
       <RulesPage {project} {xmi} section="rules" onSetUp={() => go("guide")} onGo={go} {onShowClasses} />
     {:else if mode === "checks"}

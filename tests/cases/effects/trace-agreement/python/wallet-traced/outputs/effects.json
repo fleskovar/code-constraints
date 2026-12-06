@@ -1,0 +1,22 @@
+[
+  {
+    "detail": "exposure:db:lost_update",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "demonstrated-hazards"
+  },
+  {
+    "detail": "unpredicted:get_or_load:W:cache",
+    "element": "shop.handlers.WalletQueries.balance",
+    "rule": "traces-agree"
+  },
+  {
+    "detail": "filled:record:W:db:audit_log",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "traces-agree"
+  },
+  {
+    "detail": "unobserved:create_task:E:bus",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "traces-agree"
+  }
+]

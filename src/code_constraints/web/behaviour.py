@@ -1,0 +1,459 @@
+"""The behaviour views of `cdec ui`: spines, the component view, the solution
+architecture (the Behaviour page).
+
+The endpoints serve the same documents and drawings as `cdec esd`, `cdec
+components` and `cdec architecture`: the IR as JSON, for the side panels, and
+the deterministic SVG, which the page shows and makes interactive through its
+`data-*` attributes. One renderer draws a diagram in the terminal, in a file
+and in the browser.
+
+A behaviour model is kept per project and rebuilt when a source file changes.
+The effects cache (`.cdec/cache/`) makes a rebuild cheap when only a few
+files changed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import threading
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+router = APIRouter()
+
+_SUFFIXES = {"python": (".py",), "csharp": (".cs",), "typescript": (".ts", ".tsx")}
+_SKIP = {"node_modules", ".git", ".venv", "venv", "bin", "obj", "dist", "build",
+         "__pycache__", ".cdec"}
+_lock = threading.Lock()
+_models: dict[str, tuple[tuple[Any, ...], Any]] = {}
+
+
+def _project(project_id: str) -> tuple[Path, str, Path | None]:
+    """(source, language, config folder) of a project, as `cdec check` reads them."""
+    from code_constraints.web.app import _find_rules_yaml, _registry, _scope_dir
+
+    info = _registry.project(project_id)
+    rules = _find_rules_yaml(Path(info.path))
+    cfg = rules.parent if rules is not None else None
+    language = info.lang
+    if cfg is not None:
+        import contextlib
+
+        from code_constraints.lint.config import load_project_config
+
+        # A broken rules.yaml keeps the viewer's language: the Project page names it.
+        with contextlib.suppress(Exception):
+            language = load_project_config(cfg).language or language
+    return _scope_dir(info, "check"), language, cfg
+
+
+def _stamp(source: Path, language: str) -> tuple[Any, ...]:
+    """A cheap fingerprint of the source tree: file count and newest mtime."""
+    suffixes = _SUFFIXES.get(language, ())
+    n, newest = 0, 0.0
+    stack = [source]
+    while stack:
+        here = stack.pop()
+        try:
+            entries = list(here.iterdir())
+        except OSError:
+            continue
+        for p in entries:
+            if p.is_dir():
+                if p.name not in _SKIP:
+                    stack.append(p)
+            elif p.suffix in suffixes:
+                n += 1
+                try:
+                    newest = max(newest, p.stat().st_mtime)
+                except OSError:
+                    pass
+    return (str(source), language, n, newest)
+
+
+def _model(project_id: str) -> tuple[Any, Path, str, Path | None]:
+    from code_constraints.effects import (
+        EFFECT_LANGUAGES,
+        UnsupportedEffectsLanguage,
+        build_behaviour,
+    )
+    from code_constraints.effects.effects_file import EffectsFileError
+
+    source, language, cfg = _project(project_id)
+    if language not in EFFECT_LANGUAGES:
+        raise HTTPException(
+            status_code=409,
+            detail=f"behaviour views support {', '.join(EFFECT_LANGUAGES)}; "
+                   f"this project is {language}")
+    stamp = _stamp(source, language) + (str(cfg),)
+    with _lock:
+        hit = _models.get(project_id)
+        if hit is not None and hit[0] == stamp:
+            return hit[1], source, language, cfg
+    try:
+        model = build_behaviour(source, language, None, cfg)
+    except (UnsupportedEffectsLanguage, EffectsFileError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    with _lock:
+        _models[project_id] = (stamp, model)
+    return model, source, language, cfg
+
+
+def _traces_dir(cfg: Path | None) -> Path | None:
+    if cfg is None:
+        return None
+    d = cfg / "traces"
+    return d if d.is_dir() and any(d.rglob("*.json*")) else None
+
+
+@router.get("/api/projects/{project_id}/behaviour")
+def behaviour_index(project_id: str) -> dict[str, Any]:
+    """Every function of the behaviour model, for the function list."""
+    model, source, language, cfg = _model(project_id)
+    functions = []
+    for qn in model.functions():
+        f = model.summaries[qn].facts
+        sig = model.signature(qn)
+        functions.append({
+            "qn": qn, "name": f.name, "owner": f.owner, "file": f.file, "line": f.line,
+            "flavor": f.flavor, "effects": model.signature_text(qn),
+            "writes": any(k in ("W", "M", "E") for kinds in sig.values() for k in kinds),
+            "unknown": any("?" in kinds for kinds in sig.values()),
+        })
+    return {
+        "language": language,
+        "source": str(source),
+        "functions": functions,
+        "spines": _spines(model, cfg),
+        "unresolved": len(model.unresolved),
+        "traces": _traces_dir(cfg) is not None,
+        "architecture": cfg is not None and (cfg / "architecture.yaml").is_file(),
+    }
+
+
+@router.get("/api/projects/{project_id}/behaviour/esd")
+def behaviour_esd(project_id: str, fn: str, traces: bool = False) -> dict[str, Any]:
+    """The spine of one function: the IR and its drawing. `traces` lays the
+    traces of `.cdec/traces/` over it."""
+    from code_constraints.effects.esd import EsdError, build_esd
+    from code_constraints.effects.esd_render import render_svg, render_text
+
+    model, _source, _language, cfg = _model(project_id)
+    try:
+        doc = build_esd(model, fn)
+    except EsdError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    observed = False
+    tdir = _traces_dir(cfg) if traces else None
+    if tdir is not None:
+        from code_constraints.effects.traces import TraceFileError, trace_index
+
+        try:
+            idx = trace_index(model, [str(tdir)], tdir)
+        except (TraceFileError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        enriched, _found = idx.enrich(fn)
+        if enriched is not None and fn in idx.by_fn:
+            doc, observed = enriched, True
+    known = set(model.summaries)
+    for s in doc["steps"]:
+        callee = (s.get("callee") or {}).get("symbol")
+        if callee:
+            s["callee"]["known"] = callee in known
+    return {"doc": doc, "svg": render_svg(doc), "text": render_text(doc),
+            "observed": observed}
+
+
+@router.get("/api/projects/{project_id}/behaviour/components")
+def behaviour_components(project_id: str, scope: str = "all") -> dict[str, Any]:
+    """The component view under a scope: the graph and its drawing."""
+    from code_constraints.effects.components import ScopeError, component_graph, render_svg
+    from code_constraints.effects.contexts import load_contexts
+
+    model, _source, _language, cfg = _model(project_id)
+    cmap = load_contexts(cfg, model.env.project)
+    try:
+        doc = component_graph(model, cmap, scope).to_json()
+    except ScopeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"doc": doc, "svg": render_svg(doc)}
+
+
+@router.get("/api/projects/{project_id}/architecture")
+def architecture_view(project_id: str, traces: bool = False, focus: str = "") -> dict[str, Any]:
+    """The solution architecture of the repository, its findings against
+    `.cdec/architecture.yaml` and the baseline, and its drawing."""
+    from code_constraints.effects.architecture import (
+        ArchitectureFileError,
+        baseline_path,
+        compare,
+        derive_architecture,
+        load_baseline,
+    )
+    from code_constraints.effects.architecture.render import render_svg
+    from code_constraints.web.app import _find_rules_yaml, _registry
+
+    info = _registry.project(project_id)
+    rules = _find_rules_yaml(Path(info.path))
+    cfg = rules.parent if rules is not None else None
+    spans = None
+    tdir = _traces_dir(cfg) if traces else None
+    if tdir is not None:
+        from code_constraints.effects.traces import TraceFileError, expand, load_spans
+
+        try:
+            spans = load_spans(expand([str(tdir)], tdir))
+        except (TraceFileError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        model, declared = derive_architecture(cfg, Path(info.path), spans=spans)
+    except ArchitectureFileError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    doc = model.to_json()
+    findings = compare(model, declared, load_baseline(baseline_path(cfg)) if cfg else None)
+    return {
+        "doc": doc,
+        "svg": render_svg(doc),
+        "declared": declared.exists,
+        "traces": _traces_dir(cfg) is not None,
+        "findings": [{"category": f.category, "element": f.element, "detail": f.detail,
+                      "message": f.message} for f in findings],
+        "focus": _container_of(doc, cfg, Path(info.path), focus) if focus else "",
+    }
+
+
+# ------------------------------------------------------------------ watched spines
+
+
+def _spines(model: Any, cfg: Path | None) -> list[dict[str, Any]]:
+    """The `@spine` functions, their options, and the state of their lock:
+    `recorded`, `changed`, `unrecorded`, or `unchecked` (no `spine-lock` rule)."""
+    from code_constraints.effects.components import esd_cached
+    from code_constraints.effects.spine import tagged
+
+    rule = False
+    ledger: dict[str, dict[str, Any]] = {}
+    if cfg is not None:
+        from code_constraints.core.rulesdoc import RULES_FILENAME, load_document
+        from code_constraints.lint.rules.spine_lock import load_spine_locks
+
+        try:
+            rules = load_document(cfg / RULES_FILENAME).get("rules") or [] \
+                if (cfg / RULES_FILENAME).is_file() else []
+            rule = any(isinstance(r, dict) and r.get("type") == "spine-lock" for r in rules)
+            ledger = load_spine_locks(cfg)
+        except ValueError:
+            pass
+    out = []
+    for qn, tag in tagged(model).items():
+        f = model.summaries[qn].facts
+        lock = ""
+        if tag.locked or qn in ledger:
+            from code_constraints.lint.rules.spine_lock import ledger_entry
+
+            entry = ledger.get(qn)
+            if not rule:
+                lock = "unchecked"
+            elif entry is None:
+                lock = "unrecorded"
+            else:
+                now = ledger_entry(qn, esd_cached(model, qn))
+                lock = "recorded" if now["digest"] == entry.get("digest") else "changed"
+        out.append({"qn": qn, "name": tag.name, "owner": f.owner, "file": f.file, "line": f.line,
+                    "allow": tag.allow, "forbid": tag.forbid, "locked": tag.locked, "lock": lock})
+    return out
+
+
+def _container_of(doc: dict[str, Any], cfg: Path | None, project: Path, file: str) -> str:
+    """The container whose folder holds `file` (relative to the project, or
+    absolute): the deepest one wins."""
+    from code_constraints.effects.architecture.declared import load_declared, resolve_root
+
+    root = resolve_root(load_declared(cfg), cfg, project) or project
+    target = Path(file)
+    if not target.is_absolute():
+        target = project / target
+    target = target.resolve()
+    best, depth = "", -1
+    for c in doc.get("containers") or []:
+        path = c.get("path")
+        if not path:
+            continue
+        folder = (root / str(path)).resolve()
+        if target == folder or folder in target.parents:
+            n = len(folder.parts)
+            if n > depth:
+                best, depth = str(c["id"]), n
+    return best
+
+
+# ------------------------------------------------------------------ versions and views
+
+
+def _context(project_id: str) -> tuple[Any, Path, str, Path | None, Path, Path]:
+    """The behaviour model, the source, the language, the rules folder, the
+    project folder and the folder of the shared views."""
+    from code_constraints.web.app import _find_cdec_dir, _registry
+
+    info = _registry.project(project_id)
+    model, source, language, cfg = _model(project_id)
+    project = Path(info.path)
+    return model, source, language, cfg, project, _find_cdec_dir(project)
+
+
+def _now_doc(kind: str, target: str, model: Any, cfg: Path | None, project: Path) -> dict[str, Any] | None:
+    from code_constraints.diagrams import DiagramError, build
+    from code_constraints.effects.components import ScopeError
+
+    try:
+        return build(kind, target, model=model, cfg=cfg, project_root=project)
+    except (DiagramError, ScopeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/projects/{project_id}/behaviour/compare")
+def behaviour_compare(project_id: str, kind: str, against: str, target: str = "") -> dict[str, Any]:
+    """One diagram now against an older version of it: `rev:<git ref>`,
+    `snapshot:<id>`, `view:<file>`. Returns the older document and drawing,
+    and what changed (`added`, `removed`, `changed` marks for the drawing)."""
+    from code_constraints.diagrams import DiagramError, compare, render
+
+    model, source, language, cfg, project, views_cfg = _context(project_id)
+    now = _now_doc(kind, target, model, cfg, project)
+    # Views live in the `.cdec/` folder the viewer writes to.
+    where = views_cfg if against.startswith(("view:", "snapshot:")) else cfg
+    try:
+        result = compare(against, kind, target, now=now, cfg=where, source=source,
+                         language=language, project_root=project)
+    except DiagramError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # a revision that does not parse
+        raise HTTPException(status_code=409, detail=f"{against}: {exc}") from exc
+    old = result["old"]
+    return {"against": against, "label": result["label"], "diff": result["diff"],
+            "old": {"doc": old, "svg": render(kind, old)} if old is not None else None}
+
+
+@router.get("/api/projects/{project_id}/behaviour/versions")
+def behaviour_versions(project_id: str) -> dict[str, Any]:
+    """What a diagram can be compared with: the snapshots that recorded
+    diagrams, the views that hold some, and recent commits."""
+    from code_constraints import snapshots
+    from code_constraints.diagrams import all_views, snapshot_path, summarize_view
+    from code_constraints.web.app import _find_cdec_dir, _registry
+
+    info = _registry.project(project_id)
+    cfg = _find_cdec_dir(Path(info.path))
+    snaps = [{"id": s.id, "name": s.name, "created": s.created, "commit": s.commit,
+              "diagrams": snapshot_path(cfg, s.id).is_file()}
+             for s in snapshots.listing(cfg)]
+    views = [summarize_view(f, v) for f, v in all_views(cfg)]
+    commits: list[dict[str, str]] = []
+    with contextlib.suppress(Exception):  # no repository, no commits
+        from code_constraints.diagrams import _repo
+
+        repo = _repo(Path(info.path))
+        for c in repo.iter_commits(max_count=15):
+            commits.append({"ref": c.hexsha[:12], "summary": str(c.summary)[:80],
+                            "date": c.committed_datetime.isoformat()[:10]})
+    return {"snapshots": snaps, "views": views, "commits": commits}
+
+
+@router.get("/api/projects/{project_id}/views/{filename}/diagrams")
+def view_diagrams(project_id: str, filename: str) -> dict[str, Any]:
+    """A shared view's behaviour diagrams, without the recorded documents."""
+    from code_constraints.diagrams import DiagramError, load_view, summarize_view
+    from code_constraints.web.app import _find_cdec_dir, _registry
+
+    cfg = _find_cdec_dir(Path(_registry.project(project_id).path))
+    try:
+        return summarize_view(filename, load_view(cfg, filename))
+    except DiagramError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class DiagramRef(BaseModel):
+    kind: str
+    target: str = ""
+    title: str = ""
+    # The name of the view, when it does not exist yet.
+    name: str = ""
+
+
+@router.post("/api/projects/{project_id}/views/{filename}/diagrams")
+def view_add_diagram(project_id: str, filename: str, body: DiagramRef, request: Request) -> dict[str, Any]:
+    """Add a diagram to a shared view (created when missing), with a copy of
+    it as it is now. Adding it again records it again."""
+    from code_constraints.diagrams import DiagramError, add_to_view, summarize_view
+    from code_constraints.web.app import _require_local
+
+    _require_local(request)
+    model, _source, _language, cfg, project, views_cfg = _context(project_id)
+    doc = _now_doc(body.kind, body.target, model, cfg, project)
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"no {body.kind} {body.target!r} in the code")
+    visible = _classes_of(body.kind, doc, model)
+    try:
+        view = add_to_view(views_cfg, filename, body.kind, body.target, doc=doc, root=project,
+                           title=body.title, name=body.name, visible=visible)
+    except DiagramError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return summarize_view(filename, view)
+
+
+@router.delete("/api/projects/{project_id}/views/{filename}/diagrams")
+def view_remove_diagram(project_id: str, filename: str, kind: str, request: Request,
+                        target: str = "") -> dict[str, Any]:
+    from code_constraints.diagrams import DiagramError, remove_from_view, summarize_view
+    from code_constraints.web.app import _find_cdec_dir, _registry, _require_local
+
+    _require_local(request)
+    cfg = _find_cdec_dir(Path(_registry.project(project_id).path))
+    try:
+        return summarize_view(filename, remove_from_view(cfg, filename, kind, target))
+    except DiagramError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/api/projects/{project_id}/views/{filename}/record")
+def view_record(project_id: str, filename: str, request: Request) -> dict[str, Any]:
+    """Record every diagram of a view again, as the code is now."""
+    from code_constraints.diagrams import DiagramError, add_to_view, load_view, summarize_view
+    from code_constraints.web.app import _require_local
+
+    _require_local(request)
+    model, _source, _language, cfg, project, views_cfg = _context(project_id)
+    try:
+        view = load_view(views_cfg, filename)
+        for d in view.get("diagrams") or []:
+            kind, target = str(d.get("kind")), str(d.get("target") or "")
+            doc = _now_doc(kind, target, model, cfg, project)
+            view = add_to_view(views_cfg, filename, kind, target, doc=doc, root=project)
+    except DiagramError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return summarize_view(filename, view)
+
+
+def _classes_of(kind: str, doc: dict[str, Any], model: Any) -> list[str]:
+    """The classes a diagram is about, for the class diagram of its view."""
+    project = getattr(model.env, "project", None)
+    classes = {c.qualified_name for c in project.iter_classes()} if project is not None else set()
+    out: set[str] = set()
+    if kind == "spine":
+        owner = ((doc.get("focal") or {}).get("owner") or {}).get("symbol")
+        if owner:
+            out.add(owner)
+        for lane in doc.get("lanes") or []:
+            sym = (lane.get("type") or {}).get("symbol")
+            if sym:
+                out.add(sym)
+    elif kind == "components":
+        out |= {(c.get("type") or {}).get("symbol") or c["id"] for c in doc.get("components") or []
+                if c.get("kind") in ("owner", "object", "service")}
+    return sorted(c for c in out if not classes or c in classes)
+
+
+__all__ = ["router"]

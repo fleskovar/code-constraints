@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "Qualified->Receipt",
+    "element": "Orders.CheckoutService",
+    "rule": "factory"
+  },
+  {
+    "detail": "QuickReceipt->Receipt",
+    "element": "Orders.CheckoutService",
+    "rule": "factory"
+  },
+  {
+    "detail": "TargetTyped->Receipt",
+    "element": "Orders.CheckoutService",
+    "rule": "factory"
+  }
+]

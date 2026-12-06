@@ -140,11 +140,25 @@ stdout (stdout is the protocol stream).
 | Tool | What it does |
 | --- | --- |
 | `cdec_check` | Runs **every** rule in `.cdec/rules.yaml` and returns one verdict. Model rules, `tag-conformance`, `implementation-locks` and `reference-architecture` alike. There is no second gate to call. |
-| `cdec_accept` | Records the current state as approved instead of failing on it: `what=["rules"]` grandfathers today's violations, `["locks"]` records new lock digests, `["reference"]` re-snapshots the reference model and records a checkpoint in the project history (`note` is the reason). `target` narrows `["locks"]` to the named elements. |
+| `cdec_accept` | Records the current state as approved instead of failing on it: `what=["rules"]` grandfathers today's violations, `["locks"]` records new lock digests, `["effects"]` records the effect signatures of `effect-signature-lock` targets, `["spines"]` records the shape of the locked spines (`spine-lock` targets and `@spine(locked=True)` functions), `["reference"]` re-snapshots the reference model (and pins `.cdec/architecture.json` when an `architecture` rule is configured) and records a checkpoint in the project history (`note` is the reason). `target` narrows `["locks"]`, `["effects"]` and `["spines"]` to the named elements. |
 | `cdec_locks` | Read-only: what is lockable, what is tagged, what is baselined, what is stale. |
 
 Each violation carries a key whose prefix names the engine that produced it — `V-` a model
-rule, `F-` `tag-conformance`, `L-` `implementation-locks`, `R-` `reference-architecture`.
+rule, `F-` `tag-conformance`, `L-` `implementation-locks`, `R-` `reference-architecture` and `architecture`,
+`E-` a behaviour rule (`forbidden-effects`, `effect-signature-lock`, `forbidden-hazards`,
+`forbidden-interactions`, `context-boundaries`, `writers-only`, …).
+
+### The behaviour model (Python, C# and TypeScript)
+
+| Tool | What it does |
+| --- | --- |
+| `cdec_esd` | The execution spine diagram of one function: `format="text"` to read, `"json"` for the full document, `"svg"` for the drawing. `out` writes it to a file. `traces` lays OpenTelemetry traces (OTLP/JSON) over it: observed steps, `?` filled, demonstrated hazards. |
+| `cdec_traces` | What the traces show against what the code can do: `unpredicted` effects (a missing or wrong rule), `unmatched` spans, `?` the traces resolve, and with `coverage=True` effects never observed; plus the hazards a traced run demonstrates. `ok` is false on an unpredicted or unmatched span. |
+| `cdec_effects_of` | A function's effect signature with the evidence chain per effect. `direct=True` for its own effects only. |
+| `cdec_who_writes` | Every function that writes, mutates or emits on a lane glob. |
+| `cdec_interactions` | The component view: components grouped by execution context, edges (`calls`, `new`, `holds`, `R`, `W`, `M`, `E`) with the functions and lines behind them, and overlays (`unguarded_write`, `held_read`, `retained_access`). `scope` is `all`, `subsystem:…`, `context:…`, `lane:…` or `neighbourhood:<function>[:depth]`; `format` `json` (default), `text` or `svg`. |
+| `cdec_explain` | The evidence behind one issue key: location and rule, the call chain behind each effect, the hazard's steps, writers and fix, and how to accept it. `diagram=True` appends the spine. |
+| `cdec_architecture` | The solution architecture: containers, data stores, topics and external systems, derived from entry points, compose/Kubernetes/Helm/Terraform files and each container's effects. Each relation says whether it is `declared`, `derived` or both; `findings` lists undeclared and stale relations, ownership breaches and changes against the pinned baseline. `format` `json` (default), `text` or `svg`. `traces` marks the relations that ran as observed. |
 
 ### The review loop
 
@@ -204,8 +218,16 @@ rejected, or delete a record. An agent should confirm with the user before calli
     `force=True` accepts a change to a *frozen* implementation: only with explicit
     approval. Pass `target=["orders.Receipt.formatted"]` with it, so that only the
     approved element is re-baselined and not every lock that drifted.
+  - `what=["effects"]` records effect signatures for functions that have none. Like
+    locks, `force=True` accepts a *changed* behaviour — a new write, emit or clock read —
+    and needs explicit approval; pass `target` with it.
+  - `what=["spines"]` records the shape of locked spines that have none. `force=True`
+    accepts a *changed* spine — a new, removed or reordered step of a game loop or a
+    handler — and needs explicit approval; pass `target` with it.
   - `what=["reference"]` re-snapshots the current code, erasing the drift the reference
     existed to detect.
+    With an `architecture` rule it also pins the derived solution architecture, so
+    an undeclared relation stops being a `new-relation` finding.
 - **`cdec_reference_set`** — replaces the target architecture.
 - **`cdec_plan_lock`, `cdec_plan_review`, `cdec_plan_unlock`, `cdec_plan_delete`** —
   set or release the goal that the code is held to.

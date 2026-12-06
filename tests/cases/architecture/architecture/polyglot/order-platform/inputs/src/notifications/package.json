@@ -1,0 +1,6 @@
+{
+  "name": "notifications",
+  "main": "dist/index.js",
+  "scripts": { "start": "node dist/index.js" },
+  "dependencies": { "kafkajs": "^2.2.4" }
+}

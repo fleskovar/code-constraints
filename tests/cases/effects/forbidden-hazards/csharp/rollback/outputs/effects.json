@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "exposure:Game.SceneManager._inputs:lost_update",
+    "element": "Game.SceneManager.AdvanceFrame",
+    "rule": "frame-is-safe"
+  },
+  {
+    "detail": "held_value:Game.SceneManager._entities",
+    "element": "Game.View.EntityViewer.HitFlash",
+    "rule": "viewers-revalidate"
+  }
+]

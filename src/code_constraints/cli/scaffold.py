@@ -40,7 +40,9 @@ _SHIM_TARGETS = {
     # no-ops. They are still copied, so the tag list lives in the project.
     "lua": ("shims/lua/cdec_rules.lua", "cdec_rules.lua"),
     "odin": ("shims/odin/cdec_rules.odin", "cdec_rules.odin"),
-    # typescript / svelte have no shims yet.
+    # TypeScript tags are decorators imported from `cdec-rules`, or `//@cdec`
+    # comments above a free function. Svelte has no shim yet.
+    "typescript": ("shims/typescript/cdec-rules.ts", "cdec-rules.ts"),
 }
 
 # Claude assets deployed into target projects: agents plus the architecture-loop

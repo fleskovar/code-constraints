@@ -18,6 +18,7 @@ renaming the entry never invalidates a granted exception.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from code_constraints.core.model import SourceLocation
 from code_constraints.lint.rules import register
@@ -26,15 +27,31 @@ from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Vio
 #: Languages whose parsers recognise constraint tags. The other supported
 #: languages parse and diff fine but have no tag syntax, so a `tag-conformance`
 #: rule there would report "clean" while checking nothing.
-TAGGED_LANGUAGES = ("python", "csharp", "odin", "lua", "julia")
+#: TypeScript tags are checked through effect summaries (`analysis: effects`,
+#: and the behavioural tags always); its heuristic analysis checks `@sealed` only.
+TAGGED_LANGUAGES = ("python", "csharp", "typescript", "odin", "lua", "julia")
 
 
 @register("tag-conformance")
 class TagConformance(Rule):
     """Options:
-      rules:  optional list[str] of catalog ids to check (default: all of them),
-              e.g. ["no-instantiation", "factory"] to adopt one tag at a time.
+      rules:     optional list[str] of catalog ids to check (default: all of them),
+                 e.g. ["no-instantiation", "factory"] to adopt one tag at a time.
+      analysis:  heuristic | effects (default heuristic). `effects` checks
+                 @immutable, @no_side_effects, @factory and @no_instantiation
+                 through effect summaries (Python, C#): container mutation,
+                 writes from other classes and calls through any callee count.
+                 Other languages keep the heuristics.
     """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        from code_constraints.enforce.engine import ANALYSES
+
+        analysis = str(self.options.get("analysis", "heuristic"))
+        if analysis not in ANALYSES:
+            raise ValueError(f"'analysis' must be one of {', '.join(ANALYSES)}")
+        self.analysis = analysis
 
     def check(self, ctx: RuleContext) -> Iterable[Violation]:
         if ctx.source is None or not ctx.language:
@@ -47,7 +64,9 @@ class TagConformance(Rule):
         from code_constraints.enforce import enforce as run_enforce
 
         only = {str(r) for r in (self.options.get("rules") or [])}
-        findings = run_enforce(ctx.source, ctx.language)
+        findings = run_enforce(
+            ctx.source, ctx.language, analysis=self.analysis, config_dir=ctx.config_dir
+        )
         for finding in findings:
             if only and finding.rule not in only:
                 continue

@@ -1,0 +1,14 @@
+rules:
+  # Static and observed behaviour must agree. `filled` and `unobserved` are
+  # notes by default; this case reports them to show all four categories.
+  - id: traces-agree
+    type: trace-agreement
+    traces: [inputs/traces]
+    checks: [unpredicted, unmatched, filled, unobserved]
+  # Only the hazards a traced run demonstrates.
+  - id: demonstrated-hazards
+    type: forbidden-hazards
+    in: ["shop.handlers.**"]
+    hazards: [exposure, dual_write, unobserved_future]
+    traces: [inputs/traces]
+    evidence: observed

@@ -10,6 +10,7 @@
     ruleTooltip,
   } from "../../lib/rules";
   import { kindPresentation } from "../../lib/kinds";
+  import { markMember } from "../../lib/state/behaviourNav.svelte";
   import type { ClassFlowNode } from "./types";
 
   let { data, id, selected }: NodeProps<ClassFlowNode> = $props();
@@ -122,7 +123,12 @@
   {#if data.operations.length && diagramState.showOperations}
     <ul class="members operations">
       {#each data.operations as o, i (i + "|" + o.signature)}
-        <li class="status-{o.status}" class:edge-related={hlOps.has(o.signature)}>
+        <!-- A right click names the method for the node menu (its behaviour items). -->
+        <li
+          class="status-{o.status}"
+          class:edge-related={hlOps.has(o.signature)}
+          oncontextmenu={() => markMember(o.name)}
+        >
           <span class="vis">{visSymbol[o.visibility] ?? "+"}</span>
           <span
             class="member-name"

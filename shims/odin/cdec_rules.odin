@@ -65,3 +65,25 @@ locked :: proc(subject: rawptr = nil) {}
 
 // Assign the struct to an architectural layer for dependency-direction checks.
 layer :: proc(subject: rawptr = nil) {}
+
+// ---- behavioural tags (effects engine) -------------------------------------
+// Captured and drift-frozen for Odin; effect inference covers Python and C#.
+
+// No effects at all, and no unresolved calls.
+pure :: proc(subject: rawptr = nil) {}
+
+// The declared effect signature. Options: `reads`, `writes`, `emits` (lane
+// globs) and `nondeterministic`.
+effects :: proc(subject: rawptr = nil) {}
+
+// The execution context the code runs in, e.g. "simulation".
+context_ :: proc(subject: rawptr = nil) {} // `context` is an Odin keyword
+
+// How many instances run at once: "1", "N" or "?".
+multiplicity :: proc(subject: rawptr = nil) {}
+
+// Declared data ownership: only this struct writes the lane.
+owns :: proc(subject: rawptr = nil) {}
+
+// Fields that must change together.
+invariant :: proc(subject: rawptr = nil) {}

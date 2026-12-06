@@ -51,7 +51,7 @@ import yaml
 RULES_FILENAME = "rules.yaml"
 
 #: Top-level keys owned by the tool. Everything else in the file is the user's.
-MANAGED_KEYS: tuple[str, ...] = ("exceptions", "locks")
+MANAGED_KEYS: tuple[str, ...] = ("exceptions", "locks", "effect_locks", "spine_locks")
 
 MANAGED_MARKER = (
     "# >>> cdec: managed section — rewritten by `cdec check --automatic-exceptions`\n"

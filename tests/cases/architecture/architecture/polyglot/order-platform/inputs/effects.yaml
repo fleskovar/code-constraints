@@ -1,0 +1,5 @@
+packs: [confluent-kafka, stripe-dotnet]
+python:
+  app.db.Database.execute: {sql: true, lane: db, lane_kind: resource}
+csharp:
+  Payments.Db.ExecuteAsync: {sql: true, lane: db, lane_kind: resource}

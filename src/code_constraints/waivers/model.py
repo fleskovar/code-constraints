@@ -25,7 +25,7 @@ class NotWaivable(ValueError):
 class Issue:
     """A single reported issue, from any engine."""
 
-    engine: str  # "check" | "enforce" | "lock" | "reference"
+    engine: str  # "check" | "enforce" | "lock" | "reference" | "effects"
     rule: str  # the engine's own rule identity — what the key is derived from
     qualified_name: str  # class qname, or lock target
     detail: str = ""  # discriminator; see code_constraints.core.keys
@@ -86,5 +86,23 @@ def _not_waivable_message(issue: Issue) -> str:
             f"    cdec check --automatic-exceptions locks --force\n"
             f"To drop the lock entirely, delete its @locked tag from the source and "
             f"re-run that command."
+        )
+    if issue.engine == "effects" and issue.rule == "spine-lock":
+        return (
+            f"{issue.key} is a locked spine on '{issue.qualified_name}', and a locked "
+            f"spine cannot be accepted as an exception. Accepting its new shape is a "
+            f"lead's call, and leaves a reviewable diff on the `spine_locks:` section "
+            f"of .cdec/rules.yaml:\n"
+            f"    cdec check --automatic-exceptions spines --target "
+            f"{issue.qualified_name} --force"
+        )
+    if issue.engine == "effects":
+        return (
+            f"{issue.key} is an effect-signature lock on '{issue.qualified_name}', and "
+            f"locked behaviour cannot be accepted as an exception. Accepting a new "
+            f"effect signature is a lead's call, and leaves a reviewable diff on the "
+            f"`effect_locks:` section of .cdec/rules.yaml:\n"
+            f"    cdec check --automatic-exceptions effects --target "
+            f"{issue.qualified_name} --force"
         )
     return f"{issue.key}: issues from engine {issue.engine!r} cannot be accepted."

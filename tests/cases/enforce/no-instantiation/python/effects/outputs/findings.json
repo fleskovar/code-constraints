@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "aliased->Receipt",
+    "element": "orders.CheckoutService",
+    "rule": "no-instantiation"
+  },
+  {
+    "detail": "quick_receipt->Receipt",
+    "element": "orders.CheckoutService",
+    "rule": "no-instantiation"
+  }
+]

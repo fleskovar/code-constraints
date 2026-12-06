@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "archive:stale:W:files",
+    "element": "orders.OrderService",
+    "rule": "effects"
+  },
+  {
+    "detail": "cancel:undeclared:W:log",
+    "element": "orders.OrderService",
+    "rule": "effects"
+  }
+]

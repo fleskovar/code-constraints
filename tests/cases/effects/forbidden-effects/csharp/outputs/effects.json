@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "R:files",
+    "element": "Shop.Domain.Pricing.Current",
+    "rule": "domain-is-pure"
+  },
+  {
+    "detail": "N:ambient",
+    "element": "Shop.Domain.Pricing.IsSale",
+    "rule": "domain-is-pure"
+  },
+  {
+    "detail": "W:files",
+    "element": "Shop.Domain.Pricing.Reprice",
+    "rule": "domain-is-pure"
+  }
+]

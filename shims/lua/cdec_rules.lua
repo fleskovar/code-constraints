@@ -89,4 +89,38 @@ function cdec.layer(subject, _name)
   return passthrough(subject)
 end
 
+-- ---- behavioural tags (effects engine) -----------------------------------
+-- Captured and drift-frozen for Lua; effect inference covers Python and C#.
+
+--- No effects at all, and no unresolved calls.
+function cdec.pure(subject)
+  return passthrough(subject)
+end
+
+--- The declared effect signature. Options: `reads`, `writes`, `emits`
+--- (lane globs) and `nondeterministic` (boolean).
+function cdec.effects(subject, _opts)
+  return passthrough(subject)
+end
+
+--- The execution context the code runs in, e.g. "simulation".
+function cdec.context(subject, _name)
+  return passthrough(subject)
+end
+
+--- How many instances run at once: "1", "N" or "?".
+function cdec.multiplicity(subject, _value)
+  return passthrough(subject)
+end
+
+--- Declared data ownership: only this table writes the lane.
+function cdec.owns(subject, _lane)
+  return passthrough(subject)
+end
+
+--- Fields that must change together.
+function cdec.invariant(subject, _expr)
+  return passthrough(subject)
+end
+
 return cdec

@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "db:execute()",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "db-writes-in-transaction"
+  }
+]

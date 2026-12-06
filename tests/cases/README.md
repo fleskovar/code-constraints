@@ -31,17 +31,38 @@ tests/cases/lock/locked/python/reformat     tests/cases/lock/locked/python/missi
 tests/cases/lock/locked/python/removed      tests/cases/lock/locked/python/glob
 ```
 
-`<engine>` is one of `check` (A), `enforce` (B), `lock` (C), `reference` (D).
+The Python and C# cases of `immutable`, `factory` and `no-instantiation` also carry a
+fourth segment, one per `tag-conformance` analysis. `heuristic/` is today's behaviour, with
+its expectations unchanged; `effects/` is the same tag checked on effect summaries:
+
+```
+tests/cases/enforce/immutable/python/heuristic   tests/cases/enforce/immutable/python/effects
+```
+
+`<engine>` is one of `check` (A), `enforce` (B), `lock` (C), `reference` (D), `effects` (E,
+the behavioural rule types such as `forbidden-effects`), or `architecture` (the solution
+architecture view; its language is `polyglot`, since each container keeps its own).
+
+Some `effects` cases also carry a fourth segment, one per worked example of the spec, when
+one rule type is proven on several of them (the bug and its fix may be separate cases):
+
+```
+tests/cases/effects/forbidden-hazards/python/collector     tests/cases/effects/forbidden-hazards/python/wallet
+tests/cases/effects/forbidden-hazards/csharp/rollback      tests/cases/effects/forbidden-hazards/csharp/rollback-fixed
+tests/cases/effects/forbidden-hazards/typescript/wallet
+```
 
 ## Layout of one case folder
 
 ```
 <case>/
     inputs/
-        case.yaml         which engine + language to run (the ambient inputs, written down)
+        case.yaml         which engine + language to run (the ambient inputs, written down);
+                          enforce cases may add `analysis: heuristic | effects`
         src/              the source tree under test                    (required)
         baseline/         the "agreed" tree — reference / lock / diff   (when the engine needs one)
-        rules.yaml        the .cdec/rules.yaml body                     (Engine A only)
+        rules.yaml        the .cdec/rules.yaml body                     (Engines A and E)
+        effects.yaml      the .cdec/effects.yaml body: library rules    (effects analysis, optional)
     outputs/
         <engine>.json     the expected findings, canonicalised
     README.md             the walkthrough
@@ -77,6 +98,8 @@ named file:
 | `enforce` | `outputs/findings.json` | `{rule, element, detail}` |
 | `lock` | `outputs/lock_violations.json` | `{kind, target}` |
 | `reference` | `outputs/deviations.json` | `{category, element, member?}` |
+| `effects` | `outputs/effects.json` | `{rule, element, detail}` — `element` is the function (the component or lane for the component-view rules); `detail` is rule-specific, e.g. `kind:lane` or `hazard:lane:target` |
+| `architecture` | `outputs/architecture.json` | `{rule, element, detail}` — `element` is the container the finding is about; `detail` is `category:from->to:via` |
 
 **The lock cases contain no sha256.** `inputs/baseline/` is the source as it stood when the
 lock was approved; the runner digests it to build the ledger, then verifies `inputs/src/`

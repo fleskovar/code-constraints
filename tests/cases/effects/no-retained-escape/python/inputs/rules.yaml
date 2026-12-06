@@ -1,0 +1,4 @@
+rules:
+  - id: planner-not-retained
+    type: no-retained-escape
+    of: ["game.Planner"]

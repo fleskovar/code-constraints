@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "shop.ui.AddButton->shop.domain.Cart.items:M",
+    "element": "shop.ui.AddButton",
+    "rule": "ui-reads-domain-only"
+  },
+  {
+    "detail": "shop.ui.AddButton->shop.domain.Cart.total:M",
+    "element": "shop.ui.AddButton",
+    "rule": "ui-reads-domain-only"
+  },
+  {
+    "detail": "shop.ui.ResetLink->shop.domain.Cart.total:M",
+    "element": "shop.ui.ResetLink",
+    "rule": "ui-reads-domain-only"
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "steps",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "short-handlers"
+  }
+]

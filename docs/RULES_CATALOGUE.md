@@ -25,12 +25,14 @@ failing code look like.
 | [5](#5--escape-hatches--suppression) | Escape hatches & suppression | |
 | [6](#6--choosing-the-right-mechanism) | Choosing the right mechanism | |
 | [7](#7--abstraction-candidates) | **Abstraction candidates** — `abstraction-candidates`: code that does the same job | `.cdec/rules.yaml` |
+| [8](#8--behavioural-rules-the-effects-engine) | **Behavioural rules** — what code *does*: `forbidden-effects`, `effect-signature-lock`, hazards (`forbidden-hazards`, `require-guard`, `max-spine-steps`), the component view (`forbidden-interactions`, `max-writers`, `context-boundaries`), owner state (`writers-only`, `no-retained-escape`, `@owns`, `@invariant`), traces (`trace-agreement`, `cdec traces`), `analysis: effects`, `cdec esd`, `cdec components`, `cdec explain`, `.cdec/effects.yaml` | `.cdec/rules.yaml` + `.cdec/effects.yaml` |
+| [9](#9--solution-architecture) | **Solution architecture** — `architecture`: containers, stores, topics and external systems derived from the repository, against the declared layer and a baseline; `cdec architecture` | `.cdec/rules.yaml` + `.cdec/architecture.yaml` |
 
 ---
 
-## The four enforcement mechanisms
+## The enforcement mechanisms
 
-Constraints are enforced by four **decoupled** engines. They share the tag *catalogue* and
+Constraints are enforced by five **decoupled** engines. They share the tag *catalogue* and
 nothing else — knowing which engine owns a constraint tells you what it can and cannot see.
 
 Every one of them is reached the same way: a `type:` in `.cdec/rules.yaml`, run by
@@ -43,6 +45,11 @@ them, so one command gives one report without coupling four different analyses.
 | **B — conformance** | `tag-conformance` | "Does the code actually obey its tags right now?" | Yes | No | `F-` |
 | **C — freeze** | `implementation-locks` | "Did this specific implementation change at all?" | Yes (digests them) | The `locks:` ledger | `L-` |
 | **D — reference gate** | `reference-architecture` | "Did *anything* about the public shape change?" | No (model only) | `reference.xmi` | `R-` |
+| **E — behaviour** | `forbidden-effects`, `effect-signature-lock`, `forbidden-hazards`, `require-guard`, `max-spine-steps`, `forbidden-interactions`, `max-writers`, `context-boundaries`, `writers-only`, `no-retained-escape`, `trace-agreement` (§8) | "What does this code *do* — which state, resources and messages does it touch, directly or through any callee?" | Yes (infers effect summaries) | No | `E-` |
+
+`architecture` (§9) gates the solution architecture the way D gates the public shape: it
+derives the view through E's effect summaries, pins it in `architecture.json`, and keys
+its issues as `R-`.
 
 A fifth engine is advisory: `abstraction-candidates` (§7) reads the bodies and reports code
 that does the same job. Its issues key as `V-`, from the two qualified names.
@@ -73,13 +80,32 @@ was unified still resolves.
 | `@immutable` / `[Immutable]` | tag | B (body) | [2.3](#immutable) |
 | `@factory` / `[Factory]` | tag | B (body) | [2.4](#factory) |
 | `@no_instantiation` / `[NoInstantiation]` | tag | B (body) | [2.5](#no-instantiation) |
-| `@no_side_effects` / `[NoSideEffects]` | tag | drift only | [2.6](#no-side-effects) |
+| `@no_side_effects` / `[NoSideEffects]` | tag | B with `analysis: effects`; drift only otherwise | [2.6](#no-side-effects) |
 | `@locked` / `[Locked]` | tag | C | [2.7](#locked) |
 | `tag-conformance` | rules.yaml | B | [2](#2--source-level-constraint-tags) |
 | `reference-architecture` | rules.yaml | D | [3](#3--the-reference-gate) |
 | `implementation-locks` | rules.yaml | C | [4](#4--implementation-locks) |
 | `targets:` globs | rules.yaml | C | [4](#4--implementation-locks) |
 | `abstraction-candidates` | rules.yaml | abstraction engine | [7](#7--abstraction-candidates) |
+| `forbidden-effects` | rules.yaml | E | [8](#forbidden-effects) |
+| `effect-signature-lock` | rules.yaml (+ `effect_locks:` ledger) | E | [8](#effect-signature-lock) |
+| `forbidden-hazards` | rules.yaml | E | [8](#forbidden-hazards) |
+| `require-guard` | rules.yaml | E | [8](#require-guard) |
+| `max-spine-steps` | rules.yaml | E | [8](#max-spine-steps) |
+| `forbidden-interactions` | rules.yaml | E | [8](#forbidden-interactions) |
+| `max-writers` | rules.yaml | E | [8](#max-writers) |
+| `context-boundaries` | rules.yaml | E | [8](#context-boundaries) |
+| `writers-only` | rules.yaml | E | [8](#writers-only) |
+| `no-retained-escape` | rules.yaml | E | [8](#no-retained-escape) |
+| `trace-agreement` | rules.yaml (+ OTLP/JSON traces) | E | [8](#trace-agreement) |
+| `tag-conformance` `analysis: effects` | rules.yaml option | B, via E's summaries | [8](#analysis-effects-tag-conformance-on-effect-summaries) |
+| `@pure` / `[Pure]` | tag | B (effects) | [8](#pure) |
+| `@effects` / `[Effects]` | tag | B (effects) | [8](#effects) |
+| `@spine` / `[Spine]` | tag | B (effects); with `locked`, E | [8](#spine) |
+| `spine-lock` | rules.yaml (+ `spine_locks:` ledger) | E | [8](#spine-lock) |
+| `@context`, `@multiplicity` | tag | captured; read by behavioural rules | [8](#context-multiplicity-owns-invariant) |
+| `@owns`, `@invariant` | tag | B (effects) | [8](#context-multiplicity-owns-invariant) |
+| `architecture` | rules.yaml (+ `architecture.yaml`) | D (derived through E) | [9](#architecture) |
 
 ---
 
@@ -103,7 +129,10 @@ A case id is its folder path, `engine/constraint/language` — e.g.
 `check/subclass-naming/python`. That triple is unique, so single-case constraints need no
 further segment; `lock/locked` is the one constraint with several cases per language and
 keeps a short variant named after the violation kind it proves
-(`changed`, `reformat`, `unlocked`, `missing`, `removed`, `glob`).
+(`changed`, `reformat`, `unlocked`, `missing`, `removed`, `glob`). The Python and C# cases
+of `immutable`, `factory` and `no-instantiation` have two variants, `heuristic` and
+`effects`, one per `tag-conformance` analysis. The behavioural engine's cases live under
+`effects/`.
 
 Run them with `make test-cases`, one with
 `make test-case CASE=<id>`, or under a debugger with `make debug-case CASE=<id>` (or the
@@ -125,11 +154,27 @@ Run them with `make test-cases`, one with
 | [`subclass-naming`](#subclass-naming) | A | [✓](../tests/cases/check/subclass-naming/python/README.md) | [✓](../tests/cases/check/subclass-naming/csharp/README.md) | [✓](../tests/cases/check/subclass-naming/odin/README.md) | [✓](../tests/cases/check/subclass-naming/lua/README.md) | [✓](../tests/cases/check/subclass-naming/julia/README.md) | [✓](../tests/cases/check/subclass-naming/typescript/README.md) | [✓](../tests/cases/check/subclass-naming/svelte/README.md) |
 | [`max-class-fanout`](#max-class-fanout) | A | [✓](../tests/cases/check/max-class-fanout/python/README.md) | [✓](../tests/cases/check/max-class-fanout/csharp/README.md) | — | — | — | — | — |
 | [`sealed`](#sealed) | B | [✓](../tests/cases/enforce/sealed/python/README.md) | [✓](../tests/cases/enforce/sealed/csharp/README.md) | [✓](../tests/cases/enforce/sealed/odin/README.md) | [✓](../tests/cases/enforce/sealed/lua/README.md) | [✓](../tests/cases/enforce/sealed/julia/README.md) | — | — |
-| [`immutable`](#immutable) | B | [✓](../tests/cases/enforce/immutable/python/README.md) | [✓](../tests/cases/enforce/immutable/csharp/README.md) | [✓](../tests/cases/enforce/immutable/odin/README.md) | [✓](../tests/cases/enforce/immutable/lua/README.md) | [✓](../tests/cases/enforce/immutable/julia/README.md) | — | — |
-| [`factory`](#factory) | B | [✓](../tests/cases/enforce/factory/python/README.md) | [✓](../tests/cases/enforce/factory/csharp/README.md) | [✓](../tests/cases/enforce/factory/odin/README.md) | [✓](../tests/cases/enforce/factory/lua/README.md) | [✓](../tests/cases/enforce/factory/julia/README.md) | — | — |
-| [`no-instantiation`](#no-instantiation) | B | [✓](../tests/cases/enforce/no-instantiation/python/README.md) | [✓](../tests/cases/enforce/no-instantiation/csharp/README.md) | [✓](../tests/cases/enforce/no-instantiation/odin/README.md) | [✓](../tests/cases/enforce/no-instantiation/lua/README.md) | [✓](../tests/cases/enforce/no-instantiation/julia/README.md) | — | — |
+| [`immutable`](#immutable) | B | [✓ heuristic](../tests/cases/enforce/immutable/python/heuristic/README.md) [✓ effects](../tests/cases/enforce/immutable/python/effects/README.md) | [✓ heuristic](../tests/cases/enforce/immutable/csharp/heuristic/README.md) [✓ effects](../tests/cases/enforce/immutable/csharp/effects/README.md) | [✓](../tests/cases/enforce/immutable/odin/README.md) | [✓](../tests/cases/enforce/immutable/lua/README.md) | [✓](../tests/cases/enforce/immutable/julia/README.md) | — | — |
+| [`factory`](#factory) | B | [✓ heuristic](../tests/cases/enforce/factory/python/heuristic/README.md) [✓ effects](../tests/cases/enforce/factory/python/effects/README.md) | [✓ heuristic](../tests/cases/enforce/factory/csharp/heuristic/README.md) [✓ effects](../tests/cases/enforce/factory/csharp/effects/README.md) | [✓](../tests/cases/enforce/factory/odin/README.md) | [✓](../tests/cases/enforce/factory/lua/README.md) | [✓](../tests/cases/enforce/factory/julia/README.md) | — | — |
+| [`no-instantiation`](#no-instantiation) | B | [✓ heuristic](../tests/cases/enforce/no-instantiation/python/heuristic/README.md) [✓ effects](../tests/cases/enforce/no-instantiation/python/effects/README.md) | [✓ heuristic](../tests/cases/enforce/no-instantiation/csharp/heuristic/README.md) [✓ effects](../tests/cases/enforce/no-instantiation/csharp/effects/README.md) | [✓](../tests/cases/enforce/no-instantiation/odin/README.md) | [✓](../tests/cases/enforce/no-instantiation/lua/README.md) | [✓](../tests/cases/enforce/no-instantiation/julia/README.md) | — | — |
+| [`no-side-effects`](#no-side-effects) | B (effects) | [✓](../tests/cases/enforce/no-side-effects/python/effects/README.md) | [✓](../tests/cases/enforce/no-side-effects/csharp/effects/README.md) | — | — | — | — | — |
+| [`pure`](#pure) | B (effects) | [✓](../tests/cases/enforce/pure/python/effects/README.md) | — | — | — | — | — | — |
+| [`effects`](#effects) | B (effects) | [✓](../tests/cases/enforce/effects/python/effects/README.md) | — | — | — | — | — | — |
+| [`forbidden-effects`](#forbidden-effects) | E | [✓](../tests/cases/effects/forbidden-effects/python/README.md) | [✓](../tests/cases/effects/forbidden-effects/csharp/README.md) | — | — | — | — | — |
+| [`effect-signature-lock`](#effect-signature-lock) | E | [✓](../tests/test_esd.py) | ✓ | — | — | — | — | — |
+| [`forbidden-hazards`](#forbidden-hazards) | E | [✓ collector](../tests/cases/effects/forbidden-hazards/python/collector/README.md) [✓ wallet](../tests/cases/effects/forbidden-hazards/python/wallet/README.md) | [✓ collector](../tests/cases/effects/forbidden-hazards/csharp/collector/README.md) [✓ rollback](../tests/cases/effects/forbidden-hazards/csharp/rollback/README.md) [✓ fixed](../tests/cases/effects/forbidden-hazards/csharp/rollback-fixed/README.md) | — | — | — | — | — |
+| [`require-guard`](#require-guard) | E | [✓](../tests/cases/effects/require-guard/python/README.md) | — | — | — | — | — | — |
+| [`max-spine-steps`](#max-spine-steps) | E | [✓](../tests/cases/effects/max-spine-steps/python/README.md) | — | — | — | — | — | — |
+| [`forbidden-interactions`](#forbidden-interactions) | E | [✓](../tests/cases/effects/forbidden-interactions/python/README.md) | — | — | — | — | — | — |
+| [`max-writers`](#max-writers) | E | [✓](../tests/cases/effects/max-writers/python/README.md) | — | — | — | — | — | — |
+| [`context-boundaries`](#context-boundaries) | E | — | [✓](../tests/cases/effects/context-boundaries/csharp/README.md) | — | — | — | — | — |
+| [`writers-only`](#writers-only) | E | — | [✓](../tests/cases/effects/writers-only/csharp/README.md) | — | — | — | — | — |
+| [`no-retained-escape`](#no-retained-escape) | E | [✓](../tests/cases/effects/no-retained-escape/python/README.md) | — | — | — | — | — | — |
+| [`trace-agreement`](#trace-agreement) | E | [✓ wallet-traced](../tests/cases/effects/trace-agreement/python/wallet-traced/README.md) | — | — | — | — | — | — |
+| [`owns` / `invariant`](#context-multiplicity-owns-invariant) | B (effects) | [✓](../tests/test_behaviour_views.py) | — | — | — | — | — | — |
 | [`locked`](#locked) | C | [✓](../tests/cases/lock/locked/python/changed/README.md) [✓](../tests/cases/lock/locked/python/glob/README.md) [✓](../tests/cases/lock/locked/python/missing/README.md) [✓](../tests/cases/lock/locked/python/reformat/README.md) [✓](../tests/cases/lock/locked/python/removed/README.md) [✓](../tests/cases/lock/locked/python/unlocked/README.md) | [✓](../tests/cases/lock/locked/csharp/changed/README.md) [✓](../tests/cases/lock/locked/csharp/reformat/README.md) [✓](../tests/cases/lock/locked/csharp/unlocked/README.md) | [✓](../tests/cases/lock/locked/odin/changed/README.md) [✓](../tests/cases/lock/locked/odin/reformat/README.md) | [✓](../tests/cases/lock/locked/lua/changed/README.md) [✓](../tests/cases/lock/locked/lua/reformat/README.md) | [✓](../tests/cases/lock/locked/julia/changed/README.md) [✓](../tests/cases/lock/locked/julia/reformat/README.md) | — | — |
 | [`reference-gate`](#3--the-reference-gate) | D | [✓](../tests/cases/reference/gate/python/README.md) | [✓](../tests/cases/reference/gate/csharp/README.md) | [✓](../tests/cases/reference/gate/odin/README.md) | [✓](../tests/cases/reference/gate/lua/README.md) | [✓](../tests/cases/reference/gate/julia/README.md) | [✓](../tests/cases/reference/gate/typescript/README.md) | [✓](../tests/cases/reference/gate/svelte/README.md) |
+| [`architecture`](#architecture) | D (through E) | [✓ order-platform, polyglot: Python, C# and TypeScript](../tests/cases/architecture/architecture/polyglot/order-platform/README.md) | ✓ | — | — | — | ✓ | — |
 
 > **Legend.** Engine A = the model rules, B = `tag-conformance`, C = `implementation-locks`,
 > D = `reference-architecture`. All four run in `cdec check`. The `locked` row carries
@@ -1109,8 +1154,21 @@ using CodeConstraints.Rules;
 using CdecRules
 ```
 
+```ts
+import { spine, pure } from "./cdec-rules";       // or: import * as cdec from "./cdec-rules"
+```
+
+TypeScript decorators only exist on classes and their members. A free function or an arrow
+function held in a `const` takes the comment form, on the line above it:
+
+```ts
+//@cdec spine(name = "Boot", forbid = ["exposure"])
+export function main(): void { /* … */ }
+```
+
 > **A tag is only recognised when it comes from the shim namespace** — `from cdec_rules
-> import …` in Python, `using CodeConstraints.Rules;` in C#, `using CdecRules` in Julia.
+> import …` in Python, `using CodeConstraints.Rules;` in C#, `using CdecRules` in Julia, an
+> import of a module ending in `cdec-rules` in TypeScript.
 > Your own decorator called `sealed` will never be mistaken for the architectural one, and a
 > file that forgets the import silently has no tags at all. If a tag is not showing up,
 > check the import first.
@@ -1145,10 +1203,19 @@ a blank line between the comment block and the declaration detaches the tag.
 | [`immutable`](#immutable) | `@immutable` | `[Immutable]` | class | `enforce` (body) |
 | [`factory`](#factory) | `@factory(creates=[…])` | `[Factory(Creates = new[]{…})]` | class, method | `enforce` (body) |
 | [`no-instantiation`](#no-instantiation) | `@no_instantiation(allow=[…])` | `[NoInstantiation(Allow = new[]{…})]` | class, method | `enforce` (body) |
-| [`no-side-effects`](#no-side-effects) | `@no_side_effects` | `[NoSideEffects]` | method | drift only — **body analysis not implemented** |
+| [`no-side-effects`](#no-side-effects) | `@no_side_effects(allow=[…])` | `[NoSideEffects(Allow = new[]{…})]` | method | `enforce` (body) with `analysis: effects`; drift only under the heuristic |
+| [`pure`](#pure) | `@pure` | `[Pure]` | method | `enforce` (effect summary) |
+| [`effects`](#effects) | `@effects(reads=[…], writes=[…], emits=[…])` | `[Effects(Reads = …, Writes = …, Emits = …)]` | method | `enforce` (effect summary) |
+| [`spine`](#spine) | `@spine(name=…, allow=[…], forbid=[…], locked=True)` | `[Spine(Name = …, Allow = new[]{…}, Forbid = new[]{…}, Locked = true)]` | method, function | watched: a UML sequence, the Behaviour page, snapshots; `allow`/`forbid` by `enforce`; `locked` by `spine-lock` |
+| [`context`](#context-multiplicity-owns-invariant) | `@context("name")` | `[Context("name")]` | class, method | read by every behavioural rule's `in: context:…` and by `cdec components` |
+| [`multiplicity`](#context-multiplicity-owns-invariant) | `@multiplicity("N")` | `[Multiplicity("N")]` | class, method | read by the hazard analysis (`×N` is its own concurrent writer) |
+| [`owns`](#context-multiplicity-owns-invariant) | `@owns("lane")` | `[Owns("lane")]` | class | checked through effect summaries: only the class writes the lane |
+| [`invariant`](#context-multiplicity-owns-invariant) | `@invariant("expr")` | `[Invariant("expr")]` | class | checked through effect summaries; read by `reentrant_partial_state` |
 | [`locked`](#locked) | `@locked(reason=…, owner=…)` | `[Locked(Reason = …, Owner = …)]` | class, method, function | `lock check` |
 
-The same seven tags in the other three languages. One catalogue entry defines every
+The original seven tags in the other three languages (the behavioural tags are spelled the
+same way — `@pure`, `---@cdec pure`, `//@cdec pure` — and are captured and drift-frozen there,
+but effect inference covers Python, C# and TypeScript only). One catalogue entry defines every
 spelling, so the vocabulary can never drift between languages:
 
 | Tag | Julia | Lua | Odin |
@@ -1165,9 +1232,10 @@ spelling, so the vocabulary can never drift between languages:
 `@layer("orders")` is a Julia *syntax error*. Lua list arguments use table braces (`{"A"}`)
 where Odin and Julia use brackets (`["A"]`); both are read correctly.
 
-Tags are available in **Python, C#, Odin, Lua and Julia**. TypeScript and Svelte parse into
-the model and support every `rules.yaml` rule, but have no tags, so the `tag-conformance` rule has
-nothing to check there and the `implementation-locks` rule refuses by name.
+Tags are available in **Python, C#, Odin, Lua and Julia**. TypeScript has the behavioural
+tags (`pure`, `effects`, `spine`, `owns`, `invariant`), from the `cdec-rules.ts` shim, which
+`tag-conformance` checks through effect summaries. Svelte parses into the model and supports
+every `rules.yaml` rule, but has no tags. The `implementation-locks` rule refuses both by name.
 
 > **Per-language detail** — how each language recovers classes from code that may not have
 > them, what `tag-conformance` can and cannot see there, and its parser gotchas — lives in the
@@ -1303,6 +1371,12 @@ class DiscountedReceipt(Receipt):       # sealed types may not be subclassed
 
 The tag documents a value object; the check keeps it one. Combine with
 [`sealed`](#sealed) for the classic immutable-value-type pair.
+
+**With `analysis: effects`** (Python and C#, §8) the check reads effect summaries instead of
+assignment statements, and becomes "no mutation of the class's fields outside construction,
+**by anyone**": `self.items.append(x)` (container mutation) and `receipt.total = 0` written by
+another class both fail. Details stay `method.field` for the class's own methods, so existing
+exceptions keep matching; a foreign writer is `Writer.qualified.name.field`.
 
 ```python
 from cdec_rules import immutable
@@ -1484,55 +1558,55 @@ class CheckoutService:
 
 ### `no-side-effects`
 
-**Declares** an operation free of side effects.
+**Declares** an operation free of side effects: no R, W, E or N, and no M except on objects
+the operation built itself.
 
-⚠️ **Body analysis is deliberately not implemented.** The tag is captured on the model,
-round-trips through XMI, renders as a badge, and participates in the diff — but nothing
-verifies the body. Treat it as executable documentation with a drift guarantee, not as a
-check.
+**Checked with `analysis: effects`** (Python and C#). `tag-conformance` compares the tag with
+the operation's **transitive** effect summary (§8): a database call two layers down, through
+an injected interface, fails it. Under the default `analysis: heuristic` and in the other
+languages the body is not analysed — the tag is captured on the model, round-trips through
+XMI, renders as a badge, and is frozen against removal by [`frozen-rules`](#frozen-rules).
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `allow` | list of names | Reserved for the future body analyzer; captured but unused today. |
+| `allow` | list of lane globs | Lanes that stay permitted, e.g. `["log"]`. |
 
-What it *does* buy you is [`frozen-rules`](#frozen-rules): once the tag is in the baseline,
-removing it fails CI. The purity claim becomes a reviewable decision rather than a comment
-someone silently deletes.
+Unresolved calls (`?`) do not fail `@no_side_effects` — an unknown is never a violation by
+default. Use [`@pure`](#pure) when you want proof.
 
 ```python
 from cdec_rules import no_side_effects
 
-class PriceCalculator:
+class Pricing:
     @no_side_effects
-    def subtotal(self, cart: Cart) -> float:
-        return sum(line.price for line in cart.items)
+    def quote(self, prices: list[float]) -> float:
+        taxed = []
+        for p in prices:
+            taxed.append(p * 1.2)        # M on a fresh local: fine
+        return sum(taxed)
 ```
 
-**✅ Passes** — the tag is present in both the baseline and the current model:
+**❌ Violates** (with `analysis: effects`):
 
 ```python
-class PriceCalculator:
+class Pricing:
+    def __init__(self, store: QuoteStore) -> None:
+        self.store = store
+
     @no_side_effects
-    def subtotal(self, cart: Cart) -> float:
-        return math.fsum(line.price for line in cart.items)   # body changed, tag intact
-```
-
-**❌ Violates** — via `frozen-rules`, when the tag is dropped:
-
-```python
-class PriceCalculator:
-    def subtotal(self, cart: Cart) -> float:        # @no_side_effects removed
-        self._last = ...
-        return ...
+    def quote_and_keep(self, prices: list[float]) -> float:
+        total = self.quote(prices)
+        self.store.save(total)           # SqlQuoteStore.save -> session.commit()
+        return total
 ```
 
 ```
-[freeze-architectural-tags] (error)
-  - pricing.PriceCalculator — pricing/calculator.py:4: Architectural tag drift: 'no-side-effects' on 'subtotal(cart:Cart):float'
-      of 'pricing.PriceCalculator' was removed. …
-
-Summary: 1 error(s), 0 warning(s).
+  - [no-side-effects] shop/pricing.py:28: 'shop.Pricing.quote_and_keep' is tagged
+    @no_side_effects but has effect W on 'db': SqlQuoteStore.save (line 28) ->
+    self.session.commit() (shop/store.py:21). Diagram: cdec esd shop.Pricing.quote_and_keep
 ```
+
+The finding's detail is `operation:kind:lane` (`quote_and_keep:W:db`).
 
 ---
 
@@ -1963,6 +2037,821 @@ score. `cdec exceptions allow KEY` accepts one pair; `cdec check -A rules` accep
 of today, so the gate fails only on new duplication. `cdec abstractions` prints the same pairs
 without a rule. The method, the verdicts and the limits are in
 [ABSTRACTION_CANDIDATES.md](ABSTRACTION_CANDIDATES.md).
+
+# 8 · Behavioural rules (the effects engine)
+
+The model rules see *what code mentions*; the behavioural rules see *what code does*. For
+Python, C# and TypeScript, cdec infers an **effect summary** for every function — which state, resources
+and messages it touches, directly or through any callee — and the rules below check those
+summaries. No compiler or runtime is needed: the walkers read the source with the same
+parsers as the rest of cdec, resolve calls through imports and the class model, and fall
+back to `?` (unknown) when they cannot. **An unknown is never treated as pure, and never a
+violation unless a rule asks** (`unknown: true`, or `@pure`).
+
+### Effect kinds and lanes
+
+| Kind | Meaning | Example |
+|---|---|---|
+| `R` | reads a resource | `requests.get`, `File.ReadAllText`, `SELECT …` |
+| `W` | writes a resource | `session.commit()`, `File.WriteAllText`, `log.info` |
+| `M` | mutates program state | `self.total = 0`, `self.items.append(x)` |
+| `E` | emits a message | `bus.publish("orders.placed", …)` |
+| `N` | non-determinism | `time.time()`, `DateTime.UtcNow`, `random.random()` |
+| `?` | unresolved call | `callback()` |
+
+Every effect lands on a **lane**: a field as `Type.field`, with the qualified name of the
+declared type of the receiver (`orders.Receipt.total`), a parameter as `param:name`, a module global as
+`global:module.name`, a resource by name (`db`, `http`, `files`, `log`, `stdout`, or one a
+library rule names, like `topic:orders.placed`), and `N` on `ambient`. Effects on objects a
+function has just built are construction, not side effects, and are dropped.
+
+Summaries are **transitive**: a call takes on its callee's effects, with the callee's
+`self` and parameters remapped to the caller's receiver and arguments. A call on an abstract
+type or interface takes the effects of every override in the project (class-hierarchy
+analysis). Each finding carries its **evidence chain**, e.g.
+`SqlQuoteStore.save (line 28) -> self.session.commit() (shop/store.py:21)`.
+
+### TypeScript
+
+The TypeScript walker needs no Node and no compiler. Like the C# walker, it reads the source
+with tree-sitter and takes types from the class model, so it only sees declared types.
+`this.db.query(...)` matches the rule `Pool.query` because the class model says `db: Pool`.
+That type can come from a field, a constructor parameter property
+(`private readonly db: Pool`) or `this.db = db` in the constructor. It cannot type an
+unannotated local that holds a library call's result; when a call matters, annotate the
+local or add a `returns:` rule. Functions are named like this:
+
+- **Methods:** `pkg.Class.method`, where `pkg` is the directory path, as in the class model.
+- **Constructors:** `pkg.Class.constructor`.
+- **Arrow-function fields:** a field such as `onClick = () => {…}` is a method.
+- **Module functions:** `pkg.module.f`, for `function f()` and for `const f = () => …` at
+  the top level.
+
+Imports resolve as follows:
+
+- named, aliased, default and `* as ns` imports from relative paths, including `./x.js`,
+  resolve to project modules;
+- other imports are libraries, matched as `spec.name` (for example `pg.Pool`) or by the
+  receiver type.
+
+`.d.ts` files and `node_modules` are skipped.
+
+A call that returns a promise (an `async` function, a declared `Promise<…>` return, or a
+rule with `returns: Promise<…>`) is a **future** when nothing awaits or returns it. In
+`void this.bus.publish(e)`, the future's failure is lost; the spine shows an `async_call`
+with a pending window, and `forbidden-hazards` reports `unobserved_future`. These cases do
+not report it:
+
+- `await p` or `Promise.all([...])` (and `allSettled`, `race`, `any`) resolve the window;
+- `.catch(...)`, or a `.then` with two callbacks, handles the failure.
+
+Callbacks (`.then`, `setTimeout`, event handlers) are deferred code: they are not part of
+the enclosing function's effects. An arrow function that uses `this` counts as a `captured`
+escape. Packs `typescript-stdlib` and `node-postgres` are on by default.
+
+### `.cdec/effects.yaml` — what libraries do
+
+Library calls are described by rules, keyed by language. Starter packs (`python-stdlib`,
+`sqlalchemy`, `requests`, `httpx`, `redis`, `aiokafka`, `dotnet-bcl`, `efcore`,
+`typescript-stdlib`, `node-postgres`, …) are on by
+default (opt-in: `unity`, `confluent-kafka`, `stripe-dotnet`, …); `.cdec/effects.yaml` adds the project's own and overrides theirs — the most
+specific pattern wins, and a project entry beats a pack.
+
+```yaml
+# .cdec/effects.yaml
+packs: [unity]              # opt-in packs, on top of the defaults
+# defaults: false           # turn the default packs off
+python:
+  orders.Bus.publish:       # a project stub: a rule on a project function replaces its body
+    effects: [E]
+    lane: "topic:{arg0}"    # {arg0}: the call's first literal argument, `*` otherwise
+  mylib.cache.Cache.get:
+    effects: [R]
+    lane: cache
+  mylib.clock.now:
+    effects: [N]
+  mylib.text.slug:
+    pure: true
+  mylib.db.Session:          # what a call returns, for typing the receiver of later calls
+    returns: mylib.db.Session
+csharp:
+  "Acme.Bus.IBus.Publish*":
+    effects: [E]
+    lane: bus
+typescript:                 # Svelte shares these rules
+  EventBus.publish:         # receiver type + method, or `module.name` for an import
+    effects: [E]
+    lane: bus
+    lane_kind: queue
+```
+
+Fields: `effects`, `lane`, `target` (a finer address within the lane, same templates),
+`pure`, `ignore`, `mutates_receiver`, `returns`, `sql` (classify a literal SQL argument as
+`R` or `W` and take the table as target), and the structural fields used by diagrams
+(`step`, `async`, `join`, `guard`, `context`, …). Unknown fields are an error.
+
+### `forbidden-effects`
+
+**Fails when** a selected function has one of the listed effect kinds, directly or through
+any callee.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `in` | list of globs | Function or class qualified names, or `context:<name>`. Default: every function. |
+| `effects` | list of `R W M E N` | The kinds that must not occur. Required. |
+| `allow` | list of lane globs | Lanes that stay permitted (e.g. `["log"]`). |
+| `allow_self` | bool | Allow `M` on the owner's own fields. Default `false`. |
+| `transitive` | bool | Count callees' effects. Default `true`. |
+| `min_resolution` | `0`–`2` | Ignore evidence weaker than this tier. Default `0`. |
+| `unknown` | bool | Also fail on unresolved calls. Default `false`. |
+
+```yaml
+contexts:                         # optional: name where code runs
+  ui: ["shop.ui.**"]
+
+rules:
+  - id: domain-is-pure
+    type: forbidden-effects
+    in: ["shop.domain.**"]
+    effects: [R, W, E, N]
+    allow: ["log"]
+  - id: ui-does-not-write
+    type: forbidden-effects
+    in: ["context:ui"]
+    effects: [W]
+    unknown: true
+```
+
+```
+[domain-is-pure] (error) — 1 issue(s):
+  - E-2417CABA shop/domain/pricing.py:19: 'shop.domain.Pricing.current' has R on 'http':
+      PriceFeed.latest (line 19) -> requests.get() (shop/infra/repo.py:8).
+      Diagram: cdec esd shop.domain.Pricing.current
+```
+
+One finding per `(function, kind, lane)`; the detail is `kind:lane`, so the `E-` key does not
+move when lines do. Findings are exceptable like every rule finding.
+
+### `effect-signature-lock`
+
+**Fails when** a target's effect signature differs from the one recorded in the
+`effect_locks:` section of `rules.yaml`. `implementation-locks` freezes a body; this rule
+freezes a **behaviour**. Extracting helpers, reordering statements and renaming locals
+pass, as long as the function still touches the same lanes with the same kinds of
+effect. A new write, emit, clock read or unresolved call fails.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `targets` | list of globs | Function qualified names whose signature is frozen. Required. |
+
+```yaml
+rules:
+  - id: checkout-behaviour
+    type: effect-signature-lock
+    targets: ["shop.Checkout.place"]
+```
+
+```bash
+cdec check --automatic-exceptions effects            # record new targets (safe)
+cdec check --automatic-exceptions effects     --target shop.Checkout.place --force             # accept a changed behaviour (a lead's call)
+```
+
+```python
+# PASSES — the save moved into a helper; the signature is still `db: W`
+def place(self, order):
+    total = self._sum(order)
+    self.db.save(total)
+    return total
+
+# FAILS — a new emit: `+ E bus (was db: W; now bus: E · db: W)`
+def place(self, order):
+    total = self._sum(order)
+    self.db.save(total)
+    self.bus.publish(total)
+    return total
+```
+
+The detail is `unrecorded`, `changed` or `missing` (a recorded function that no longer
+exists). Like lock violations, these are **not acceptable as exceptions**: the change is
+accepted by rewriting the ledger, which a reviewer sees as a readable diff
+(`db: W` → `bus: E · db: W`). Every `changed` message ends with the `cdec esd` command
+that draws the function.
+
+### `spine-lock`
+
+**Fails when** the shape of a watched spine differs from the one recorded in the
+`spine_locks:` section of `rules.yaml`. `effect-signature-lock` freezes *which lanes* a
+function touches; this rule freezes *what it does, in which order*: the steps (calls,
+awaits, loops, guards, writes) with their effects, the lanes and the hazards. Line numbers
+and step ids are not part of the shape, so moving code or adding blank lines passes; a new
+call, a reordered step or a new hazard fails.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `targets` | list of globs | Functions whose spine is frozen. Optional: every `@spine(locked=True)` function is frozen anyway. |
+
+```yaml
+rules:
+  - id: locked-spines
+    type: spine-lock
+    severity: error
+```
+
+```bash
+cdec check -A spines                                           # record new spines (safe)
+cdec check -A spines --target game.Game.tick --force           # accept a changed spine (a lead's call)
+```
+
+The ledger is readable, so the review of a change is the diff of its steps:
+
+```yaml
+spine_locks:
+- target: game.Game.tick
+  steps:
+  - 'entry: tick(dt)'
+  - 'call: poll()  M self(input)'
+  - 'call: step()  M self(world.entities)'
+  - 'call: draw()  M self(renderer.frames)'     # the line a change adds
+  hazards: []
+  digest: 4f0c…
+```
+
+The detail is `unrecorded`, `changed` or `missing`. Like the other locks, these are **not
+acceptable as exceptions**. A `changed` message lists the steps added (`+`) and removed (`-`)
+and ends with the `cdec esd` command that draws the function.
+
+### Execution spine diagrams — `cdec esd`
+
+`cdec esd FUNCTION` draws one function as a spine of steps in program order. It shows the
+lanes the function touches, its loops, guards and branches, the windows in which it is
+suspended or waits on a pending task, and its effect signature in the footer. The output
+is `text`, `json` (the diagram document) or a deterministic `svg`. See
+[CLI reference §2.9](CLI_REFERENCE.md#29-the-behaviour-model-cdec-esd-cdec-effects).
+
+### `resources:` and `multiplicity:` — what the code cannot say
+
+Two more sections of `.cdec/effects.yaml` feed the hazard and component analyses:
+
+```yaml
+resources:                       # per canonical lane: who else writes it, and what protects it
+  db:                        { shared: true, guarantee: READ COMMITTED }
+  Game.SceneManager._inputs: { shared: true, guarantee: none, writers: [Net.Receiver.OnPacket] }
+multiplicity:                    # how many instances of a function run at once
+  shop.handlers.WalletService.debit: N
+```
+
+`guarantee` decides whether a read-then-write can lose an update. `serializable`,
+`repeatable read`, `snapshot` and `single-writer` prevent it; `none` and `read committed`
+do not. `writers` adds writers that are not in the source, such as another service. A
+function at multiplicity `N` is its own concurrent writer. `@multiplicity("N")` on the
+function says the same in code.
+
+### Hazards — what a spine shows
+
+Each `cdec esd` document ends with the **hazards** its spine exposes. They are computed
+once, for both languages, from the steps, windows and regions of the diagram plus the
+effect index (who else writes each lane):
+
+| Hazard | Severity | Raised when |
+|---|---|---|
+| `held_value` | error (warning if only `×N`) | a local read from a lane is used after a suspension, and something else can write that lane meanwhile |
+| `exposure` | error | a write to a shared lane depends on an earlier read of it, with no strong enough guard or guarantee between: a **lost update** |
+| `dual_write` | warning | two different resources or queues are written with no guard spanning both |
+| `unobserved_future` | warning | a task is started and never awaited, so its failure is lost |
+| `held_resource` | warning | a lock or transaction is held across a suspension |
+| `effect_outside_tx` | error | a lane the function opens a transaction on is written outside it |
+| `unguaranteed_abandon` | warning | a suspension that may never resume while a guard is held |
+| `order_dependent_effects` | warning | effects inside a loop over an unordered collection (`set`, `HashSet`, `Dictionary`) |
+| `retained_escape` | warning | a collaborator keeps `self` after the call that received it returns |
+| `overwritten_effect` | warning | the owner overwrites a field a collaborator wrote through `self`, with no read between |
+| `wide_handle` | info | `self` is handed out whole, but the receivers change only a few fields |
+| `reentrant_partial_state` | warning | `self` is handed out between writes to fields an `@invariant` ties together |
+
+The analysis orders steps linearly: loops are not unrolled. Assigning the held local again
+after the resume counts as revalidation. The result of an `await` arrives when the
+suspension ends, so it is never "held" across it.
+
+### `forbidden-hazards`
+
+**Fails when** a selected function's spine shows a listed hazard.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `in` | list of globs | Function or class names, or `context:<name>`. Default: every function. |
+| `hazards` | list | Hazard kinds from the table above. Required. |
+| `traces` | list | OpenTelemetry trace files, globs or folders. A hazard they demonstrate is reported as observed, and a warning becomes an error. See [Traces](#traces--observed-vs-possible). |
+| `evidence` | `any` \| `observed` | `observed`: report only the hazards the traces demonstrate. Default: `any`. |
+
+```yaml
+rules:
+  - id: handlers-safe
+    type: forbidden-hazards
+    in: ["shop.handlers.**"]
+    hazards: [exposure, unobserved_future, dual_write]
+```
+
+```python
+# FAILS — exposure (lost_update) on db, s1 → s4; unobserved_future; dual_write
+async def debit(self, wallet_id: str, amount: int) -> None:
+    row = await self.db.fetchval("SELECT balance FROM wallets WHERE id = $1", wallet_id)
+    balance = int(row)
+    if balance < amount:
+        raise InsufficientFunds(wallet_id)
+    await self.db.execute("UPDATE wallets SET balance = $1 WHERE id = $2",
+                          balance - amount, wallet_id)
+    asyncio.create_task(self.bus.publish({"type": "WalletDebited", "id": wallet_id}))
+
+# PASSES — one atomic UPDATE, and the event goes to an outbox in the same transaction
+async def debit(self, wallet_id: str, amount: int) -> None:
+    async with self.db.transaction():
+        status = await self.db.execute(
+            "UPDATE wallets SET balance = balance - $1 WHERE id = $2 AND balance >= $1",
+            amount, wallet_id)
+        if status == "UPDATE 0":
+            raise InsufficientFunds(wallet_id)
+        await self.db.execute("INSERT INTO outbox (type, wallet_id) VALUES ($1, $2)",
+                              "WalletDebited", wallet_id)
+```
+
+The detail is `hazard:lane:target`, for example `exposure:db:lost_update` or
+`held_value:Game.SceneManager._entities`. The message carries the steps, the other writers
+and the fix, and `cdec explain <key>` prints them in full.
+
+### `require-guard`
+
+**Fails when** a write to a selected lane is outside a guard of that lane (a lock, a
+transaction, a semaphore).
+
+| Option | Type | Meaning |
+|---|---|---|
+| `lane` | glob(s) | Diagram lanes whose writes need a guard, e.g. `db`. Required. |
+| `guard` | string | Guard kind: `lock`, `transaction`, `semaphore`, `using`. Default: any. |
+| `strength` | string | Required strength, e.g. `SERIALIZABLE`. Default: any. |
+| `in` | list of globs | As for `forbidden-hazards`. |
+
+Guards come from `with`/`async with`/`lock`/`using` blocks and from `guard:` library rules
+(`sqlalchemy.orm.Session.begin`, `*.Database.BeginTransaction*`). The detail is
+`lane:step label`; the first unguarded write is reported once per function.
+
+### `max-spine-steps`
+
+**Fails when** a selected function's spine has more than `max` steps, entry included.
+Steps are what `cdec esd` draws, so the bound follows suspensions, raises and branches, not
+lines.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `max` | int | The most steps allowed. Required. |
+| `in` | list of globs | As for `forbidden-hazards`. |
+
+### The component view — `cdec components`
+
+The component view aggregates every function's effects into one graph:
+
+- **components:** classes, lanes and resources;
+- **edges:** `calls`, `new`, `holds`, `R`, `W`, `M` and `E`;
+- **contexts:** components grouped by execution context, from `contexts:` in `rules.yaml`
+  and `@context` tags.
+
+Each edge lists the functions and lines behind it. Edges come from each function's direct
+effects, so the function that performs a write is the writer. Constructors initialising
+their own fields are not interaction.
+
+Three **overlays** turn edges into findings:
+
+| Overlay | On | Meaning |
+|---|---|---|
+| `unguarded_write` | `W`/`M` edge | it crosses from one context into another's lane, and the lane's guarantee does not cover it |
+| `held_read` | `R` edge | the value is held across a suspension while others can write the lane |
+| `retained_access` | `holds` edge | a component keeps a reference to another |
+
+Scopes: `all`, `subsystem:<namespace>`, `context:<name>`, `lane:<glob>`,
+`neighbourhood:<function>[:depth]`, and `component:<A,B,…>[:depth]` (the classes or lanes
+named, and the components within `depth` edges of them, 1 by default). Rules select components with globs over component ids
+(a class, or a lane such as `Game.SceneManager._entities`), `context:<name>` and
+`subsystem:<namespace>`. See
+[CLI reference §2.9](CLI_REFERENCE.md#29-the-behaviour-model-cdec-esd-cdec-effects).
+
+### `forbidden-interactions`
+
+**Fails when** a component in `from` has an edge of a listed kind to a component in `to`,
+directly or through a call. When the UI calls `cart.add(...)`, it writes the cart just as
+surely as `cart.total = 0` does.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `from` | selectors | The acting side. Required. |
+| `to` | selectors | The side acted on. Required. |
+| `kinds` | list | `calls R W M E new holds`. Default: all. |
+
+```yaml
+  - id: ui-reads-domain-only
+    type: forbidden-interactions
+    from: ["shop.ui.**"]
+    to: ["shop.domain.**"]
+    kinds: [W, M, E]
+```
+
+```python
+class CartView:                      # PASSES — reads only
+    def render(self) -> str:
+        return f"{self.cart.count()} items, {self.cart.total}"
+
+class AddButton:                     # FAILS — M on Cart.items and Cart.total, through add()
+    def on_click(self, item: str) -> None:
+        self.cart.add(item, 10)
+```
+
+The detail is `source->target:kinds`. A component's own state, reached through its own
+helpers, does not count.
+
+### `max-writers`
+
+**Fails when** a lane is written by more than `max` distinct components. This catches the
+fan-in that no single file shows.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `lane` | glob(s) | Canonical lanes. Default: every lane. |
+| `max` | int | Required. |
+
+The element is the lane, and the detail is `writers:N`.
+
+### `context-boundaries`
+
+**Fails when** an edge carries a listed overlay.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `forbid_overlays` | list | `unguarded_write`, `held_read`, `retained_access`. Default `[unguarded_write]`. |
+| `contexts` | list | Only edges into or out of these contexts. Default: all. |
+
+```yaml
+contexts:
+  simulation: ["Game.SceneManager", "Game.SceneManager.**"]
+  view:       ["Game.View.**"]
+  network:    { match: ["Net.**"], multiplicity: "1" }
+rules:
+  - id: no-unguarded-cross-context-writes
+    type: context-boundaries
+```
+
+```
+[no-unguarded-cross-context-writes] (error)
+  - [E-A5878979] Net.Receiver — Net/Receiver.cs:15: unguarded_write: 'Net.Receiver' →
+      'Game.SceneManager._inputs' (W), context network → simulation: Net.Receiver.OnPacket line 15.
+```
+
+The detail is `overlay:source->target`.
+
+### `writers-only`
+
+**Fails when** a function that is not allowed writes a lane. The lane can be a field
+(`Game.SceneManager._entities`) or a resource (`db`). Only the direct writer is named; its
+callers are not.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `lane` | glob(s) | Canonical lanes. Required. |
+| `allow` | globs | Function or class names that may write. Required. |
+| `kinds` | list | Effect kinds that count as writing. Default `[W, M, E]`. |
+
+The detail is `kind:lane`.
+
+### `no-retained-escape`
+
+**Fails when** a handle of a listed type outlives the call that received it.
+
+| Option | Type | Meaning |
+|---|---|---|
+| `of` | type globs | e.g. `["game.Planner"]`. Required. |
+| `escape` | list | `retained` (stored in a field), `published` (queue, thread), `captured` (closure), `returned`, `argument`. Default `[retained, published]`. |
+
+```python
+class AuditSystem(System):
+    def collect(self, planner: Planner, frame: int) -> None:
+        self.last_planner = planner        # FAILS planner-not-retained
+```
+
+The detail is `escape:type:what`.
+
+### Traces — observed vs possible
+
+What the analysis says is **possible**; an OpenTelemetry trace shows what **did** happen.
+`cdec esd --traces`, `cdec traces`, the `trace-agreement` rule, and the `traces:` option
+of `forbidden-hazards` and `architecture` read OTLP/JSON files (the collector's file
+exporter, one export per file or per line).
+
+Each span is matched to a step:
+
+| Span | Matched by |
+|---|---|
+| `code.filepath` + `code.lineno` in an analysed file | the step at that line of the function containing it (the suffix of the path is enough: `/srv/app/shop/x.py` matches `shop/x.py`) |
+| under a function span (`code.namespace` + `code.function`) of an analysed function | that function's step that made the call: by the callee's name when a function span is in between, else by location, else by the order of compatible steps |
+| under a function span the model does not know (a plugin, a framework) | passed through; the function becomes the step's observed callee |
+
+Resource spans become effects by the semantic conventions: `db.system` with
+`db.operation` or the statement (R for `SELECT`, `GET`, `find`, … and W otherwise; the
+table from `db.sql.table` or the statement), `messaging.system` (E for publish, R for
+receive), and HTTP client spans (R for GET, HEAD and OPTIONS, W otherwise). They land on a
+lane by its name, by its category (`db` takes SQL and document stores, `cache` Redis), or by
+`system:` on the lane in `.cdec/effects.yaml`:
+
+```yaml
+resources:
+  bus: {system: kafka}       # spans with messaging.system = kafka land on lane `bus`
+```
+
+Enrichment **never adds steps**. It:
+
+- marks observed steps (`◉×n`, the number of invocations) and changes the provenance of
+  the effects and messages they confirm from `static` to `observed`;
+- replaces a `?` with the effects observed under it, and records the observed callee;
+- promotes a hazard the traces **demonstrate** to `evidence: observed`, with a warning
+  raised to an error:
+  - `exposure`, `held_value`: another actor's write to the same lane and table lands
+    between the read and the write of one traced invocation;
+  - `dual_write`: the first write lands and the second fails.
+
+A hazard that is only possible keeps `evidence: static`.
+
+### `trace-agreement`
+
+**Fails when** the traces and the static analysis disagree (spec 14.4).
+
+| Category | Detail | Meaning |
+|---|---|---|
+| `unpredicted` | `unpredicted:call:kind:lane:target` | a span shows an effect that a resolved step does not have: a rule in `.cdec/effects.yaml` is missing or wrong |
+| `unmatched` | `unmatched:kind:system:target` | a span in analysed code that no step accounts for: the code changed since the trace was recorded |
+| `filled` | `filled:call:kind:lane:target` | a `?` the traces resolve: a rule would make it static |
+| `unobserved` | `unobserved:call:kind:lane:target` | an observed function's effect on a resource or queue that no trace shows: a coverage note |
+
+| Option | Type | Meaning |
+|---|---|---|
+| `traces` | list | Trace files, globs or folders, relative to the project root. Default: `.cdec/traces/`. |
+| `checks` | list | Categories to report. Default: `unpredicted`, `unmatched`. |
+| `in` | list of globs | Function or class names, or `context:<name>`. Default: every function. |
+
+```yaml
+rules:
+  - id: traces-agree
+    type: trace-agreement
+    traces: [.cdec/traces]
+  - id: demonstrated-hazards
+    type: forbidden-hazards
+    hazards: [exposure, held_value, dual_write]
+    traces: [.cdec/traces]
+    evidence: observed          # only what a traced run demonstrates
+```
+
+```text
+$ cdec esd shop.handlers.WalletService.debit --traces .cdec/traces
+    s5 await      record()  [W]  — …; write → db (audit_log) ◉  ◉×2 (plugins.audit.SqlAudit.record)
+hazard [error, observed] exposure: Lost update on db (wallets): … Observed: in trace a1a1a1a1,
+  another run of shop.handlers.WalletService.debit writes db (wallets) (trace b2b2b2b2)
+  inside the 34 ms window s1 → s4.
+```
+
+See [the traced wallet case](../tests/cases/effects/trace-agreement/python/wallet-traced/README.md).
+
+### `cdec explain <key>`
+
+`cdec explain E-…` prints the evidence behind one finding:
+
+- its rule, location and message;
+- the call chain behind each effect;
+- for a hazard: its steps, the other writers and the fix;
+- how to accept it, or the rebaseline command when it cannot be accepted.
+
+`--diagram` appends the function's spine. It works for every engine's keys; the behaviour
+evidence is added for `E-` keys.
+
+### `analysis: effects` — tag conformance on effect summaries
+
+`tag-conformance` takes an `analysis` option, `heuristic` (the default) or `effects`:
+
+```yaml
+  - id: tags-must-be-honoured
+    type: tag-conformance
+    analysis: effects
+```
+
+With `effects`, for Python and C#:
+
+| Tag | Checked as | Detail |
+|---|---|---|
+| `@immutable` | no `M` on the class's fields outside its constructors, from any function | `method.field`, or `Writer.qn.field` |
+| `@no_side_effects` | no `R W E N`, no `M` except on fresh objects; `allow` honoured; `?` silent | `operation:kind:lane` |
+| `@factory` / `@no_instantiation` | over **resolved** constructions (import aliases, `module.Class(...)`, C# target-typed `new()`) | `method->Type` |
+
+`@pure` and `@effects` are checked whenever they are present, under either analysis. Other
+languages keep the heuristics. Details of findings that both analyses produce are the same,
+so switching analysis keeps existing exceptions valid; `cdec check -A rules` accepts the new
+findings in one reviewable diff.
+
+### `pure`
+
+**Fails when** the operation's transitive summary is not empty — including any unresolved
+call. `allow` is honoured. Detail `operation:kind:lane` (`apply:?:?` for an unknown).
+
+```python
+@pure
+def norm(xs: list[float]) -> float:
+    return sum(x * x for x in xs) ** 0.5      # passes
+
+@pure
+def apply(fn, x: float) -> float:
+    return fn(x)                              # fails: unresolved call
+```
+
+### `effects`
+
+**Declares** the operation's effect signature; the inferred one must match **both ways**:
+
+- an inferred effect the tag does not list is `operation:undeclared:kind:lane`;
+- a listed glob no inferred effect matches is `operation:stale:kind:glob`.
+
+| Parameter | Meaning |
+|---|---|
+| `reads` | lane globs for `R` |
+| `writes` | lane globs for `W` and `M` |
+| `emits` | lane globs for `E` |
+| `nondeterministic` | `True` permits `N` |
+
+```python
+@effects(emits=["topic:orders.*"])
+def place(self, order_id: str) -> None:
+    self.bus.publish("orders.placed", {"id": order_id})
+```
+
+### `spine`
+
+**Watches** a function: the main loop of a game, the handler of a request, the step of a
+simulation. It is the function a team wants to follow from one version to the next.
+
+- It is listed first on the **Behaviour** page of `cdec ui`, under *Watched spines*, and by
+  `cdec spines`.
+- In Python and C#, the parser draws it as a **UML sequence** (named after `name`, or
+  `Class.method`), so it is on the **Diagrams** page, in the XMI, and in `cdec diff` and
+  proposals. TypeScript functions get the execution spine, not a UML sequence.
+- Every snapshot records its execution spine (`<id>.diagrams.json`), so a snapshot can be
+  compared with the code of now.
+
+| Parameter | Meaning |
+|---|---|
+| `name` | The title of the diagram. |
+| `allow` | Lane globs. A static effect on a lane outside them fails: `fn:outside:kind:lane`. |
+| `forbid` | Hazard kinds (`exposure`, `dual_write`, `unobserved_future`, …). The spine showing one fails: `fn:hazard:kind:lane`. |
+| `locked` | `True`: the [`spine-lock`](#spine-lock) rule freezes the shape of the spine. |
+
+```python
+from cdec_rules import spine
+
+class Game:
+    @spine(name="Game loop", allow=["self", "Game.World.*"], forbid=["exposure"], locked=True)
+    def tick(self, dt: float) -> None:
+        self.input.poll()
+        self.world.step(dt)
+        self.renderer.draw(self.world)    # fails `allow` if Renderer state is not listed
+```
+
+```csharp
+[Spine(Name = "Game loop", Allow = new[] { "Game.World.*" }, Locked = true)]
+public void Tick(float dt) { _world.Step(dt); _renderer.Draw(_world); }
+```
+
+`allow` and `forbid` are checked by `tag-conformance` in every language of the behaviour
+model; an unknown effect (`?`) is never inside `allow`.
+
+### `context`, `multiplicity`, `owns`, `invariant`
+
+Captured on the model (badges, XMI, diff, `frozen-rules`) and read by the behavioural rules:
+
+- `@context("simulation")` — names the execution context of a class or operation; the
+  `contexts:` map in `rules.yaml` does the same by glob (tags win).
+  `forbidden-effects` selects with `in: ["context:simulation"]`.
+- `@multiplicity("1" | "N" | "?")` — how many instances run at once.
+- `@owns("lane")` — declared data ownership: only the class and its subclasses write the
+  lane. A bare field name means the class's own field (`@owns("count")`), anything else is a
+  canonical lane glob (`db`, `Game.SceneManager._entities`). Checked by `tag-conformance`
+  through effect summaries; the detail is `Writer.qn->lane`.
+- `@invariant("expr")` — fields that must change together (`count == len(commands)`). A
+  method of the class that changes some of the named fields but not the others fails, with
+  detail `method:expr`. The hazard `reentrant_partial_state` reads the same tag.
+
+```python
+@owns("count")
+@invariant("count == len(commands)")
+class Planner:
+    def add(self, c: Command) -> None:     # passes: both change
+        self.commands.append(c)
+        self.count = len(self.commands)
+
+    def reset(self) -> None:               # fails the invariant: commands without count
+        self.commands.clear()
+
+class AuditSystem:
+    def collect(self, planner: Planner) -> None:
+        planner.count += 1                 # fails @owns: game.AuditSystem.collect->game.Planner.count
+```
+
+---
+
+# 9 · Solution architecture
+
+`cdec architecture` draws the system one level above classes: **containers** (services,
+apps, jobs), **data stores**, **topics and queues**, and **external systems**, with the
+**relations** between them. Nothing is drawn by hand. The view is derived from:
+
+| Element | Derived from |
+|---|---|
+| a service or app | its entry point: a `.csproj` (`Microsoft.NET.Sdk.Web` → ASP.NET Core service, `Sdk.Worker`, `OutputType Exe` → app; libraries are skipped), a `package.json` (server or app dependencies), a Python app (`FastAPI()`, `Flask(__name__)`, Starlette, Quart, Sanic, Django's `manage.py`) |
+| how many run (`×1`, `×N`) | `docker-compose` `deploy.replicas`/`scale` (default 1), Kubernetes `replicas` and `HorizontalPodAutoscaler.maxReplicas`, Helm `replicaCount`/`autoscaling` |
+| a store or broker | an image-only compose service or Kubernetes workload (`postgres:16` → PostgreSQL 16, `bitnami/kafka` → Kafka, `redis` → Redis, …), or a Terraform resource (`aws_db_instance`, `aws_sqs_queue`, …) |
+| a job | a Kubernetes `CronJob` or `Job` |
+| a relation | each container's **direct effects** (§8): a write on lane `db` lands on the store that serves `db`, an emit on `kafka` with target `orders` on the broker, via topic `orders`; an HTTP call lands on the container whose host it names (compose service, Kubernetes `Service`, environment URL), or on an external system |
+| an external system | an SDK lane (`stripe`), an outbound host (`hooks.slack.com`), or `externals:` |
+
+Each container is analysed in its own language (`python`, `csharp`, `typescript`), with the
+same `.cdec/effects.yaml`. A container that runs as `×N` analyses with multiplicity `N`,
+so its hazards account for replicas.
+
+A relation is keyed `from → to (via)`: the table, topic or route is part of its identity, so
+a new table write never hides behind an allowed one. Its **style** is `sync` (calls), `async`
+(topics) or `data` (stores); its **kinds** are `R`, `W`, `E` and `calls`; its **evidence**
+is the functions and lines behind it. What static analysis cannot place — a URL built at
+run time, a `db` lane with two candidate stores — is listed as **unresolved** with the
+reason, never guessed.
+
+### `.cdec/architecture.yaml` — the declared layer
+
+Only the decisions are written down. `cdec architecture --derive` writes a first one that
+declares every derived relation; review it and delete what should not exist.
+
+```yaml
+root: .                     # the repository, relative to the folder holding .cdec/
+systems:
+  shop: {label: Order platform, owner: team-platform}
+containers:                 # optional: name, group or describe a container
+  orders: {system: shop, owner: team-orders, label: Orders}
+  legacy: {path: services/legacy, language: python, kind: service}   # declare one
+stores:                     # which lanes land on which store or broker
+  postgres: {lanes: [db]}
+externals:                  # SDK lanes and outbound hosts
+  stripe: {label: Stripe, lanes: [stripe], hosts: [api.stripe.com]}
+relations:                  # the allowed relations; every other one is undeclared
+  - {from: orders, to: postgres, via: orders, kinds: [W], why: "ADR-12"}
+  - {from: payments, to: stripe}                   # no via: any route
+ownership:                  # who may write a table or topic
+  postgres/orders: orders
+```
+
+### `architecture`
+
+**Fails when** the derived view disagrees with the declared layer or the pinned baseline.
+Its issues key as `R-`, like the reference gate.
+
+| Category | Detail | Fails when |
+|---|---|---|
+| `undeclared` | `undeclared:from->to:via` | the code has a relation no declared relation allows |
+| `undeclared-kind` | `undeclared-kind:from->to:via:kind` | a declared relation is used with a kind it does not list |
+| `stale` | `stale:from->to:via` | a declared relation that no code derives |
+| `ownership` | `ownership:store/via` | a container writes data `ownership:` gives to another |
+| `hazard` | `hazard:kind:from->to:via` | a hazard listed in `hazards:` is on a relation's evidence |
+| `new-container`, `removed-container` | `new-container:id` | the containers changed since the baseline |
+| `new-relation`, `removed-relation` | `new-relation:from->to:via` | the relations changed since the baseline |
+| `unpredicted` | `unpredicted:from->to:via` | with `traces:`, a relation that ran but that no code derives |
+
+```yaml
+- id: platform-architecture
+  type: architecture
+  hazards: [dual_write]         # hazards to report on relations (default: none)
+  # checks: [undeclared, stale] # default: every category the inputs make possible
+  # baseline: .cdec/architecture.json
+  # traces: [.cdec/traces]     # mark the relations that ran; fill URLs built at run time
+```
+
+The baseline (`.cdec/architecture.json`) is pinned with `cdec architecture --pin`, or with
+`cdec check --automatic-exceptions reference`, so approving an architectural change is part
+of its pull request. Without a declared layer, a baseline or `hazards:`, the rule is skipped.
+
+A hazard rolls up onto a relation when it is on the relation's lane and at the step of its
+evidence: the dual write of `OrderService.place` (write `db`, then emit `kafka`) is reported
+on `orders → kafka (orders)`. Run `cdec esd` on the function to see the spine.
+
+```text
+relation                           style  kinds  declared  derived  finding
+orders → kafka (orders)            async  E      yes       yes      dual_write@app.OrderService.place
+payments → postgres (orders)       data   W      no        yes      undeclared
+notifications → kafka (payments)   async  R      yes       no       stale
+```
+
+Opt-in effect packs for services: `confluent-kafka` (C# producers and consumers, the topic
+as target) and `stripe-dotnet` (Stripe services as lane `stripe`). See
+[the order-platform case](../tests/cases/architecture/architecture/polyglot/order-platform/README.md)
+and [CLI reference](CLI_REFERENCE.md).
+
+---
 
 ## Where to go next
 

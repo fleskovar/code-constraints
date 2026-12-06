@@ -1,0 +1,6 @@
+rules:
+  - id: ui-reads-domain-only
+    type: forbidden-interactions
+    from: ["shop.ui.**"]
+    to: ["shop.domain.**"]
+    kinds: [W, M, E]

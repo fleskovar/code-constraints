@@ -493,7 +493,7 @@ def update(
     typer.echo(f"\ncode-constraints updated at {repo_root}")
 
 
-AUTO_ACCEPT_CHOICES = ("rules", "locks", "reference", "all")
+AUTO_ACCEPT_CHOICES = ("rules", "locks", "effects", "spines", "reference", "all")
 
 
 @app.command()
@@ -532,20 +532,23 @@ def check(
             "Accept the code as it stands now instead of failing on it. "
             "rules = grandfather every current violation into `exceptions:`; "
             "locks = record digests for newly @locked code; "
+            "effects = record effect signatures for new `effect-signature-lock` targets; "
+            "spines = record the shapes of new locked spines (`spine-lock`); "
             "reference = re-snapshot reference.xmi; "
             "all = every one of those. Repeatable or comma-separated."
         ),
     ),
     force: bool = typer.Option(
         False, "--force",
-        help="With `--automatic-exceptions locks`, also re-baseline implementations "
-             "that have CHANGED and drop released entries. This is the privileged "
-             "operation: it accepts a change to frozen code.",
+        help="With `--automatic-exceptions locks` (or `effects`, `spines`), also re-baseline "
+             "implementations (effect signatures, spine shapes) that have CHANGED and drop released "
+             "entries. This is the privileged operation: it accepts a change to frozen "
+             "code or frozen behaviour.",
     ),
     target: list[str] = typer.Option(
         [], "--target", metavar="GLOB",
-        help="With `--automatic-exceptions locks`, limit the operation to the "
-             "locked elements matching these qualified-name globs, so `--force` "
+        help="With `--automatic-exceptions locks` or `effects`, limit the operation to "
+             "the locked elements matching these qualified-name globs, so `--force` "
              "re-baselines the one change that was approved rather than every "
              "lock that drifted. Repeatable or comma-separated.",
     ),
@@ -581,8 +584,10 @@ def check(
         raise typer.BadParameter(f"--fail-on must be error|warning|none, got {fail_on!r}") from exc
     accept = _parse_auto_accept(automatic_exceptions)
     only = _split_csv(target)
-    if only and "locks" not in accept:
-        raise typer.BadParameter("--target applies to `--automatic-exceptions locks`")
+    if only and not accept & {"locks", "effects", "spines"}:
+        raise typer.BadParameter(
+            "--target applies to `--automatic-exceptions locks`, `effects` or `spines`"
+        )
 
     cfg = _load_config_cli(config_dir)
     source_path = source.resolve() if source else cfg.source_for("check")
@@ -676,7 +681,7 @@ def _parse_auto_accept(values: list[str]) -> set[str]:
                 )
             out.add(item)
     if "all" in out:
-        out = {"rules", "locks", "reference"}
+        out = {"rules", "locks", "effects", "spines", "reference"}
     return out
 
 
@@ -706,7 +711,10 @@ def _apply_automatic_exceptions(
 
     ordered = (
         ("reference", "reference-architecture"),
+        ("reference", "architecture"),
         ("locks", "implementation-locks"),
+        ("effects", "effect-signature-lock"),
+        ("spines", "spine-lock"),
     )
     for what, type_name in ordered:
         if what not in accept:
@@ -715,9 +723,11 @@ def _apply_automatic_exceptions(
         # A reference is a snapshot, so it reads the folder of the snapshots.
         step_info = (
             replace(ctx_info, source=snapshot_source)
-            if what == "reference" and snapshot_source is not None
+            if type_name == "reference-architecture" and snapshot_source is not None
             else ctx_info
         )
+        if not rules and type_name == "architecture":
+            continue  # pinned only when an `architecture` rule asks for it
         if not rules and what == "reference":
             # The reference is also the baseline of every `scope: diff` rule,
             # so it is re-snapshotted without a `reference-architecture` rule.
@@ -737,7 +747,7 @@ def _apply_automatic_exceptions(
                     force=force,
                     # `--target` names locked elements. The reference is one
                     # snapshot, so it has nothing to narrow.
-                    only=only if what == "locks" else (),
+                    only=only if what in ("locks", "effects", "spines") else (),
                 )
             except RuleSkipped as exc:
                 typer.echo(f"  skipped: {exc}")
@@ -748,7 +758,8 @@ def _apply_automatic_exceptions(
                 _record_history(
                     config_dir,
                     "checkpoint",
-                    "Reference re-snapshotted",
+                    "Architecture baseline pinned" if type_name == "architecture"
+                    else "Reference re-snapshotted",
                     rule.reference_path(_auto_accept_context(step_info)),  # type: ignore[attr-defined]
                     note,
                 )
@@ -766,7 +777,8 @@ def _apply_automatic_exceptions(
             typer.echo(
                 f"  {len(refused)} lock violation(s) were NOT grandfathered — a frozen "
                 f"implementation is accepted with "
-                f"`--automatic-exceptions locks --force`, never as an exception:"
+                f"`--automatic-exceptions locks --force`, a frozen effect signature with "
+                f"`--automatic-exceptions effects --force`, never as an exception:"
             )
             for v in refused:
                 typer.echo(f"    - [{v.key()}] {v.qualified_name}")
@@ -933,6 +945,575 @@ def abstractions(
     if rows:
         typer.echo(format_text(rows))
     typer.echo(f"{len(rows)} candidate pairs at threshold {threshold} in {source_path}", err=True)
+
+
+# ---------------------------------------------------------------------------
+# The behaviour model: `cdec esd` and `cdec effects` (read-only).
+# ---------------------------------------------------------------------------
+
+
+def _behaviour_cli(source: Path | None, lang: str | None, config_dir: Path):  # type: ignore[no-untyped-def]
+    from code_constraints.effects import UnsupportedEffectsLanguage, build_behaviour
+    from code_constraints.effects.effects_file import EffectsFileError
+
+    source_path, chosen_lang, _ = _resolve_reference_inputs(source, lang, None, config_dir)
+    try:
+        return build_behaviour(source_path, chosen_lang, None,
+                               config_dir if config_dir.is_dir() else None)
+    except (UnsupportedEffectsLanguage, EffectsFileError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+
+
+def _against(spec: str, kind: str, target: str, doc: dict[str, Any] | None,
+             source: Path | None, lang: str | None, config_dir: Path) -> dict[str, Any]:
+    """`--against`: the older version of a diagram and what changed."""
+    from code_constraints.diagrams import DiagramError, compare
+
+    source_path, chosen_lang, _ = _resolve_reference_inputs(source, lang, None, config_dir)
+    try:
+        return compare(spec, kind, target, now=doc,
+                       cfg=config_dir if config_dir.is_dir() else None,
+                       source=source_path, language=chosen_lang, project_root=Path.cwd())
+    except DiagramError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+
+
+def _print_against(spec: str, kind: str, target: str, doc: dict[str, Any] | None,
+                   source: Path | None, lang: str | None, config_dir: Path,
+                   fmt: str, out: Path | None) -> None:
+    import json
+
+    from code_constraints.diagrams import render
+    from code_constraints.effects.spine import diff_text
+
+    result = _against(spec, kind, target, doc, source, lang, config_dir)
+    if fmt == "json":
+        payload = json.dumps({"doc": doc, "against": spec, "label": result["label"],
+                              "diff": result["diff"]}, indent=2, ensure_ascii=False) + "\n"
+    elif fmt == "svg":
+        payload = render(kind, doc) if doc is not None else ""
+    else:
+        payload = diff_text(result["diff"], title=f"{kind} {target} against {result['label']}".replace(
+            "  ", " ")) + "\n"
+    if out is not None:
+        out.write_text(payload, encoding="utf-8")
+        typer.echo(f"wrote {out}", err=True)
+    else:
+        typer.echo(payload, nl=False)
+
+
+@app.command()
+def spines(
+    source: Path | None = typer.Argument(
+        None, exists=True, file_okay=False, dir_okay=True,
+        help="Source tree (default: `source:` of .cdec/rules.yaml).",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    fmt: str = typer.Option("text", "--format", help="text | json"),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    against: str | None = typer.Option(
+        None, "--against",
+        help="Compare every watched spine with an older version: rev:<git ref>, "
+             "snapshot:<id> or view:<name>.",
+    ),
+    fail_on_change: bool = typer.Option(
+        False, "--fail-on-change", help="With --against: exit 1 when a spine changed."),
+) -> None:
+    """List the watched spines: the functions tagged `@spine` (C# `[Spine]`),
+    with their title and constraints (`allow`, `forbid`, `locked`).
+
+    With `--against`, each is compared with an older version, so a pull
+    request shows how its main loops and handlers changed. Draw one with
+    `cdec esd <function>`; the Behaviour page of `cdec ui` lists them first.
+    """
+    import json
+
+    from code_constraints.effects.spine import diff_text, tagged
+
+    if fmt not in ("text", "json"):
+        raise typer.BadParameter("use text or json", param_hint="--format")
+    model = _behaviour_cli(source, lang, config_dir)
+    watched = tagged(model)
+    rows: list[dict[str, Any]] = []
+    changed = 0
+    for qn, tag in watched.items():
+        row: dict[str, Any] = {"function": qn, **vars(tag)}
+        if against:
+            from code_constraints.effects.components import esd_cached
+
+            result = _against(against, "spine", qn, esd_cached(model, qn), source, lang, config_dir)
+            row["label"], row["diff"] = result["label"], result["diff"]
+            changed += not result["diff"]["same"]
+        rows.append(row)
+    if fmt == "json":
+        typer.echo(json.dumps(rows, indent=2, ensure_ascii=False))
+    else:
+        for row in rows:
+            opts = [f"allow={row['allow']}" if row["allow"] else "",
+                    f"forbid={row['forbid']}" if row["forbid"] else "",
+                    "locked" if row["locked"] else ""]
+            title = f'  "{row["name"]}"' if row["name"] else ""
+            typer.echo(f"{row['function']}{title}  {' '.join(o for o in opts if o)}".rstrip())
+            if "diff" in row:
+                for line in diff_text(row["diff"], title=f"  against {row['label']}").splitlines():
+                    typer.echo(f"  {line}" if not line.startswith("  ") else line)
+        if not rows:
+            typer.echo("no function is tagged @spine")
+    typer.echo(f"{len(rows)} watched spine(s)" + (f", {changed} changed" if against else ""),
+               err=True)
+    if fail_on_change and changed:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def esd(
+    function: str = typer.Argument(..., help="Qualified name of the focal function, e.g. shop.Orders.place."),
+    source: Path | None = typer.Argument(
+        None, exists=True, file_okay=False, dir_okay=True,
+        help="Source tree (default: `source:` of .cdec/rules.yaml).",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    fmt: str | None = typer.Option(None, "--format", help="text | json | svg (default: from -o, else text)."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Write to this file instead of stdout."),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    traces: list[str] | None = typer.Option(
+        None, "--traces",
+        help="OpenTelemetry traces (OTLP/JSON files, globs or folders) to lay over the "
+             "diagram. Repeatable.",
+    ),
+    against: str | None = typer.Option(
+        None, "--against",
+        help="Compare with an older version and print what changed: rev:<git ref>, "
+             "snapshot:<id>, view:<name> (a shared view of .cdec/views/) or a .json file "
+             "written with --format json.",
+    ),
+) -> None:
+    """Draw the execution spine diagram of one function: its steps in program
+    order, the lanes it touches (owner state, collaborators, resources, queues),
+    suspension windows, and its effect signature.
+
+    Python, C# and TypeScript. The diagram is computed from the same effect summaries the
+    behavioural rules check, and its SVG is deterministic.
+
+    With `--traces`, what the traces observed is marked (◉), a `?` is filled
+    with what was observed under it, a hazard the traces demonstrate is
+    promoted to observed, and the disagreements are listed.
+
+    With `--against`, the spine is compared with an older version: steps
+    added (+), removed (-) and changed (~), and lanes, hazards and effects that
+    came or went. `--format json` gives `{doc, against, label, diff}`.
+    """
+    import json
+
+    from code_constraints.effects.esd import EsdError, build_esd, validate
+    from code_constraints.effects.esd_render import render_svg, render_text
+
+    if fmt is None:
+        suffix = out.suffix.lower() if out is not None else ""
+        fmt = {".svg": "svg", ".json": "json"}.get(suffix, "text")
+    if fmt not in ("text", "json", "svg"):
+        raise typer.BadParameter("use text, json or svg", param_hint="--format")
+    model = _behaviour_cli(source, lang, config_dir)
+    try:
+        doc = build_esd(model, function)
+    except EsdError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    if traces:
+        from code_constraints.effects.traces import TraceFileError, trace_index
+
+        try:
+            idx = trace_index(model, list(traces), Path.cwd())
+        except (TraceFileError, OSError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=2) from exc
+        enriched, _found = idx.enrich(function)
+        if enriched is not None:
+            doc = enriched
+        if function not in idx.by_fn:
+            typer.echo(f"note: no span of the traces matches {function}", err=True)
+    problems = validate(doc)
+    for p in problems:
+        typer.echo(f"warning: ESD invariant {p}", err=True)
+    if against:
+        _print_against(against, "spine", function, doc, source, lang, config_dir, fmt, out)
+        return
+    if fmt == "json":
+        payload = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    elif fmt == "svg":
+        payload = render_svg(doc)
+    else:
+        payload = render_text(doc)
+    if out is not None:
+        out.write_text(payload, encoding="utf-8")
+        typer.echo(f"wrote {out}", err=True)
+    else:
+        typer.echo(payload, nl=False)
+
+
+@app.command("traces")
+def traces_cmd(
+    files: list[str] = typer.Argument(
+        None, help="OpenTelemetry traces: OTLP/JSON files, globs or folders "
+                   "(default: .cdec/traces/).",
+    ),
+    source: Path | None = typer.Option(
+        None, "--source", exists=True, file_okay=False, dir_okay=True,
+        help="Source tree (default: `source:` of .cdec/rules.yaml).",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    fmt: str = typer.Option("text", "--format", help="text | json"),
+    coverage: bool = typer.Option(
+        False, "--coverage", help="Also list predicted effects no trace shows."),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Compare what the code can do with what traces show it did (spec 14.4).
+
+    Every span is matched to a step of the behaviour model by code location
+    and function spans. The report lists: `unpredicted` (an effect a resolved
+    step does not have statically), `unmatched` (a span in analysed code no
+    step accounts for), `filled` (a `?` the traces resolve), `unobserved`
+    (with --coverage) and the hazards the traces demonstrate. Exits 1 when
+    there is an unpredicted or unmatched span.
+    """
+    import json
+
+    from code_constraints.effects.traces import TraceFileError, trace_index
+
+    if fmt not in ("text", "json"):
+        raise typer.BadParameter("use text or json", param_hint="--format")
+    model = _behaviour_cli(source, lang, config_dir)
+    patterns = list(files or []) or [str(config_dir / "traces")]
+    try:
+        idx = trace_index(model, patterns, Path.cwd())
+    except (TraceFileError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    docs, found = idx.report()
+    if not coverage:
+        found = [d for d in found if d.category != "unobserved"]
+    observed = [{"function": qn, "kind": h["kind"], "severity": h["severity"],
+                 "message": h["message"]}
+                for qn, doc in sorted(docs.items()) for h in doc.get("hazards") or []
+                if h.get("evidence") == "observed"]
+    errors = [d for d in found if d.severity == "error"]
+    if fmt == "json":
+        typer.echo(json.dumps({
+            "spans": len(idx.spans), "functions": sorted(docs),
+            "foreign": len(idx.foreign),
+            "disagreements": [d.to_json() for d in found],
+            "observed_hazards": observed}, indent=2, ensure_ascii=False))
+    else:
+        typer.echo(f"{len(idx.spans)} span(s); {len(docs)} function(s) observed; "
+                   f"{len(idx.foreign)} span(s) outside the analysed code")
+        for qn in sorted(docs):
+            n = docs[qn].get("observed", {}).get("invocations", 0)
+            typer.echo(f"  {qn}  ◉×{n}")
+        if observed:
+            typer.echo("\nhazards the traces demonstrate:")
+            for h in observed:
+                typer.echo(f"  [{h['severity']}] {h['function']}: {h['kind']}: {h['message']}")
+        if found:
+            typer.echo("\ndisagreements:")
+            for d in found:
+                where = f" ({d.file}:{d.line})" if d.file else ""
+                typer.echo(f"  [{d.category}] {d.element}{where}: {d.message}")
+        else:
+            typer.echo("\nno disagreements")
+    if errors:
+        raise typer.Exit(code=1)
+
+
+effects_app = typer.Typer(
+    help=(
+        "Query the behaviour model: what a function does (`of`), who writes a lane "
+        "(`who-writes`), who keeps a handle (`who-holds`), and the calls the "
+        "analysis could not resolve (`unresolved`). Python, C# and TypeScript."
+    )
+)
+app.add_typer(effects_app, name="effects")
+
+
+@effects_app.command("of")
+def effects_of_cmd(
+    function: str = typer.Argument(..., help="Qualified name of the function."),
+    source: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    direct: bool = typer.Option(False, "--direct", help="Only the function's own effects."),
+    fmt: str = typer.Option("text", "--format", help="text | json"),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """The effect signature of one function, with the evidence chain per effect."""
+    import json
+
+    model = _behaviour_cli(source, lang, config_dir)
+    if function not in model.summaries:
+        from code_constraints.effects.esd import _not_found
+
+        typer.echo(_not_found(model, function), err=True)
+        raise typer.Exit(code=2)
+    rows = [
+        {"kind": key.kind, "lane": lane, "evidence": ev.chain(), "resolution": ev.resolution}
+        for key, lane, ev in model.effects_of(function, transitive=not direct)
+    ]
+    if fmt == "json":
+        typer.echo(json.dumps({"function": function, "signature": model.signature(function),
+                               "effects": rows}, indent=2))
+        return
+    typer.echo(f"{function}: {model.signature_text(function)}")
+    for r in rows:
+        typer.echo(f"  {r['kind']} {r['lane']}: {r['evidence']}")
+
+
+@effects_app.command("who-writes")
+def effects_who_writes(
+    lane: str = typer.Argument(..., help="Lane glob, e.g. 'shop.Cart.items' or 'db' or '*.Receipt.*'."),
+    source: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    fmt: str = typer.Option("text", "--format", help="text | json"),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Every function that writes, mutates or emits on a lane, at the direct site."""
+    import json
+
+    model = _behaviour_cli(source, lang, config_dir)
+    rows = [{"function": fn, "effect": what, "evidence": ev.chain()}
+            for fn, what, ev in model.who_writes(lane)]
+    if fmt == "json":
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    for r in rows:
+        typer.echo(f"{r['function']}: {r['effect']}  ({r['evidence']})")
+    typer.echo(f"{len(rows)} writer(s) of {lane}", err=True)
+
+
+@effects_app.command("who-holds")
+def effects_who_holds(
+    type_glob: str = typer.Argument(..., help="Type glob, e.g. 'shop.Planner' or '*Session'."),
+    source: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Functions that keep a handle of a type beyond the call (retained escapes)."""
+    model = _behaviour_cli(source, lang, config_dir)
+    rows = model.who_holds(type_glob)
+    for fn, what, holder in rows:
+        typer.echo(f"{fn}: retains {what} in {holder}")
+    typer.echo(f"{len(rows)} holder(s) of {type_glob}", err=True)
+
+
+@effects_app.command("unresolved")
+def effects_unresolved(
+    source: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Calls the analysis could not resolve, most frequent first. Each is a `?`
+    in some function's summary; a rule in .cdec/effects.yaml resolves it."""
+    from collections import Counter
+
+    model = _behaviour_cli(source, lang, config_dir)
+    counts = Counter(u.text for u in model.unresolved)
+    for text, n in counts.most_common():
+        typer.echo(f"{n:>5}  {text}")
+    typer.echo(f"{sum(counts.values())} unresolved call(s), {len(counts)} distinct", err=True)
+
+
+@app.command()
+def components(
+    scope: str = typer.Option(
+        "all", "--scope",
+        help="neighbourhood:<function>[:depth] | component:<id>[,<id>...][:depth] | "
+             "subsystem:<namespace> | context:<name> | lane:<glob> | all",
+    ),
+    source: Path | None = typer.Argument(
+        None, exists=True, file_okay=False, dir_okay=True,
+        help="Source tree (default: `source:` of .cdec/rules.yaml).",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    fmt: str | None = typer.Option(None, "--format", help="text | json | svg (default: from -o, else text)."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Write to this file instead of stdout."),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    against: str | None = typer.Option(
+        None, "--against",
+        help="Compare with an older version and print what changed: rev:<git ref>, "
+             "snapshot:<id>, view:<name> (a shared view of .cdec/views/) or a .json file "
+             "written with --format json.",
+    ),
+) -> None:
+    """Draw the component view: which components read, write, call, create and
+    hold which, grouped by execution context (`contexts:` in rules.yaml and
+    `@context` tags). Each edge lists the functions and lines behind it.
+
+    Overlays mark the edges the behaviour rules care about: `unguarded_write`
+    (a write across contexts into an unguarded lane), `held_read` (a read held
+    across a suspension) and `retained_access` (a kept reference).
+    """
+    from code_constraints.effects.components import (
+        ScopeError,
+        component_graph,
+        render_json,
+        render_svg,
+        render_text,
+    )
+    from code_constraints.effects.contexts import load_contexts
+
+    if fmt is None:
+        suffix = out.suffix.lower() if out is not None else ""
+        fmt = {".svg": "svg", ".json": "json"}.get(suffix, "text")
+    if fmt not in ("text", "json", "svg"):
+        raise typer.BadParameter("use text, json or svg", param_hint="--format")
+    model = _behaviour_cli(source, lang, config_dir)
+    cmap = load_contexts(config_dir if config_dir.is_dir() else None, model.env.project)
+    try:
+        doc = component_graph(model, cmap, scope).to_json()
+    except ScopeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    if against:
+        _print_against(against, "components", scope, doc, source, lang, config_dir, fmt, out)
+        return
+    payload = {"json": render_json, "svg": render_svg}.get(fmt, render_text)(doc)
+    if out is not None:
+        out.write_text(payload, encoding="utf-8")
+        typer.echo(f"wrote {out}", err=True)
+    else:
+        typer.echo(payload, nl=False)
+
+
+@app.command()
+def architecture(
+    root: Path | None = typer.Argument(
+        None, exists=True, file_okay=False, dir_okay=True,
+        help="Repository root (default: `root:` of .cdec/architecture.yaml, else the folder "
+             "holding .cdec/).",
+    ),
+    derive: bool = typer.Option(
+        False, "--derive",
+        help="Write a first .cdec/architecture.yaml that declares every derived relation.",
+    ),
+    pin: bool = typer.Option(
+        False, "--pin", help="Pin the derived view as the baseline (.cdec/architecture.json).",
+    ),
+    force: bool = typer.Option(False, "--force", help="With --derive, overwrite the file."),
+    fmt: str | None = typer.Option(None, "--format", help="text | json | svg (default: from -o, else text)."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Write to this file instead of stdout."),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    traces: list[str] | None = typer.Option(
+        None, "--traces",
+        help="OpenTelemetry traces (OTLP/JSON files, globs or folders): mark the relations "
+             "that ran and fill unresolved URLs. Repeatable.",
+    ),
+) -> None:
+    """Draw the solution architecture: containers, data stores, topics and
+    external systems, derived from entry points, compose, Kubernetes, Helm and
+    Terraform files and each container's effects.
+
+    Each relation says whether it is declared (`.cdec/architecture.yaml`),
+    derived from the code, or both. A relation that is only derived is
+    undeclared; one that is only declared is stale. Findings against the
+    declared layer and the pinned baseline are listed at the end; the
+    `architecture` rule type turns them into `cdec check` issues.
+
+    With `--traces`, relations that ran are marked observed, URLs built at
+    run time are filled in from the spans, and a relation that ran but that
+    no code derives is reported as `unpredicted`.
+    """
+    from code_constraints.effects.architecture import (
+        ARCHITECTURE_FILE,
+        ArchitectureFileError,
+        baseline_path,
+        compare,
+        derive_architecture,
+        load_baseline,
+        render_declared,
+        write_baseline,
+    )
+    from code_constraints.effects.architecture.render import (
+        render_json,
+        render_svg,
+        render_text,
+    )
+
+    if fmt is None:
+        suffix = out.suffix.lower() if out is not None else ""
+        fmt = {".svg": "svg", ".json": "json"}.get(suffix, "text")
+    if fmt not in ("text", "json", "svg"):
+        raise typer.BadParameter("use text, json or svg", param_hint="--format")
+    cfg = config_dir if config_dir.is_dir() else None
+    spans = None
+    if traces:
+        from code_constraints.effects.traces import TraceFileError, expand, load_spans
+
+        files = expand(list(traces), Path.cwd())
+        try:
+            if not files:
+                raise TraceFileError(f"no trace files match {', '.join(traces)}")
+            spans = load_spans(files)
+        except (TraceFileError, OSError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=2) from exc
+    try:
+        model, declared = derive_architecture(cfg, None, root, spans=spans)
+    except ArchitectureFileError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    doc = model.to_json()
+    if derive:
+        target = config_dir / ARCHITECTURE_FILE
+        if target.exists() and not force:
+            typer.echo(f"{target} exists; pass --force to overwrite it.", err=True)
+            raise typer.Exit(code=1)
+        project_root = config_dir.resolve().parent
+        try:
+            rel_root = model.root.relative_to(project_root).as_posix()
+        except ValueError:
+            rel_root = model.root.as_posix()
+        config_dir.mkdir(parents=True, exist_ok=True)
+        target.write_text(render_declared(doc, "" if rel_root == "." else rel_root),
+                          encoding="utf-8")
+        typer.echo(f"wrote {target}", err=True)
+    if pin:
+        write_baseline(model, baseline_path(config_dir))
+        typer.echo(f"wrote {baseline_path(config_dir)}", err=True)
+    if derive or pin:
+        return
+    findings = compare(model, declared, load_baseline(baseline_path(config_dir)))
+    if fmt == "svg":
+        payload = render_svg(doc)
+    elif fmt == "json":
+        payload = render_json(doc, findings)
+    else:
+        payload = render_text(doc, findings)
+    if out is not None:
+        out.write_text(payload, encoding="utf-8")
+        typer.echo(f"wrote {out}", err=True)
+    else:
+        typer.echo(payload, nl=False)
+
+
+@app.command()
+def explain(
+    key: str = typer.Argument(..., help="An issue key from `cdec check`, e.g. E-2417CABA."),
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    source: Path | None = typer.Option(None, "--source", help="Override source tree."),
+    diagram: bool = typer.Option(False, "--diagram", help="Also print the function's spine."),
+) -> None:
+    """The evidence behind one finding: where it is, which rule reported it, the
+    chain of calls that produces each effect, and how to accept or fix it."""
+    from code_constraints.cli.explain import explain_issue
+
+    collected = _collect_issues_cli(config_dir, source=source)
+    wanted = key.strip().upper()
+    issue = next((i for i in collected.issues if i.key.upper() == wanted), None)
+    if issue is None:
+        typer.echo(f"no issue with key {key} is reported right now (run `cdec check`; "
+                   f"a key from an old report may have been fixed).", err=True)
+        raise typer.Exit(code=2)
+    typer.echo(explain_issue(issue, collected, config_dir, diagram=diagram, source=source),
+               nl=False)
 
 
 # ---------------------------------------------------------------------------

@@ -577,7 +577,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
     @mcp.tool()
     def cdec_accept(
-        what: list[Literal["rules", "locks", "reference"]],
+        what: list[Literal["rules", "locks", "effects", "spines", "reference"]],
         config_dir: str | None = None,
         source: str | None = None,
         reference: str | None = None,
@@ -603,6 +603,14 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                       Pass `target` (qualified-name globs) with it, so only the
                       element that was approved is re-baselined, not every lock
                       that drifted.
+          "effects"   record effect signatures for new `effect-signature-lock`
+                      targets. Like "locks": safe without `force`; with
+                      `force=True` (and `target`) it ACCEPTS a behaviour change —
+                      a new write, emit or clock read — only with approval.
+          "spines"    record the shapes of new locked spines (`spine-lock`,
+                      `@spine(locked=True)`). Like "locks": safe without
+                      `force`; with `force=True` (and `target`) it ACCEPTS a
+                      changed spine — a step added, removed or reordered.
           "reference" re-snapshot .cdec/reference.xmi from the current source,
                       which erases the drift the reference existed to detect.
                       The project history records the snapshot as a checkpoint;
@@ -620,10 +628,10 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
         accept = set(what)
         if not accept:
-            raise ToolError("`what` must name at least one of: rules, locks, reference")
+            raise ToolError("`what` must name at least one of: rules, locks, effects, spines, reference")
         only = list(target or [])
-        if only and "locks" not in accept:
-            raise ToolError("`target` applies to what=[\"locks\"]")
+        if only and not accept & {"locks", "effects", "spines"}:
+            raise ToolError("`target` applies to what=[\"locks\"], [\"effects\"] or [\"spines\"]")
         cfg_dir, cfg, loaded = _project(roots, config_dir)
         source_path = roots.path(source) or cfg.source_for("check")
         # A reference is a snapshot, so it reads the folder of the snapshots.
@@ -644,11 +652,16 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         )
         for name, type_name in (
             ("reference", "reference-architecture"),
+            ("reference", "architecture"),
             ("locks", "implementation-locks"),
+            ("effects", "effect-signature-lock"),
+            ("spines", "spine-lock"),
         ):
             if name not in accept:
                 continue
             rules = loaded.of_type(type_name)
+            if not rules and type_name == "architecture":
+                continue  # pinned only when an `architecture` rule asks for it
             if not rules and name == "reference":
                 # The reference is also the baseline of every `scope: diff`
                 # rule, so it is re-snapshotted without a reference rule.
@@ -665,22 +678,26 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 )
                 continue
             lines: list[str] = []
-            step_ctx = replace(auto_ctx, source=snapshot_source) if name == "reference" else auto_ctx
+            step_ctx = (replace(auto_ctx, source=snapshot_source)
+                        if type_name == "reference-architecture" else auto_ctx)
             for rule in rules:
                 try:
                     lines.extend(
                         rule.accept_current_state(
-                            step_ctx, force=force, only=only if name == "locks" else ()
+                            step_ctx, force=force,
+                            only=only if name in ("locks", "effects", "spines") else (),
                         )
                     )
                     if name == "reference":
                         _record_history(
-                            cfg_dir, "checkpoint", "Reference re-snapshotted",
+                            cfg_dir, "checkpoint",
+                            "Architecture baseline pinned" if type_name == "architecture"
+                            else "Reference re-snapshotted",
                             rule.reference_path(step_ctx), note, out,  # type: ignore[attr-defined]
                         )
                 except RuleSkipped as exc:
                     out["skipped"].append({"what": name, "reason": str(exc)})
-            out["recorded"][name] = lines
+            out["recorded"].setdefault(name, []).extend(lines)
 
         if "rules" in accept:
             head = _parse(source_path, cfg.language)
@@ -805,7 +822,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         base_ref: str | None = None,
         repo: str | None = None,
         include_waived: bool = False,
-        engine: Literal["check", "enforce", "lock", "reference"] | None = None,
+        engine: Literal["check", "enforce", "lock", "reference", "effects"] | None = None,
         rule_id: str | None = None,
     ) -> dict[str, Any]:
         """Every issue `cdec check` reports right now, as one keyed list.
@@ -845,7 +862,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 "waived": sum(1 for i in issues if i.waived),
                 "by_engine": {
                     name: sum(1 for i in issues if i.engine == name)
-                    for name in ("check", "enforce", "lock", "reference")
+                    for name in ("check", "enforce", "lock", "reference", "effects")
                 },
             },
         }
@@ -1043,6 +1060,329 @@ def build_server(project_root: Path | None = None) -> MCPServer:
             "language": chosen,
             "classes": _count_classes(project),
             "info": summary(project.info),
+        }
+
+    def _behaviour(source: str | None, lang: str | None, config_dir: str | None) -> Any:
+        from code_constraints.effects import UnsupportedEffectsLanguage, build_behaviour
+        from code_constraints.effects.effects_file import EffectsFileError
+
+        source_path, chosen, _ref, cfg_dir = _resolve_inputs(roots, source, lang, None, config_dir)
+        try:
+            return build_behaviour(source_path, chosen, None,
+                                   cfg_dir if cfg_dir.is_dir() else None)
+        except (UnsupportedEffectsLanguage, EffectsFileError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @mcp.tool()
+    def cdec_esd(
+        function: str,
+        format: Literal["json", "text", "svg"] = "text",
+        out: str | None = None,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+        traces: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """The execution spine diagram of one function (Python, C# and TypeScript).
+
+        `function` is a qualified name such as `shop.Orders.place`. `text` is a
+        compact step list for reading; `json` is the full ESD document (steps,
+        lanes, messages, suspension windows, regions, effect signature); `svg`
+        is the deterministic drawing. With `out`, the payload is written to that
+        file and only a summary is returned.
+
+        `traces` (OTLP/JSON files, globs or folders) lays OpenTelemetry traces
+        over the diagram: observed steps and effects are marked, a `?` is
+        filled with what ran under it, and hazards the traces demonstrate get
+        `evidence: observed`.
+        """
+        from code_constraints.effects.esd import EsdError, build_esd, validate
+        from code_constraints.effects.esd_render import render_svg, render_text
+
+        model = _behaviour(source, lang, config_dir)
+        try:
+            doc = build_esd(model, function)
+        except EsdError as exc:
+            raise ToolError(str(exc)) from exc
+        if traces:
+            from code_constraints.effects.traces import TraceFileError, trace_index
+
+            try:
+                idx = trace_index(model, list(traces), roots.project_root)
+            except (TraceFileError, OSError) as exc:
+                raise ToolError(str(exc)) from exc
+            enriched, _found = idx.enrich(function)
+            doc = enriched or doc
+        if format == "json":
+            payload: Any = doc
+            text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+        elif format == "svg":
+            payload = text = render_svg(doc)
+        else:
+            payload = text = render_text(doc)
+        result: dict[str, Any] = {
+            "ok": True,
+            "function": function,
+            "effectSignature": doc.get("effectSignature"),
+            "steps": len(doc.get("steps", [])),
+            "warnings": validate(doc),
+        }
+        if traces:
+            result["observed"] = doc.get("observed")
+            result["disagreements"] = doc.get("disagreements", [])
+        if out:
+            out_path = roots.path(out)
+            assert out_path is not None
+            out_path.write_text(text, encoding="utf-8")
+            result["wrote"] = _rel(roots, out_path)
+        else:
+            result["diagram"] = payload
+        return result
+
+    @mcp.tool()
+    def cdec_effects_of(
+        function: str,
+        direct: bool = False,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """The effect signature of one function, with the evidence chain per
+        effect (`R` read, `W` write, `M` mutate, `E` emit, `N` nondeterminism,
+        `?` unresolved). `direct=True` lists only the function's own effects,
+        not the ones it inherits from its callees."""
+        from code_constraints.effects.esd import _not_found
+
+        model = _behaviour(source, lang, config_dir)
+        if function not in model.summaries:
+            raise ToolError(_not_found(model, function))
+        return {
+            "function": function,
+            "signature": model.signature(function),
+            "signatureText": model.signature_text(function),
+            "effects": [
+                {"kind": key.kind, "lane": lane, "evidence": ev.chain(),
+                 "resolution": ev.resolution}
+                for key, lane, ev in model.effects_of(function, transitive=not direct)
+            ],
+        }
+
+    @mcp.tool()
+    def cdec_who_writes(
+        lane: str,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Every function that writes, mutates or emits on a lane (a glob such
+        as `shop.Cart.items`, `db` or `*.Receipt.*`), at the direct site."""
+        model = _behaviour(source, lang, config_dir)
+        rows = [{"function": fn, "effect": what, "evidence": ev.chain()}
+                for fn, what, ev in model.who_writes(lane)]
+        return {"lane": lane, "writers": rows, "count": len(rows)}
+
+    @mcp.tool()
+    def cdec_interactions(
+        scope: str = "all",
+        format: Literal["json", "text", "svg"] = "json",
+        out: str | None = None,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """The component view: which components call, create, hold, read (`R`),
+        write (`W`), mutate (`M`) or emit on (`E`) which, grouped by execution
+        context (`contexts:` in rules.yaml, `@context` tags).
+
+        `scope` is `all`, `subsystem:<namespace>`, `context:<name>`,
+        `lane:<glob>` or `neighbourhood:<function>[:depth]`. Each edge carries
+        the functions and lines behind it, and an `overlay` when a behaviour
+        rule would care: `unguarded_write` (a write across contexts into a lane
+        with no guarantee), `held_read` (a read held across a suspension while
+        others can write) or `retained_access` (a kept reference).
+        """
+        from code_constraints.effects.components import (
+            ScopeError,
+            component_graph,
+            render_svg,
+            render_text,
+        )
+        from code_constraints.effects.contexts import load_contexts
+
+        model = _behaviour(source, lang, config_dir)
+        cfg_dir = roots.config_dir(config_dir)
+        cmap = load_contexts(cfg_dir if cfg_dir.is_dir() else None, model.env.project)
+        try:
+            doc = component_graph(model, cmap, scope).to_json()
+        except ScopeError as exc:
+            raise ToolError(str(exc)) from exc
+        if format == "json":
+            payload: Any = doc
+            text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+        elif format == "svg":
+            payload = text = render_svg(doc)
+        else:
+            payload = text = render_text(doc)
+        result: dict[str, Any] = {
+            "ok": True,
+            "scope": scope,
+            "components": len(doc.get("components", [])),
+            "edges": len(doc.get("edges", [])),
+            "overlays": sorted({e["overlay"] for e in doc.get("edges", []) if e.get("overlay")}),
+        }
+        if out:
+            out_path = roots.path(out)
+            assert out_path is not None
+            out_path.write_text(text, encoding="utf-8")
+            result["wrote"] = _rel(roots, out_path)
+        else:
+            result["graph"] = payload
+        return result
+
+    @mcp.tool()
+    def cdec_architecture(
+        format: Literal["json", "text", "svg"] = "json",
+        out: str | None = None,
+        root: str | None = None,
+        config_dir: str | None = None,
+        traces: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """The solution architecture: containers (services, apps, jobs), data
+        stores, topics and external systems, and the relations between them,
+        derived from entry points, compose/Kubernetes/Helm/Terraform files and
+        each container's effects.
+
+        Every relation says whether it is `declared` (.cdec/architecture.yaml),
+        `derived` from the code, or both: derived only is an undeclared relation
+        (drift in the code), declared only is stale (drift in the docs).
+        `findings` lists those, ownership breaches, and changes against the
+        pinned baseline (.cdec/architecture.json). Use it before adding a call,
+        a table write or a topic between services. `traces` (OTLP/JSON files)
+        marks the relations that ran as `observed` and fills URLs built at run
+        time; a relation that ran but is not derived is `unpredicted`.
+        """
+        from code_constraints.effects.architecture import (
+            ArchitectureFileError,
+            baseline_path,
+            compare,
+            derive_architecture,
+            load_baseline,
+        )
+        from code_constraints.effects.architecture.render import (
+            render_json,
+            render_svg,
+            render_text,
+        )
+
+        cfg_dir = roots.config_dir(config_dir)
+        cfg = cfg_dir if cfg_dir.is_dir() else None
+        spans = None
+        if traces:
+            from code_constraints.effects.traces import TraceFileError, expand, load_spans
+
+            try:
+                files = expand(list(traces), roots.project_root)
+                if not files:
+                    raise TraceFileError(f"no trace files match {', '.join(traces)}")
+                spans = load_spans(files)
+            except (TraceFileError, OSError) as exc:
+                raise ToolError(str(exc)) from exc
+        try:
+            model, declared = derive_architecture(cfg, roots.project_root, roots.path(root),
+                                                  spans=spans)
+        except ArchitectureFileError as exc:
+            raise ToolError(str(exc)) from exc
+        doc = model.to_json()
+        findings = compare(model, declared, load_baseline(baseline_path(cfg_dir)))
+        if format == "json":
+            payload: Any = json.loads(render_json(doc, findings))
+            text = render_json(doc, findings)
+        elif format == "svg":
+            payload = text = render_svg(doc)
+        else:
+            payload = text = render_text(doc, findings)
+        result: dict[str, Any] = {
+            "ok": True,
+            "containers": len(doc["containers"]),
+            "relations": len(doc["relations"]),
+            "declared_layer": declared.exists,
+            "findings": [{"category": f.category, "element": f.element, "message": f.message}
+                         for f in findings],
+        }
+        if out:
+            out_path = roots.path(out)
+            assert out_path is not None
+            out_path.write_text(text, encoding="utf-8")
+            result["wrote"] = _rel(roots, out_path)
+        else:
+            result["architecture"] = payload
+        return result
+
+    @mcp.tool()
+    def cdec_traces(
+        traces: list[str] | None = None,
+        coverage: bool = False,
+        source: str | None = None,
+        lang: str | None = None,
+        config_dir: str | None = None,
+    ) -> dict[str, Any]:
+        """Compare what the code can do with what OpenTelemetry traces show it
+        did (OTLP/JSON files, globs or folders; default `.cdec/traces/`).
+
+        `disagreements` lists `unpredicted` (an effect a resolved step does not
+        have statically: a missing or wrong rule, an error), `unmatched` (a
+        span in analysed code that no step accounts for), `filled` (a `?` the
+        traces resolve) and, with `coverage=True`, `unobserved` (predicted on a
+        resource, never seen). `observed_hazards` are the hazards a traced run
+        demonstrates.
+        """
+        from code_constraints.effects.traces import TraceFileError, trace_index
+
+        model = _behaviour(source, lang, config_dir)
+        patterns = list(traces or []) or [str(roots.config_dir(config_dir) / "traces")]
+        try:
+            idx = trace_index(model, patterns, roots.project_root)
+        except (TraceFileError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+        docs, found = idx.report()
+        if not coverage:
+            found = [d for d in found if d.category != "unobserved"]
+        return {
+            "ok": not any(d.severity == "error" for d in found),
+            "spans": len(idx.spans),
+            "functions": {qn: d.get("observed", {}) for qn, d in sorted(docs.items())},
+            "outside_analysed_code": len(idx.foreign),
+            "disagreements": [d.to_json() for d in found],
+            "observed_hazards": [
+                {"function": qn, "kind": h["kind"], "severity": h["severity"],
+                 "message": h["message"]}
+                for qn, d in sorted(docs.items()) for h in d.get("hazards") or []
+                if h.get("evidence") == "observed"],
+        }
+
+    @mcp.tool()
+    def cdec_explain(
+        key: str,
+        diagram: bool = False,
+        config_dir: str | None = None,
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        """The evidence behind one issue key from `cdec_check`/`cdec_issues`:
+        its location and rule, the call chain behind each effect, the hazard
+        with the steps it spans and its fix, and how to accept it. With
+        `diagram=True` the function's execution spine is appended."""
+        from code_constraints.cli.explain import explain_issue
+
+        cfg_dir, collected = _collect(roots, config_dir, source=source)
+        wanted = key.strip().upper()
+        issue = next((i for i in collected.issues if i.key.upper() == wanted), None)
+        if issue is None:
+            raise ToolError(f"no issue with key {key} is reported right now; run cdec_issues "
+                            f"(a key from an old report may have been fixed)")
+        return {
+            "issue": _issue_json(issue),
+            "explanation": explain_issue(issue, collected, cfg_dir, diagram=diagram,
+                                         source=roots.path(source)),
         }
 
     def _model_named(name: str, source: str | None, lang: str | None,

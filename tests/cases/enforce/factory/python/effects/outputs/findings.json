@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "aliased->Receipt",
+    "element": "orders.CheckoutService",
+    "rule": "factory"
+  },
+  {
+    "detail": "qualified->Receipt",
+    "element": "orders.CheckoutService",
+    "rule": "factory"
+  },
+  {
+    "detail": "quick_receipt->Receipt",
+    "element": "orders.CheckoutService",
+    "rule": "factory"
+  }
+]

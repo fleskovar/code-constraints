@@ -1,0 +1,24 @@
+services:
+  orders:
+    build: ./orders
+    deploy:
+      replicas: 4
+    environment:
+      DATABASE_URL: postgresql://app@postgres:5432/shop
+      KAFKA_BOOTSTRAP: kafka:9092
+  payments:
+    build:
+      context: ./payments
+    deploy:
+      replicas: 2
+    environment:
+      - ConnectionStrings__Db=Host=postgres;Database=shop
+      - Kafka__Bootstrap=kafka:9092
+  notifications:
+    build: ./notifications
+    environment:
+      KAFKA_BROKERS: kafka:9092
+  postgres:
+    image: postgres:16
+  kafka:
+    image: bitnami/kafka:3.7

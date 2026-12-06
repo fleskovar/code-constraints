@@ -43,6 +43,7 @@ module CdecRules
 
 export @no_instantiation, @no_side_effects, @sealed, @immutable
 export @factory, @locked, @layer
+export @pure, @effects, @context, @multiplicity, @owns, @invariant
 
 # Every tag is a pass-through: the decorated definition is the last argument
 # (Julia nests stacked macros, so `@sealed @layer "x" struct ... end` reaches
@@ -64,8 +65,9 @@ end
 """
     @no_side_effects [allow=[...]] <function>
 
-Declare the tagged function free of side effects. Body analysis is deferred; the
-tag is captured, visualised and frozen against removal by `cdec check`.
+Declare the tagged function free of side effects. The tag is captured,
+visualised and frozen against removal by `cdec check`; body analysis needs the
+effects engine, which does not cover Julia yet.
 """
 macro no_side_effects(args...)
     return esc(args[end])
@@ -123,6 +125,63 @@ Assign the type to an architectural layer for dependency-direction checks
 (`cdec check`'s `layer-dependencies` rule).
 """
 macro layer(args...)
+    return esc(args[end])
+end
+
+# ---- behavioural tags (effects engine) -------------------------------------
+# Captured and drift-frozen for Julia; effect inference covers Python and C#.
+
+"""
+    @pure <function>
+
+No effects at all, and no unresolved calls.
+"""
+macro pure(args...)
+    return esc(args[end])
+end
+
+"""
+    @effects reads=[...] writes=[...] emits=[...] nondeterministic=false <function>
+
+The declared effect signature (lanes are globs).
+"""
+macro effects(args...)
+    return esc(args[end])
+end
+
+"""
+    @context "name" <definition>
+
+The execution context the code runs in.
+"""
+macro context(args...)
+    return esc(args[end])
+end
+
+"""
+    @multiplicity "1"|"N"|"?" <definition>
+
+How many instances run at once.
+"""
+macro multiplicity(args...)
+    return esc(args[end])
+end
+
+"""
+    @owns "lane" <struct>
+
+Declared data ownership: only this type writes the lane.
+"""
+macro owns(args...)
+    return esc(args[end])
+end
+
+"""
+    @invariant "expr" <struct>
+
+Fields that must change together.
+"""
+macro invariant(args...)
     return esc(args[end])
 end
 

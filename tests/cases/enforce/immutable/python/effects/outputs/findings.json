@@ -1,0 +1,27 @@
+[
+  {
+    "detail": "_reset.total",
+    "element": "orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "add_line.lines",
+    "element": "orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "apply_discount.total",
+    "element": "orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "orders.Till.close.lines",
+    "element": "orders.Receipt",
+    "rule": "immutable"
+  },
+  {
+    "detail": "orders.Till.close.total",
+    "element": "orders.Receipt",
+    "rule": "immutable"
+  }
+]

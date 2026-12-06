@@ -1,0 +1,5 @@
+rules:
+  - id: planner-state-single-writer
+    type: max-writers
+    lane: "game.Planner.*"
+    max: 1

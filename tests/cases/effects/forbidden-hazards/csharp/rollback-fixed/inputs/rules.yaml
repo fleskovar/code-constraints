@@ -1,0 +1,13 @@
+contexts:
+  simulation: ["Game.SceneManager", "Game.SceneManager.**", "Game.InputBuffer", "Game.Snapshot"]
+  view:       ["Game.View.**"]
+  network:    { match: ["Net.**"], multiplicity: "1" }
+rules:
+  - id: viewers-revalidate
+    type: forbidden-hazards
+    in: ["context:view"]
+    hazards: [held_value]
+  - id: frame-is-safe
+    type: forbidden-hazards
+    in: ["Game.SceneManager.AdvanceFrame"]
+    hazards: [exposure]

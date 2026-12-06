@@ -99,6 +99,7 @@ architecture proposal. See the `cdec-architecture-first` skill.
 | "Delete the dead code." | `dangling-classes` |
 | "Nobody deletes a constraint to make a change pass." | `frozen-rules` |
 | "This function is settled. Nobody changes it." | `locked` tag + `implementation-locks` |
+| "The game loop does these steps, in this order, and touches only these lanes." | `spine` tag (`allow`, `locked=True`) + `tag-conformance` + `spine-lock` |
 | "Nothing in the public shape changes without review." | `reference-architecture` |
 | "Nobody adds a copy of a function that exists." | `abstraction-candidates` (recipe 21) |
 
@@ -179,14 +180,16 @@ entries whose issue is gone.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Model rules | yes | yes | yes | yes | yes | yes | yes |
 | `reference-architecture` | yes | yes | yes | yes | yes | yes | yes |
-| Constraint tags | decorators | attributes | `//@cdec` comments | `---@cdec` comments | macros | no | no |
-| `tag-conformance` | yes | yes | yes | yes | yes | no | no |
+| Constraint tags | decorators | attributes | `//@cdec` comments | `---@cdec` comments | macros | decorators, `//@cdec` comments | no |
+| `tag-conformance` | yes | yes | yes | yes | yes | behavioural tags | no |
+| `spine` tag, `spine-lock` | yes | yes | no | no | no | yes (no UML sequence) | no |
 | `implementation-locks` | yes | yes | yes | yes | yes | no | no |
 | `abstraction-candidates` | yes | yes | yes | yes | yes | yes | yes |
 
-TypeScript and Svelte have no tags. For these languages, write each constraint as a
-package rule or a class rule in `.cdec/rules.yaml`. A tag rule on these languages is
-skipped, and the report says so.
+Svelte has no tags, and TypeScript checks only the behavioural tags (`pure`, `effects`,
+`spine`, `owns`, `invariant`). For the rest, write each constraint as a package rule or a
+class rule in `.cdec/rules.yaml`. A tag rule on a language without tags is skipped, and
+the report says so.
 
 ## Limits to tell the reviewer
 
@@ -195,7 +198,8 @@ skipped, and the report says so.
   are never compared. Lua, and Python or Julia without types, give more pairs: raise
   `min_tokens` there.
 
-- `no-side-effects` is recorded and frozen, but nothing examines the method body.
+- `no-side-effects` is checked only by `tag-conformance` with `analysis: effects`, and only
+  in Python and C#. Elsewhere it is recorded and frozen, but nothing examines the body.
 - `frozen-members` does not see a change of visibility, of `static` or `abstract`, or of
   the class kind. `reference-architecture` sees them.
 - `layer-dependencies` ignores a reference to a class that has no `layer` tag. Tag each

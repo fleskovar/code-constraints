@@ -117,6 +117,7 @@ exclude = ["cdec-odin"]
 "shims/julia/CdecRules.jl" = "code_constraints/cli/_assets/shims/julia/CdecRules.jl"
 "shims/lua/cdec_rules.lua" = "code_constraints/cli/_assets/shims/lua/cdec_rules.lua"
 "shims/odin/cdec_rules.odin" = "code_constraints/cli/_assets/shims/odin/cdec_rules.odin"
+"shims/typescript/cdec-rules.ts" = "code_constraints/cli/_assets/shims/typescript/cdec-rules.ts"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

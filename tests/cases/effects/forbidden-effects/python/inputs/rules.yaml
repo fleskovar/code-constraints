@@ -1,0 +1,15 @@
+contexts:
+  ui: ["shop.ui.**"]
+
+rules:
+  - id: domain-is-pure
+    type: forbidden-effects
+    in: ["shop.domain.**"]
+    effects: [R, W, E, N]
+    allow: ["log"]
+
+  - id: ui-does-not-write
+    type: forbidden-effects
+    in: ["context:ui"]
+    effects: [W]
+    unknown: true

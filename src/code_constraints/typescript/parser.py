@@ -30,6 +30,7 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
+from code_constraints.typescript.rules_extract import imports_for, member_rules
 
 _LANG_TS = Language(tree_sitter_typescript.language_typescript())
 _LANG_TSX = Language(tree_sitter_typescript.language_tsx())
@@ -247,6 +248,7 @@ def _ingest_class(
             end_line=node.end_point[0] + 1,
         ),
         description=_jsdoc_for(node, source),
+        rules=member_rules(node, source, imports_for(node, source)),
     )
 
     if node.type == "type_alias_declaration":
@@ -324,6 +326,7 @@ def _ingest_member(node: Node, cls: Class, source: bytes) -> None:
         cls.attributes.append(_attribute_from_property_sig(node, source))
     elif t in ("method_definition", "method_signature", "abstract_method_signature"):
         op = _operation_from_method(node, source)
+        op.rules = member_rules(node, source, imports_for(node, source))
         if op.name == "constructor":
             # TS allows `constructor(public name: string)` parameter properties:
             # a constructor parameter with an `accessibility_modifier` or

@@ -1,0 +1,22 @@
+[
+  {
+    "detail": "stale:notifications->kafka:payments",
+    "element": "notifications",
+    "rule": "platform-architecture"
+  },
+  {
+    "detail": "hazard:dual_write:orders->kafka:orders",
+    "element": "orders",
+    "rule": "platform-architecture"
+  },
+  {
+    "detail": "ownership:postgres/orders",
+    "element": "payments",
+    "rule": "platform-architecture"
+  },
+  {
+    "detail": "undeclared:payments->postgres:orders",
+    "element": "payments",
+    "rule": "platform-architecture"
+  }
+]

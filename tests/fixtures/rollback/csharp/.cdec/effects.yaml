@@ -1,0 +1,16 @@
+# The rules file of spec 12.3 / section 16, for the rollback engine.
+packs: [unity]
+csharp:
+  Game.SceneManager.TryGetEntity:   { effects: [R], lane: Game.SceneManager._entities, target: "_entities[{arg0}]" }
+  Game.InputBuffer.LatestConfirmed: { effects: [R], lane: Game.SceneManager._inputs }
+  Game.InputBuffer.Remote:          { effects: [R], lane: Game.SceneManager._inputs }
+  Game.InputBuffer.Predicted:       { effects: [R], lane: Game.SceneManager._inputs }
+  Game.InputBuffer.For:             { effects: [R], lane: Game.SceneManager._inputs }
+  Game.InputBuffer.MarkConfirmed:   { effects: [W], lane: Game.SceneManager._inputs }
+  Game.InputBuffer.Write:           { effects: [W], lane: Game.SceneManager._inputs }
+resources:
+  Game.SceneManager._inputs:   { shared: true, guarantee: none }
+  Game.SceneManager._entities: { shared: true, guarantee: none }
+multiplicity:
+  Game.View.EntityViewer.HitFlash: N
+  Game.View.EntityViewer.HitFlashFixed: N

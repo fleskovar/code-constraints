@@ -32,6 +32,7 @@ _ENGINE_HEADINGS: dict[str, str] = {
     "enforce": "source-tag conformance — does the implementation obey its tags",
     "reference": "reference-architecture gate — structural deviation",
     "lock": "frozen implementations",
+    "effects": "behaviour — effects, escapes and interactions",
 }
 
 

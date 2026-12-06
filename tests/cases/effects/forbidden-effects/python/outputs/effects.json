@@ -1,0 +1,32 @@
+[
+  {
+    "detail": "R:http",
+    "element": "shop.domain.Pricing.current",
+    "rule": "domain-is-pure"
+  },
+  {
+    "detail": "R:http",
+    "element": "shop.domain.Pricing.reprice",
+    "rule": "domain-is-pure"
+  },
+  {
+    "detail": "W:http",
+    "element": "shop.domain.Pricing.reprice",
+    "rule": "domain-is-pure"
+  },
+  {
+    "detail": "W:http",
+    "element": "shop.ui.PricePage.on_click",
+    "rule": "ui-does-not-write"
+  },
+  {
+    "detail": "W:log",
+    "element": "shop.ui.PricePage.on_click",
+    "rule": "ui-does-not-write"
+  },
+  {
+    "detail": "?:?",
+    "element": "shop.ui.PricePage.on_hook",
+    "rule": "ui-does-not-write"
+  }
+]

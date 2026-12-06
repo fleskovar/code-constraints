@@ -58,7 +58,7 @@ EXCEPTIONS_SECTION = "exceptions"
 
 #: Engines whose issues may be accepted as exceptions. `lock` is absent by
 #: design — see the module docstring.
-WAIVABLE_ENGINES: tuple[str, ...] = ("check", "enforce", "reference")
+WAIVABLE_ENGINES: tuple[str, ...] = ("check", "enforce", "reference", "effects")
 
 # Legacy nested sections: engine -> (yaml key, name of the detail field there).
 _LEGACY_SECTIONS: dict[str, tuple[str, str]] = {

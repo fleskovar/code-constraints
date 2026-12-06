@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "dual_write:bus",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "handlers-safe"
+  },
+  {
+    "detail": "exposure:db:lost_update",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "handlers-safe"
+  },
+  {
+    "detail": "unobserved_future:bus",
+    "element": "shop.handlers.WalletService.debit",
+    "rule": "handlers-safe"
+  }
+]

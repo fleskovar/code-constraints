@@ -59,9 +59,14 @@ class Report:
             group = by_rule[rule_id]
             lines.append(f"[{rule_id}] ({group[0].severity.value})")
             if not group[0].waivable:
+                what = "effects" if group[0].key_engine == "effects" else "locks"
+                if group[0].key_rule == "spine-lock":
+                    what = "spines"
+                frozen = {"effects": "frozen behaviour", "spines": "a locked spine"}.get(
+                    what, "a frozen implementation")
                 lines.append(
-                    "  NOT EXCEPTABLE: a frozen implementation changes only via "
-                    "`cdec check --automatic-exceptions locks --force`."
+                    f"  NOT EXCEPTABLE: {frozen} changes only via "
+                    f"`cdec check --automatic-exceptions {what} --force`."
                 )
             for v in group:
                 loc = ""

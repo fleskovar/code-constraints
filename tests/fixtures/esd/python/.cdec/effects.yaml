@@ -1,0 +1,7 @@
+python:
+  shop.Factory.create: {creates: true, lane: Order}
+  shop.Gateway.charge: {effects: [W], lane: gateway}
+  shop.Inventory.reserve: {effects: [W], lane: inventory}
+  shop.Db.save: {effects: [W], lane: db}
+  shop.Db.transaction: {guard: transaction, lane: db}
+  shop.Bus.publish: {effects: [E], lane: bus, lane_kind: queue}

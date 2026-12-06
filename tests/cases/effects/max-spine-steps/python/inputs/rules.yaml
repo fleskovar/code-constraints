@@ -1,0 +1,5 @@
+rules:
+  - id: short-handlers
+    type: max-spine-steps
+    in: ["shop.handlers.**"]
+    max: 5

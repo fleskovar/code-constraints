@@ -1,0 +1,630 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "wallet"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "wallet"
+     },
+     "spans": [
+      {
+       "traceId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+       "spanId": "a1a1a1a1a1a1a101",
+       "name": "POST /wallets/{id}/debit",
+       "kind": 2,
+       "startTimeUnixNano": "1760000000000000000",
+       "endTimeUnixNano": "1760000000070000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "POST"
+         }
+        },
+        {
+         "key": "http.route",
+         "value": {
+          "stringValue": "/wallets/{id}/debit"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       }
+      },
+      {
+       "traceId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+       "spanId": "a1a1a1a1a1a1a102",
+       "name": "WalletService.debit",
+       "kind": 1,
+       "startTimeUnixNano": "1760000000001000000",
+       "endTimeUnixNano": "1760000000065000000",
+       "attributes": [
+        {
+         "key": "code.namespace",
+         "value": {
+          "stringValue": "shop.handlers.wallet.WalletService"
+         }
+        },
+        {
+         "key": "code.function",
+         "value": {
+          "stringValue": "debit"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "16"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "a1a1a1a1a1a1a101"
+      },
+      {
+       "traceId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+       "spanId": "a1a1a1a1a1a1a103",
+       "name": "SELECT wallets",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000002000000",
+       "endTimeUnixNano": "1760000000006000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "postgresql"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": "SELECT"
+         }
+        },
+        {
+         "key": "db.sql.table",
+         "value": {
+          "stringValue": "wallets"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "17"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "a1a1a1a1a1a1a102"
+      },
+      {
+       "traceId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+       "spanId": "a1a1a1a1a1a1a104",
+       "name": "UPDATE wallets",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000040000000",
+       "endTimeUnixNano": "1760000000045000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "postgresql"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": "UPDATE"
+         }
+        },
+        {
+         "key": "db.sql.table",
+         "value": {
+          "stringValue": "wallets"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "21"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "a1a1a1a1a1a1a102"
+      },
+      {
+       "traceId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+       "spanId": "a1a1a1a1a1a1a105",
+       "name": "SqlAudit.record",
+       "kind": 1,
+       "startTimeUnixNano": "1760000000046000000",
+       "endTimeUnixNano": "1760000000055000000",
+       "attributes": [
+        {
+         "key": "code.namespace",
+         "value": {
+          "stringValue": "plugins.audit.SqlAudit"
+         }
+        },
+        {
+         "key": "code.function",
+         "value": {
+          "stringValue": "record"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/plugins/audit.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "9"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "a1a1a1a1a1a1a102"
+      },
+      {
+       "traceId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+       "spanId": "a1a1a1a1a1a1a106",
+       "name": "INSERT audit_log",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000047000000",
+       "endTimeUnixNano": "1760000000054000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "postgresql"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "db.statement",
+         "value": {
+          "stringValue": "INSERT INTO audit_log (wallet_id, delta) VALUES ($1, $2)"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/plugins/audit.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "12"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "a1a1a1a1a1a1a105"
+      },
+      {
+       "traceId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+       "spanId": "b2b2b2b2b2b2b201",
+       "name": "POST /wallets/{id}/debit",
+       "kind": 2,
+       "startTimeUnixNano": "1760000000010000000",
+       "endTimeUnixNano": "1760000000080000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "POST"
+         }
+        },
+        {
+         "key": "http.route",
+         "value": {
+          "stringValue": "/wallets/{id}/debit"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       }
+      },
+      {
+       "traceId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+       "spanId": "b2b2b2b2b2b2b202",
+       "name": "WalletService.debit",
+       "kind": 1,
+       "startTimeUnixNano": "1760000000011000000",
+       "endTimeUnixNano": "1760000000075000000",
+       "attributes": [
+        {
+         "key": "code.namespace",
+         "value": {
+          "stringValue": "shop.handlers.wallet.WalletService"
+         }
+        },
+        {
+         "key": "code.function",
+         "value": {
+          "stringValue": "debit"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "16"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "b2b2b2b2b2b2b201"
+      },
+      {
+       "traceId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+       "spanId": "b2b2b2b2b2b2b203",
+       "name": "SELECT wallets",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000011000000",
+       "endTimeUnixNano": "1760000000014000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "postgresql"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": "SELECT"
+         }
+        },
+        {
+         "key": "db.sql.table",
+         "value": {
+          "stringValue": "wallets"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "17"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "b2b2b2b2b2b2b202"
+      },
+      {
+       "traceId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+       "spanId": "b2b2b2b2b2b2b204",
+       "name": "UPDATE wallets",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000020000000",
+       "endTimeUnixNano": "1760000000025000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "postgresql"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": "UPDATE"
+         }
+        },
+        {
+         "key": "db.sql.table",
+         "value": {
+          "stringValue": "wallets"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "21"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "b2b2b2b2b2b2b202"
+      },
+      {
+       "traceId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+       "spanId": "b2b2b2b2b2b2b205",
+       "name": "SqlAudit.record",
+       "kind": 1,
+       "startTimeUnixNano": "1760000000026000000",
+       "endTimeUnixNano": "1760000000030000000",
+       "attributes": [
+        {
+         "key": "code.namespace",
+         "value": {
+          "stringValue": "plugins.audit.SqlAudit"
+         }
+        },
+        {
+         "key": "code.function",
+         "value": {
+          "stringValue": "record"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/plugins/audit.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "9"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "b2b2b2b2b2b2b202"
+      },
+      {
+       "traceId": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+       "spanId": "b2b2b2b2b2b2b206",
+       "name": "INSERT audit_log",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000027000000",
+       "endTimeUnixNano": "1760000000029000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "postgresql"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "db.statement",
+         "value": {
+          "stringValue": "INSERT INTO audit_log (wallet_id, delta) VALUES ($1, $2)"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/plugins/audit.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "12"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "b2b2b2b2b2b2b205"
+      },
+      {
+       "traceId": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+       "spanId": "c3c3c3c3c3c3c301",
+       "name": "GET /wallets/{id}/balance",
+       "kind": 2,
+       "startTimeUnixNano": "1760000000100000000",
+       "endTimeUnixNano": "1760000000110000000",
+       "attributes": [
+        {
+         "key": "http.request.method",
+         "value": {
+          "stringValue": "GET"
+         }
+        },
+        {
+         "key": "http.route",
+         "value": {
+          "stringValue": "/wallets/{id}/balance"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       }
+      },
+      {
+       "traceId": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+       "spanId": "c3c3c3c3c3c3c302",
+       "name": "WalletQueries.balance",
+       "kind": 1,
+       "startTimeUnixNano": "1760000000101000000",
+       "endTimeUnixNano": "1760000000109000000",
+       "attributes": [
+        {
+         "key": "code.namespace",
+         "value": {
+          "stringValue": "shop.handlers.wallet.WalletQueries"
+         }
+        },
+        {
+         "key": "code.function",
+         "value": {
+          "stringValue": "balance"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "31"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "c3c3c3c3c3c3c301"
+      },
+      {
+       "traceId": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+       "spanId": "c3c3c3c3c3c3c303",
+       "name": "GET",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000102000000",
+       "endTimeUnixNano": "1760000000103000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "redis"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": "GET"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "32"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "c3c3c3c3c3c3c302"
+      },
+      {
+       "traceId": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+       "spanId": "c3c3c3c3c3c3c304",
+       "name": "SET",
+       "kind": 3,
+       "startTimeUnixNano": "1760000000105000000",
+       "endTimeUnixNano": "1760000000106000000",
+       "attributes": [
+        {
+         "key": "db.system",
+         "value": {
+          "stringValue": "redis"
+         }
+        },
+        {
+         "key": "db.operation",
+         "value": {
+          "stringValue": "SET"
+         }
+        },
+        {
+         "key": "code.filepath",
+         "value": {
+          "stringValue": "/srv/wallet/shop/handlers/wallet.py"
+         }
+        },
+        {
+         "key": "code.lineno",
+         "value": {
+          "intValue": "32"
+         }
+        }
+       ],
+       "status": {
+        "code": 0
+       },
+       "parentSpanId": "c3c3c3c3c3c3c302"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

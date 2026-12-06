@@ -105,6 +105,9 @@ class RuleContext:
     # *previous* element state (e.g. frozen-rules), since the annotated
     # `project` carries the NEW rule lists, not the old ones.
     baseline_class_by_qn: dict[str, Class] = field(default_factory=dict)
+    # Per-run memo for expensive derived models shared by several rules — the
+    # behaviour model of the effects engine is built once per `cdec check`.
+    memo: dict[str, Any] = field(default_factory=dict)
 
 
 def match_any_glob(name: str, patterns: Iterable[str]) -> bool:

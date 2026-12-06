@@ -1,0 +1,14 @@
+# The declared layer: the decisions. Everything else is derived from src/.
+root: inputs/src            # relative to the folder that holds this config folder
+systems:
+  shop: {label: Order platform}
+relations:
+  - {from: orders, to: postgres, via: orders, kinds: [W]}
+  - {from: orders, to: kafka, via: orders, kinds: [E]}
+  - {from: payments, to: kafka, via: orders, kinds: [R]}
+  - {from: payments, to: stripe}
+  - {from: payments, to: postgres, via: payments, kinds: [W]}
+  - {from: notifications, to: kafka, via: payments, kinds: [R]}
+ownership:
+  postgres/orders: orders
+  postgres/payments: payments

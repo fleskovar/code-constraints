@@ -1,0 +1,7 @@
+language: csharp
+source: ../src
+contexts:
+  simulation: ["Game.SceneManager", "Game.SceneManager.**", "Game.InputBuffer", "Game.Snapshot"]
+  view:       ["Game.View.**"]
+  network:    { match: ["Net.**"], multiplicity: "1" }
+rules: []

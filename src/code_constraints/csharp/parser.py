@@ -104,6 +104,46 @@ def _parse_file(
             if seq is not None:
                 project.sequences.append(seq)
 
+    if shim_in_scope:
+        _spine_sequences(cu, source_bytes, project, file_str)
+
+
+_SPINE_HOLDERS = ("method_declaration", "constructor_declaration", "local_function_statement")
+_TYPE_DECLS = ("class_declaration", "struct_declaration", "record_declaration",
+               "record_struct_declaration", "interface_declaration")
+
+
+def _spine_sequences(root: Node, source: bytes, project: Project, file: str) -> None:
+    """`[Spine]` methods get a sequence diagram of their whole body."""
+    from code_constraints.csharp.rules_extract import extract_rules
+    from code_constraints.csharp.sequence import build_sequence_from_method
+
+    taken = {s.name for s in project.sequences}
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(reversed(node.children))
+        if node.type not in _SPINE_HOLDERS:
+            continue
+        tag = next((r for r in extract_rules(node, source, True) if r.name == "spine"), None)
+        if tag is None:
+            continue
+        owner = node.parent
+        while owner is not None and owner.type not in _TYPE_DECLS:
+            owner = owner.parent
+        owner_name = _text(owner.child_by_field_name("name"), source) if owner is not None else ""
+        name_node = node.child_by_field_name("name")
+        method = _text(name_node, source) if name_node is not None else owner_name
+        name = (tag.kwargs.get("Name") or tag.kwargs.get("name")
+                or (tag.args[0] if tag.args else "")).strip().strip('"')
+        name = name or (f"{owner_name}.{method}" if owner_name else method)
+        if name in taken:
+            continue
+        seq = build_sequence_from_method(node, source, name=name, root=owner_name or "this", file=file)
+        if seq is not None:
+            taken.add(name)
+            project.sequences.append(seq)
+
 
 _CLASS_LIKE_TYPES = {
     "class_declaration",

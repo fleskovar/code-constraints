@@ -1,0 +1,5 @@
+rules:
+  - id: domain-is-pure
+    type: forbidden-effects
+    in: ["Shop.Domain.**"]
+    effects: [R, W, E, N]

@@ -1,0 +1,9 @@
+rules:
+  - id: inputs-single-writer
+    type: writers-only
+    lane: Game.SceneManager._inputs
+    allow: ["Game.SceneManager"]
+  - id: entities-owned-by-simulation
+    type: writers-only
+    lane: Game.SceneManager._entities
+    allow: ["Game.SceneManager.*"]
