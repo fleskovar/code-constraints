@@ -44,6 +44,12 @@ MUTATING_METHODS: dict[str, frozenset[str]] = {
         {"append", "extend", "insert", "pop", "remove", "clear", "update", "add",
          "discard", "setdefault", "popitem", "sort", "reverse"}
     ),
+    "csharp": frozenset(
+        {"Add", "AddRange", "Insert", "InsertRange", "Remove", "RemoveAt", "RemoveAll",
+         "RemoveRange", "Clear", "Push", "Pop", "Enqueue", "Dequeue", "TryAdd",
+         "TryRemove", "TryDequeue", "TryPop", "AddOrUpdate", "GetOrAdd", "Sort",
+         "Reverse", "UnionWith", "ExceptWith", "IntersectWith"}
+    ),
 }
 
 
@@ -200,6 +206,10 @@ def _body(
         from code_constraints.python.conformance import stateless_body
 
         return stateless_body(root, project, targets)
+    if lang == "csharp":
+        from code_constraints.csharp.conformance import stateless_body as cs_body
+
+        return cs_body(root, project, targets)
     return []
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import tree_sitter_c_sharp
 from tree_sitter import Language, Node, Parser
@@ -22,6 +23,9 @@ from tree_sitter import Language, Node, Parser
 from code_constraints.core.model import Project, RuleAnnotation
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
 from code_constraints.enforce.model import Finding
+
+if TYPE_CHECKING:
+    from code_constraints.enforce.stateless import StatelessSpec
 
 _LANG = Language(tree_sitter_c_sharp.language())
 _PARSER = Parser(_LANG)
@@ -416,3 +420,169 @@ def _accessor_word(accessor: Node, source: bytes) -> str:
         if word in ("get", "set", "init"):
             return word
     return ""
+
+
+def _class_nodes(root: Path) -> dict[str, tuple[Node, bytes, str]]:
+    """Every class-like declaration: qn -> (node, file bytes, relative file)."""
+    out: dict[str, tuple[Node, bytes, str]] = {}
+    for cs_file in sorted(root.rglob("*.cs")):
+        if any(part in _SKIP_DIR_NAMES for part in cs_file.parts):
+            continue
+        try:
+            source = cs_file.read_bytes()
+        except OSError:
+            continue
+        tree = _PARSER.parse(source)
+        rel = cs_file.relative_to(root).as_posix()
+        for cls_node, qn, _ in _iter_classes(tree.root_node, source):
+            out[qn] = (cls_node, source, rel)
+    return out
+
+
+def stateless_body(root: Path, project: Project, targets: dict[str, "StatelessSpec"]) -> list[Finding]:
+    """The state a `[Stateless]` class's members create or change, outside its
+    constructors: an assignment, `++`/`--`, or an in-place call (`_xs.Add(x)`)
+    on one of its fields, a write to a static field through the class name, and
+    (init mode) a `Lazy<T>` field, which is a cache. Methods and property
+    accessors of project base classes count too, prefixed with the base's name."""
+    from code_constraints.enforce.stateless import MUTATING_METHODS, project_bases
+
+    nodes = _class_nodes(root)
+    by_qn = {c.qualified_name: c for c in project.iter_classes()}
+    by_short: dict[str, list] = {}
+    for c in by_qn.values():
+        by_short.setdefault(c.name, []).append(c)
+    mutating = MUTATING_METHODS["csharp"]
+
+    out: list[Finding] = []
+    for qn, spec in targets.items():
+        cls = by_qn.get(qn)
+        if cls is None or qn not in nodes:
+            continue
+        owners = [cls, *project_bases(cls, by_short)]
+        fields = {a.name for o in owners for a in o.attributes}
+        class_names = {o.name for o in owners}
+        if spec.mode == "init":
+            for attr in cls.attributes:
+                if not attr.is_static and attr.type.replace(" ", "").startswith(("Lazy<", "System.Lazy<")):
+                    node, _, file = nodes[qn]
+                    out.append(
+                        Finding(
+                            rule="stateless",
+                            qualified_name=qn,
+                            message=(
+                                f"'{qn}' is {spec.label()} but field '{attr.name}' is a "
+                                f"Lazy<T>: a cache filled after construction."
+                            ),
+                            file=file,
+                            line=node.start_point[0] + 1,
+                            detail=f"cache:{attr.name}",
+                        )
+                    )
+        seen: set[str] = set()
+        for owner in owners:
+            if owner.qualified_name not in nodes:
+                continue
+            node, source, file = nodes[owner.qualified_name]
+            prefix = "" if owner is cls else f"{owner.name}."
+            for name, body_nodes in _stateful_members(node, source):
+                if name in seen:
+                    continue  # overridden by a nearer class
+                seen.add(name)
+                for fld, line, what in _member_writes(body_nodes, fields, class_names, mutating, source):
+                    out.append(
+                        Finding(
+                            rule="stateless",
+                            qualified_name=qn,
+                            message=f"'{qn}' is {spec.label()} but '{prefix}{name}' {what} '{fld}'.",
+                            file=file,
+                            line=line,
+                            detail=f"{prefix}{name}.{fld}",
+                        )
+                    )
+    return out
+
+
+def _stateful_members(cls_node: Node, source: bytes) -> list[tuple[str, list[Node]]]:
+    """(name, body nodes) of each member that runs after construction: the
+    methods, operators and property/indexer accessors (`Value.set`)."""
+    body = cls_node.child_by_field_name("body")
+    if body is None:
+        return []
+    out: list[tuple[str, list[Node]]] = []
+    for member in body.named_children:
+        if member.type in ("method_declaration", "operator_declaration"):
+            out.append((_member_name(member, source), _body_nodes(member)))
+        elif member.type in ("property_declaration", "indexer_declaration"):
+            prop = _member_name(member, source) if member.type == "property_declaration" else "this[]"
+            arrow = [c for c in member.named_children if c.type == "arrow_expression_clause"]
+            if arrow:
+                out.append((f"{prop}.get", arrow))
+            for acc in _accessors(member):
+                bodies = [c for c in acc.named_children if c.type in ("block", "arrow_expression_clause")]
+                if bodies:
+                    out.append((f"{prop}.{_accessor_word(acc, source) or 'get'}", bodies))
+    return out
+
+
+def _member_writes(
+    body_nodes: list[Node],
+    fields: set[str],
+    class_names: set[str],
+    mutating: frozenset[str],
+    source: bytes,
+) -> list[tuple[str, int, str]]:
+    out: list[tuple[str, int, str]] = []
+    seen: set[str] = set()
+
+    def add(target: Node | None, line: int, what: str) -> None:
+        fld = _rooted_field(target, fields, class_names, source)
+        if fld and fld not in seen:
+            seen.add(fld)
+            out.append((fld, line, what))
+
+    stack = list(body_nodes)
+    while stack:
+        n = stack.pop()
+        line = n.start_point[0] + 1
+        if n.type == "assignment_expression":
+            add(n.child_by_field_name("left"), line, "writes")
+        elif n.type in ("prefix_unary_expression", "postfix_unary_expression"):
+            text = _text(n, source)
+            if "++" in text or "--" in text:
+                operand = next(iter(n.named_children), None)
+                add(operand, line, "increments or decrements")
+        elif n.type == "invocation_expression":
+            fn = n.child_by_field_name("function")
+            if fn is not None and fn.type == "member_access_expression":
+                method = fn.child_by_field_name("name")
+                if method is not None and _text(method, source) in mutating:
+                    add(fn.child_by_field_name("expression"), line, f"changes ({_text(method, source)})")
+        stack.extend(n.children)
+    return sorted(out, key=lambda r: r[1])
+
+
+def _rooted_field(
+    node: Node | None, fields: set[str], class_names: set[str], source: bytes
+) -> str | None:
+    """The field of the receiver (or the static field of the class) that an
+    expression such as `_xs`, `this._xs[k]`, `_b.V` or `Registry.Hits` starts at."""
+    chain: list[Node] = []
+    while node is not None and node.type in ("member_access_expression", "element_access_expression"):
+        chain.append(node)
+        node = node.child_by_field_name("expression")
+    if node is None:
+        return None
+    first_name = None
+    if chain and chain[-1].type == "member_access_expression":
+        name_node = chain[-1].child_by_field_name("name")
+        first_name = _text(name_node, source) if name_node is not None else None
+    if node.type == "this":
+        return first_name if first_name in fields else None
+    if node.type == "identifier":
+        text = _text(node, source)
+        if text in class_names:
+            return first_name if first_name in fields else None
+        if text in fields:
+            return text
+    return None

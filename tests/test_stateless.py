@@ -636,3 +636,100 @@ def test_body_findings_carry_the_line_of_the_write(tmp_path: Path) -> None:
     )
     (finding,) = stateless_findings(root, "python")
     assert finding.file == "app/svc.py" and finding.line == 6
+
+
+# ---------------------------------------------------------------- Task 4
+
+
+def cs(tmp_path: Path, body: str) -> Path:
+    return write(
+        tmp_path,
+        {
+            "Svc.cs": "using CodeConstraints.Rules;\nusing System;\nusing System.Collections.Generic;\n"
+            "namespace App {\n" + textwrap.dedent(body) + "\n}\n"
+        },
+    )
+
+
+def test_csharp_field_write_outside_ctor(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        [Stateless(Mode = "init")]
+        public class Pricer {
+            private readonly decimal _rate;
+            private int _calls;
+            public Pricer(decimal rate) { _rate = rate; _calls = 0; }
+            public decimal Quote(decimal x) => x * _rate;
+            public void Retune() { this._calls = 1; }
+            public void Count() { _calls++; }
+            public void Reset() { --this._calls; }
+        }
+        """,
+    )
+    assert details(stateless_findings(root, "csharp")) == [
+        "Count._calls",
+        "Reset._calls",
+        "Retune._calls",
+    ]
+
+
+def test_csharp_collection_add_is_flagged(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        [Stateless(Mode = "init")]
+        public class Log {
+            private readonly List<string> _lines = new List<string>();
+            private readonly Dictionary<string, int> _index = new Dictionary<string, int>();
+            public void Write(string s) { _lines.Add(s); }
+            public void Tag(string k) { this._index[k] = 1; }
+            public int Size() => _lines.Count;
+        }
+        """,
+    )
+    assert details(stateless_findings(root, "csharp")) == ["Tag._index", "Write._lines"]
+
+
+def test_csharp_static_write_and_setter_body_are_flagged(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        [Stateless(Mode = "constants")]
+        public class Registry {
+            public const int Max = 3;
+            public static int Hits;
+            public int Value { get { return Max; } set { Registry.Hits = value; } }
+        }
+        """,
+    )
+    assert details(stateless_findings(root, "csharp")) == ["Value.set.Hits", "attr:Hits"]
+
+
+def test_csharp_local_and_parameter_writes_are_not_flagged(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        [Stateless]
+        public class Calc {
+            public int Sum(int[] xs) { var total = 0; foreach (var x in xs) { total += x; } return total; }
+            public void Fill(List<int> target) { target.Add(1); }
+        }
+        """,
+    )
+    assert stateless_findings(root, "csharp") == []
+
+
+def test_csharp_lazy_field_is_cache_in_init_mode(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        [Stateless(Mode = "init")]
+        public class Report {
+            private readonly Lazy<string> _text;
+            public Report(string s) { _text = new Lazy<string>(() => s.ToUpper()); }
+            public string Text() => _text.Value;
+        }
+        """,
+    )
+    assert details(stateless_findings(root, "csharp")) == ["cache:_text"]
