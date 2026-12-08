@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "deep:hook->?",
+    "element": "billing.Invoicer",
+    "rule": "stateless"
+  },
+  {
+    "detail": "deep:lines->list",
+    "element": "billing.Invoicer",
+    "rule": "stateless"
+  },
+  {
+    "detail": "deep:repo->Repo",
+    "element": "billing.Invoicer",
+    "rule": "stateless"
+  }
+]

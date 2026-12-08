@@ -324,17 +324,19 @@ def _dotted(expr: ast.expr, origins: dict[str, str]) -> str:
 
 def member_kinds(root: Path, project: Project) -> dict[tuple[str, str], str]:
     """What the model cannot tell about a Python member, keyed by (class qn, name):
-    `instance` for a dataclass field (the model shows a class-body annotation as
-    static, but a dataclass makes it a field of each instance)."""
+    `instance` for an annotation in the class body that declares a field of each
+    instance, which the model shows as static: any annotation without a value
+    (`limit: int`, PEP 526), and every annotation of a dataclass. `ClassVar`
+    annotations stay class-level."""
     kinds: dict[tuple[str, str], str] = {}
     for qn, (node, _, origins) in _class_nodes(root, project).items():
-        if not any(_dotted(d, origins) in _DATACLASS for d in node.decorator_list):
-            continue
+        is_dataclass = any(_dotted(d, origins) in _DATACLASS for d in node.decorator_list)
         for stmt in node.body:
             if (
                 isinstance(stmt, ast.AnnAssign)
                 and isinstance(stmt.target, ast.Name)
                 and "ClassVar" not in ast.unparse(stmt.annotation)
+                and (is_dataclass or stmt.value is None)
             ):
                 kinds[(qn, stmt.target.id)] = "instance"
     return kinds
@@ -466,3 +468,38 @@ def _dedupe_state(rows: list[tuple[str, int, str]]) -> list[tuple[str, int, str]
             seen.add(row[0])
             out.append(row)
     return out
+
+
+def field_types(root: Path, project: Project, qn: str) -> dict[str, str]:
+    """The declared type of each instance field of a class, where the model has
+    none: the annotation of the constructor parameter assigned to it directly
+    (`self.repo = repo` with `repo: Repo`)."""
+    node_info = _class_nodes(root, project).get(qn)
+    if node_info is None:
+        return {}
+    node = node_info[0]
+    out: dict[str, str] = {}
+    for member in node.body:
+        if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) or member.name not in CONSTRUCTION:
+            continue
+        params = member.args.posonlyargs + member.args.args + member.args.kwonlyargs
+        if not params:
+            continue
+        receiver = params[0].arg
+        annotations = {p.arg: ast.unparse(p.annotation) for p in params[1:] if p.annotation is not None}
+        for stmt in ast.walk(member):
+            if isinstance(stmt, ast.AnnAssign) and _is_receiver_attr(stmt.target, receiver):
+                out.setdefault(stmt.target.attr, ast.unparse(stmt.annotation))  # type: ignore[union-attr]
+            elif isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Name):
+                for target in stmt.targets:
+                    if _is_receiver_attr(target, receiver) and stmt.value.id in annotations:
+                        out.setdefault(target.attr, annotations[stmt.value.id])  # type: ignore[union-attr]
+    return out
+
+
+def _is_receiver_attr(target: ast.expr, receiver: str) -> bool:
+    return (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name)
+        and target.value.id == receiver
+    )

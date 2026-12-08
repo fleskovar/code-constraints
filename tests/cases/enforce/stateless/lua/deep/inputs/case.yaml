@@ -1,0 +1,3 @@
+engine: enforce
+language: lua
+analysis: heuristic

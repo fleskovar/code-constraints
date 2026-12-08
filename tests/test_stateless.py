@@ -861,3 +861,305 @@ def test_odin_append_on_field(tmp_path: Path) -> None:
         },
     )
     assert details(stateless_findings(root, "odin")) == ["bump.count", "write.lines"]
+
+
+# ---------------------------------------------------------------- Task 6
+
+
+def test_deep_accepts_value_types_and_deep_stateless_collaborators(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        from datetime import timedelta
+        from decimal import Decimal
+        from enum import Enum
+
+        class Color(Enum):
+            RED = 1
+
+        @stateless
+        class Clock:
+            def now(self) -> int:
+                return 0
+
+        @stateless(mode="init", deep=True)
+        class Rates:
+            def __init__(self, base: Decimal) -> None:
+                self.base = base
+
+        @stateless(mode="init", deep=True)
+        class Pricer:
+            def __init__(self, rate: float, name: str, ttl: timedelta, color: Color,
+                         clock: Clock, rates: Rates, tags: frozenset[str]) -> None:
+                self.rate = rate
+                self.name = name
+                self.ttl = ttl
+                self.color = color
+                self.clock = clock
+                self.rates = rates
+                self.tags = tags
+        """,
+    )
+    assert stateless_findings(root, "python") == []
+
+
+def test_deep_rejects_untagged_project_class(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        class Repo:
+            def __init__(self) -> None:
+                self.cache = {}
+
+        @stateless(mode="init", deep=True)
+        class Svc:
+            def __init__(self, repo: Repo) -> None:
+                self.repo = repo
+        """,
+    )
+    findings = stateless_findings(root, "python")
+    assert details(findings) == ["deep:repo->Repo"]
+    assert "deep=True" in findings[0].message
+
+
+def test_deep_rejects_immutable_tagged_class(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        from cdec_rules import immutable
+
+        @immutable
+        class Settings:
+            def __init__(self) -> None:
+                self.values = []
+
+        @stateless(mode="init", deep=True)
+        class Svc:
+            def __init__(self, cfg: Settings) -> None:
+                self.cfg = cfg
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["deep:cfg->Settings"]
+
+
+def test_deep_rejects_a_shallow_stateless_class(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class Shallow:
+            def __init__(self, items: list) -> None:
+                self.items = items
+
+        @stateless(mode="init", deep=True)
+        class Svc:
+            def __init__(self, s: Shallow) -> None:
+                self.s = s
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["deep:s->Shallow"]
+
+
+def test_deep_allow_trusts_a_type(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        from app.clock import Clock
+
+        @stateless(mode="init", deep=True, allow=["Clock"])
+        class Svc:
+            def __init__(self, clock: Clock) -> None:
+                self.clock = clock
+        """,
+    )
+    assert stateless_findings(root, "python") == []
+
+
+def test_deep_untyped_field_cannot_be_proven(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init", deep=True)
+        class Svc:
+            def __init__(self, x) -> None:
+                self.x = x
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["deep:x->?"]
+
+
+def test_deep_recurses_into_type_arguments(tmp_path: Path) -> None:  # Review Focus 4
+    root = py(
+        tmp_path,
+        """
+        from typing import Optional
+
+        class Clock:
+            pass
+
+        class Config:
+            pass
+
+        @stateless(mode="init", deep=True)
+        class Svc:
+            def __init__(self, clocks: tuple[Clock, ...], cfg: Optional[Config],
+                         names: tuple[str, ...], alt: int | None) -> None:
+                self.clocks = clocks
+                self.cfg = cfg
+                self.names = names
+                self.alt = alt
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["deep:cfg->Config", "deep:clocks->Clock"]
+
+
+def test_deep_takes_python_type_from_init_parameter(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        class Repo:
+            pass
+
+        @stateless(mode="init", deep=True)
+        class Svc:
+            limit: int
+
+            def __init__(self, repo: Repo, limit: int) -> None:
+                self.repo = repo
+                self.limit = limit
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["deep:repo->Repo"]
+
+
+def test_deep_constants_mode_rejects_mutable_constant(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        from typing import Final
+
+        @stateless(mode="constants", deep=True)
+        class Svc:
+            LIMIT = 10
+            NAMES = ("a", "b")
+            ITEMS: Final = []
+            TABLE: Final[dict[str, int]] = {}
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["deep:ITEMS->list", "deep:TABLE->dict"]
+
+
+def test_deep_has_no_effect_in_strict_mode(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="strict", deep=True)
+        class Svc:
+            def run(self) -> int:
+                return 1
+        """,
+    )
+    assert stateless_findings(root, "python") == []
+
+
+def test_deep_csharp_value_types_immutable_collections_and_list(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        public class Repo { }
+        [Stateless(Mode = "init", Deep = true)]
+        public class Svc {
+            private readonly int _n;
+            private readonly string _s;
+            private readonly decimal? _d;
+            private readonly System.Collections.Immutable.ImmutableArray<string> _names;
+            private readonly List<int> _xs;
+            private readonly Repo _repo;
+            private readonly int[] _arr;
+            public Svc() { }
+        }
+        """,
+    )
+    assert details(stateless_findings(root, "csharp")) == [
+        "deep:_arr->int[]",
+        "deep:_repo->Repo",
+        "deep:_xs->List",
+    ]
+
+
+def test_bare_class_annotation_is_an_instance_field(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        from typing import ClassVar
+
+        @stateless(mode="init")
+        class Svc:
+            limit: int
+            hits: ClassVar[int] = 0
+
+            def __init__(self, limit: int) -> None:
+                self.limit = limit
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["attr:hits"]
+
+
+def test_deep_accepts_julia_immutable_struct_of_safe_fields(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "b.jl": """\
+                module B
+                using CdecRules
+                struct Money
+                    cents::Int
+                end
+                mutable struct Box
+                    n::Int
+                end
+                @stateless mode="init" deep=true struct Svc
+                    price::Money
+                    box::Box
+                end
+                end
+                """
+        },
+    )
+    assert details(stateless_findings(root, "julia")) == ["deep:box->Box"]
+
+
+def test_deep_accepts_csharp_readonly_struct_of_safe_fields(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        public readonly struct Money { public readonly long Cents; }
+        public struct Loose { public long Cents; }
+        [Stateless(Mode = "init", Deep = true)]
+        public class Svc {
+            private readonly Money _price;
+            private readonly Loose _loose;
+            public Svc() { }
+        }
+        """,
+    )
+    assert details(stateless_findings(root, "csharp")) == ["deep:_loose->Loose"]
+
+
+def test_deep_lua_constant_literal_is_safe(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "app/svc.lua": """\
+                ---@cdec stateless(mode = "constants", deep = true)
+                local Svc = {}
+                Svc.__index = Svc
+                Svc.LIMIT = 3
+                Svc.NAME = "svc"
+                Svc.TABLE = {}
+                function Svc.new() return setmetatable({}, Svc) end
+                return Svc
+                """
+        },
+    )
+    assert details(stateless_findings(root, "lua")) == ["deep:TABLE->?"]

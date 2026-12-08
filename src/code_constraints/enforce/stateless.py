@@ -195,7 +195,133 @@ def check(
     kinds = _member_kinds(root, lang, project)
     findings = _structural(project, targets, lang, kinds)
     findings.extend(_body(root, lang, project, targets))
+    findings.extend(_deep(root, lang, project, targets, kinds))
     return findings
+
+
+# ---------------------------------------------------------------- deep mode
+
+
+def _proven(project: Project, targets: dict[str, StatelessSpec], lang: str) -> frozenset[str]:
+    """Short names of the project types deep mode accepts on the strength of
+    their own check: stateless in strict mode or with deep=True, by tag or by
+    rule target. In C# a `readonly struct`, and in Julia a non-mutable struct,
+    is accepted when its own fields are all safe."""
+    from code_constraints.enforce.stateless_types import unsafe_types
+
+    specs = dict(tagged_targets(project)[0])
+    specs.update(targets)
+    ok = {
+        qn.rsplit(".", 1)[-1]
+        for qn, spec in specs.items()
+        if spec.mode == "strict" or spec.deep
+    }
+    values = [
+        c
+        for c in project.iter_classes()
+        if (lang == "csharp" and c.kind == "struct" and "readonly" in c.modifiers)
+        or (lang == "julia" and c.attributes and all(a.is_readonly for a in c.attributes))
+    ]
+    enums = _enums(project)
+    changed = True
+    while changed:  # a value type is safe when its fields are: grow to a fixpoint
+        changed = False
+        for c in values:
+            if c.name in ok:
+                continue
+            if all(
+                not unsafe_types(a.type, lang, deep_ok=frozenset(ok), enums=enums)
+                for a in c.attributes
+                if not a.is_static
+            ):
+                ok.add(c.name)
+                changed = True
+    return frozenset(ok)
+
+
+def _enums(project: Project) -> frozenset[str]:
+    return frozenset(c.name for c in project.iter_classes() if c.kind == "enum")
+
+
+def _field_types(root: Path, lang: str, project: Project, qn: str) -> dict[str, str]:
+    if lang == "python":
+        from code_constraints.python.conformance import field_types
+
+        return field_types(root, project, qn)
+    return {}
+
+
+def _deep(
+    root: Path,
+    lang: str,
+    project: Project,
+    targets: dict[str, StatelessSpec],
+    kinds: dict[tuple[str, str], str],
+) -> list[Finding]:
+    """Deep mode: every field the mode allows must hold a type that is proven
+    free of changing state. Instance fields in init mode, constants in both
+    constants and init mode."""
+    from code_constraints.enforce.stateless_types import (
+        BARE_WRAPPERS,
+        literal_type,
+        short,
+        split_type,
+        unsafe_types,
+    )
+
+    deep_targets = {qn: s for qn, s in targets.items() if s.deep and s.mode != "strict"}
+    if not deep_targets:
+        return []
+    proven = _proven(project, targets, lang)
+    enums = _enums(project)
+    by_qn = {c.qualified_name: c for c in project.iter_classes()}
+    by_short: dict[str, list[Class]] = {}
+    for c in by_qn.values():
+        by_short.setdefault(c.name, []).append(c)
+
+    out: list[Finding] = []
+    for qn, spec in deep_targets.items():
+        cls = by_qn.get(qn)
+        if cls is None:
+            continue
+        loc = cls.location
+        declared = _field_types(root, lang, project, qn)
+        for owner, attr in _attributes_with_bases(cls, by_short):
+            if _is_housekeeping(attr.name, lang):
+                continue
+            kind = kinds.get((owner.qualified_name, attr.name))
+            if kind == "computed":
+                continue
+            if kind in ("const", "constant"):
+                attr = replace(attr, is_static=True, is_readonly=True)
+            elif kind == "instance":
+                attr = replace(attr, is_static=False)
+            if _forbidden(attr, spec, lang) is not None:
+                continue  # already reported as an attribute the mode forbids
+            type_text = attr.type or (declared.get(attr.name, "") if owner is cls else "")
+            if attr.is_static and (not type_text or short(split_type(type_text)[0]) in BARE_WRAPPERS and not split_type(type_text)[1]):
+                type_text = literal_type(attr.default, lang) or type_text
+            unsafe = unsafe_types(
+                type_text, lang, trusted=spec.allow, deep_ok=proven - {cls.name}, enums=enums
+            )
+            for name in unsafe:
+                held = "a value of unknown type" if name == "?" else f"'{name}'"
+                out.append(
+                    Finding(
+                        rule=RULE,
+                        qualified_name=qn,
+                        message=(
+                            f"'{qn}' is {spec.label()} but field '{attr.name}' holds "
+                            f"{held}, which is not proven stateless. Tag it @stateless "
+                            f"(strict, or with deep=True), declare its type, or list it "
+                            f"in allow."
+                        ),
+                        file=loc.file if loc else "",
+                        line=loc.start_line if loc else 0,
+                        detail=f"deep:{attr.name}->{name}",
+                    )
+                )
+    return out
 
 
 def _body(

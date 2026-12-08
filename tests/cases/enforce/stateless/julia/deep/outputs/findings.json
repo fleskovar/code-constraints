@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "deep:repo->Repo",
+    "element": "Billing.Invoicer",
+    "rule": "stateless"
+  }
+]
