@@ -48,7 +48,7 @@ writes a lot of code that compiles and passes the tests, but it does not know yo
 | See the architecture that the code really has | A class, package, activity and sequence diagram of the code, parsed live, on an interactive canvas. |
 | Agree on a target before anybody writes code | A model of the target that you draw or edit as JSON, shown as a diff against the code. Green is still to build. |
 | Stop the design from drifting | Rules in one YAML file: layers, forbidden dependencies, cycles, naming, fan-out, new or removed classes, a frozen reference. |
-| Put a constraint on one class or one method | Tags in the code (`@sealed`, `@immutable`, `@factory`, `@layer`, …) that the gate checks against the method bodies. |
+| Put a constraint on one class or one method | Tags in the code (`@sealed`, `@immutable`, `@stateless`, `@factory`, `@layer`, …) that the gate checks against the method bodies. |
 | Freeze code that nobody may change | `@locked`: a digest of the syntax tree. Reformatting passes. A changed operator fails. |
 | Adopt rules on a codebase that already breaks them | Accept today's violations once. After that, only new violations fail. |
 | Make each exception a reviewed decision | Each issue has a stable key. An exception is a line in `.cdec/rules.yaml`, with a reason, in the pull request diff. |
@@ -393,6 +393,7 @@ comment. The `@cdec` prefix does the job of the import.
 | no-instantiation | `@no_instantiation(allow=[...])` | `[NoInstantiation(Allow = ...)]` | `@no_instantiation allow=[...]` | `@cdec no_instantiation(allow = [...])` | The body may not construct objects, except the `allow` types. |
 | factory | `@factory(creates=[...])` | `[Factory(Creates = ...)]` | `@factory creates=[...]` | `@cdec factory(creates = [...])` | The only place that may build the listed types. |
 | immutable | `@immutable` | `[Immutable]` | `@immutable` | `@cdec immutable` | Fields may not change after construction. |
+| stateless | `@stateless(mode="init")` | `[Stateless(Mode = "init")]` | `@stateless mode="init"` | `@cdec stateless(mode = "init")` | The class keeps no state between calls: no attributes (`strict`), constants only (`constants`), or fields set only in the constructor (`init`). `deep=True` checks the field types too. The `stateless-classes` rule does the same for classes chosen by glob in `rules.yaml`. |
 | sealed | `@sealed` | `[Sealed]` | `@sealed` | `@cdec sealed` | The class may not be subclassed. |
 | layer | `@layer("name")` | `[Layer("name")]` | `@layer "name"` | `@cdec layer("name")` | Puts the class in a layer. A dotted name is a sub-layer. |
 | no-side-effects | `@no_side_effects` | `[NoSideEffects]` | `@no_side_effects` | `@cdec no_side_effects` | No write, mutation or emit, through any callee. Checked by `tag-conformance` with `analysis: effects` (Python, C#); elsewhere shown and frozen by `frozen-rules`. |

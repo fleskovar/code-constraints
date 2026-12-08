@@ -76,7 +76,7 @@ turns it off. `cdec check` enforces exactly what the file asks for and nothing m
 - **Model rules** are the everyday policy engine: dependency direction, layering, naming,
   cycles, fanout, and drift against a baseline.
 - **`tag-conformance`** is tag-driven: it re-parses the source and inspects bodies for
-  `@no_instantiation`, `@factory` and `@immutable`, plus the structural `@sealed`.
+  `@no_instantiation`, `@factory`, `@immutable` and `@stateless`, plus the structural `@sealed`.
 - **`implementation-locks`** is the strictest and narrowest: it freezes a specific class or
   function *body* by digesting its normalised AST. Reformatting, renaming a local, moving
   the function down the file, or editing a comment do **not** trip it; any semantic change
@@ -444,7 +444,7 @@ Three rule types re-read the code rather than the model. They are documented in 
 [catalogue](RULES_CATALOGUE.md); what follows is what you need to operate them.
 
 **`tag-conformance`** confirms the code obeys its constraint tags. It checks
-`no-instantiation`, `factory` and `immutable` (body analysis) plus `sealed` (structural),
+`no-instantiation`, `factory`, `immutable` and `stateless` (body analysis) plus `sealed` (structural),
 and consults no baseline or diff — the question is only what the code does right now.
 `rules: [...]` narrows it to a subset of tags so a team can adopt them one at a time.
 Available for **python, csharp, odin, lua and julia**; the other languages have no tag
@@ -1468,6 +1468,7 @@ bundled Claude agents/skill) into your project root. It reads the language from
 | `no-instantiation` | `@no_instantiation` / `[NoInstantiation]` | class, method | `tag-conformance` (body) | May not construct objects, except types listed in `allow`. |
 | `factory` | `@factory` / `[Factory]` | class, method | `tag-conformance` (body) | The designated constructor of the types in `creates`; construction elsewhere is forbidden. |
 | `immutable` | `@immutable` / `[Immutable]` | class | `tag-conformance` (body) | Fields may not be reassigned after construction. |
+| `stateless` | `@stateless(mode=…, deep=…, allow=…)` / `[Stateless(...)]` | class | `tag-conformance` (body and fields) | Keeps no state between calls: no attributes (`strict`), constants only (`constants`), or fields set only during construction (`init`). `deep` also checks the field types. |
 | `sealed` | `@sealed` / `[Sealed]` | class | `tag-conformance` (structural) | May not be subclassed (composition over inheritance). |
 | `no-side-effects` | `@no_side_effects` / `[NoSideEffects]` | method | `tag-conformance` with `analysis: effects` (Python, C#); otherwise `frozen-rules` only | No write, mutation of non-local state, or emit, directly or through a callee. Reads and nondeterminism are allowed. |
 | `pure` | `@pure` / `[Pure]` | method, function | `tag-conformance` with `analysis: effects` | No effect at all, including reads and nondeterminism; an unresolved call fails it. |
@@ -1528,7 +1529,8 @@ model, and are the three that used to be separate commands. See
 
 | `type` | Key options | Fires when… |
 |--------|-------------|-------------|
-| `tag-conformance` | `rules` | A method body breaks the constraint tag written on it (`no-instantiation`, `factory`, `immutable`), or a `@sealed` class is subclassed. |
+| `tag-conformance` | `rules` | A method body breaks the constraint tag written on it (`no-instantiation`, `factory`, `immutable`, `stateless`), or a `@sealed` class is subclassed. |
+| `stateless-classes` | `classes`, `mode`, `deep`, `allow` | A class matched by `classes` holds state that `mode` forbids. The same checks as the `stateless` tag, kept in `rules.yaml`. |
 | `implementation-locks` | `targets`, `include_docstrings` | A frozen body changed, was deleted, lost its tag, or was never baselined. **Not acceptable as an exception.** |
 | `reference-architecture` | `reference`, `categories` | The code deviates structurally from the reference model in any way. |
 | `abstraction-candidates` | `threshold`, `min_tokens`, `verdicts`, `units` | Two functions, methods or classes are candidates for one shared abstraction. The key names the pair. |

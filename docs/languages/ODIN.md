@@ -238,6 +238,12 @@ outright, so there are no false positives to suppress:
 Field reassignment for `@cdec immutable` is matched on `recv.field = …` rooted at the
 receiver parameter, so an unrelated `other.total = …` is not flagged.
 
+`@cdec stateless` treats a procedure named `init`, `make`, `new` or `create`, or starting
+with one of them and `_`, as construction. A write to `recv.field` elsewhere, or an
+in-place procedure on it (`append(&p.items, x)`, `delete`, `clear`, …), is a change. Odin
+has no constants scoped to a type, so `constants` works like `strict`. The compiled Odin
+backend (`backend: odin`) does not check `stateless` yet. See the [catalogue](../RULES_CATALOGUE.md#stateless) for the modes and deep mode.
+
 **A type may always construct itself.** `Receipt`'s own constructor building a `Receipt` is
 never a `factory` or `no-instantiation` violation.
 

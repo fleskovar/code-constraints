@@ -78,10 +78,12 @@ was unified still resolves.
 | `@layer` / `[Layer]` | tag | A | [2.1](#layer) |
 | `@sealed` / `[Sealed]` | tag | B (structural) | [2.2](#sealed) |
 | `@immutable` / `[Immutable]` | tag | B (body) | [2.3](#immutable) |
-| `@factory` / `[Factory]` | tag | B (body) | [2.4](#factory) |
-| `@no_instantiation` / `[NoInstantiation]` | tag | B (body) | [2.5](#no-instantiation) |
-| `@no_side_effects` / `[NoSideEffects]` | tag | B with `analysis: effects`; drift only otherwise | [2.6](#no-side-effects) |
-| `@locked` / `[Locked]` | tag | C | [2.7](#locked) |
+| `@stateless` / `[Stateless]` | tag | B (structure and body) | [2.4](#stateless) |
+| `stateless-classes` | rules.yaml | B (structure and body) | [2.4](#stateless-classes) |
+| `@factory` / `[Factory]` | tag | B (body) | [2.5](#factory) |
+| `@no_instantiation` / `[NoInstantiation]` | tag | B (body) | [2.6](#no-instantiation) |
+| `@no_side_effects` / `[NoSideEffects]` | tag | B with `analysis: effects`; drift only otherwise | [2.7](#no-side-effects) |
+| `@locked` / `[Locked]` | tag | C | [2.8](#locked) |
 | `tag-conformance` | rules.yaml | B | [2](#2--source-level-constraint-tags) |
 | `reference-architecture` | rules.yaml | D | [3](#3--the-reference-gate) |
 | `implementation-locks` | rules.yaml | C | [4](#4--implementation-locks) |
@@ -131,7 +133,8 @@ further segment; `lock/locked` is the one constraint with several cases per lang
 keeps a short variant named after the violation kind it proves
 (`changed`, `reformat`, `unlocked`, `missing`, `removed`, `glob`). The Python and C# cases
 of `immutable`, `factory` and `no-instantiation` have two variants, `heuristic` and
-`effects`, one per `tag-conformance` analysis. The behavioural engine's cases live under
+`effects`, one per `tag-conformance` analysis. The `stateless` cases carry one variant per
+mode (`strict`, `constants`, `init`), plus `deep` and `effects`. The behavioural engine's cases live under
 `effects/`.
 
 Run them with `make test-cases`, one with
@@ -155,6 +158,8 @@ Run them with `make test-cases`, one with
 | [`max-class-fanout`](#max-class-fanout) | A | [✓](../tests/cases/check/max-class-fanout/python/README.md) | [✓](../tests/cases/check/max-class-fanout/csharp/README.md) | — | — | — | — | — |
 | [`sealed`](#sealed) | B | [✓](../tests/cases/enforce/sealed/python/README.md) | [✓](../tests/cases/enforce/sealed/csharp/README.md) | [✓](../tests/cases/enforce/sealed/odin/README.md) | [✓](../tests/cases/enforce/sealed/lua/README.md) | [✓](../tests/cases/enforce/sealed/julia/README.md) | — | — |
 | [`immutable`](#immutable) | B | [✓ heuristic](../tests/cases/enforce/immutable/python/heuristic/README.md) [✓ effects](../tests/cases/enforce/immutable/python/effects/README.md) | [✓ heuristic](../tests/cases/enforce/immutable/csharp/heuristic/README.md) [✓ effects](../tests/cases/enforce/immutable/csharp/effects/README.md) | [✓](../tests/cases/enforce/immutable/odin/README.md) | [✓](../tests/cases/enforce/immutable/lua/README.md) | [✓](../tests/cases/enforce/immutable/julia/README.md) | — | — |
+| [`stateless`](#stateless) | B | [✓ strict](../tests/cases/enforce/stateless/python/strict/README.md) [✓ constants](../tests/cases/enforce/stateless/python/constants/README.md) [✓ init](../tests/cases/enforce/stateless/python/init/README.md) [✓ deep](../tests/cases/enforce/stateless/python/deep/README.md) [✓ effects](../tests/cases/enforce/stateless/python/effects/README.md) | [✓ strict](../tests/cases/enforce/stateless/csharp/strict/README.md) [✓ constants](../tests/cases/enforce/stateless/csharp/constants/README.md) [✓ init](../tests/cases/enforce/stateless/csharp/init/README.md) [✓ deep](../tests/cases/enforce/stateless/csharp/deep/README.md) [✓ effects](../tests/cases/enforce/stateless/csharp/effects/README.md) | [✓ strict](../tests/cases/enforce/stateless/odin/strict/README.md) [✓ init](../tests/cases/enforce/stateless/odin/init/README.md) [✓ deep](../tests/cases/enforce/stateless/odin/deep/README.md) | [✓ strict](../tests/cases/enforce/stateless/lua/strict/README.md) [✓ init](../tests/cases/enforce/stateless/lua/init/README.md) [✓ deep](../tests/cases/enforce/stateless/lua/deep/README.md) | [✓ strict](../tests/cases/enforce/stateless/julia/strict/README.md) [✓ init](../tests/cases/enforce/stateless/julia/init/README.md) [✓ deep](../tests/cases/enforce/stateless/julia/deep/README.md) | [✓ strict](../tests/cases/enforce/stateless/typescript/strict/README.md) [✓ constants](../tests/cases/enforce/stateless/typescript/constants/README.md) [✓ deep](../tests/cases/enforce/stateless/typescript/deep/README.md) [✓ effects](../tests/cases/enforce/stateless/typescript/effects/README.md) | — |
+| [`stateless-classes`](#stateless-classes) | B | [✓](../tests/cases/check/stateless-classes/python/README.md) | [✓](../tests/cases/check/stateless-classes/csharp/README.md) | — | — | — | — | — |
 | [`factory`](#factory) | B | [✓ heuristic](../tests/cases/enforce/factory/python/heuristic/README.md) [✓ effects](../tests/cases/enforce/factory/python/effects/README.md) | [✓ heuristic](../tests/cases/enforce/factory/csharp/heuristic/README.md) [✓ effects](../tests/cases/enforce/factory/csharp/effects/README.md) | [✓](../tests/cases/enforce/factory/odin/README.md) | [✓](../tests/cases/enforce/factory/lua/README.md) | [✓](../tests/cases/enforce/factory/julia/README.md) | — | — |
 | [`no-instantiation`](#no-instantiation) | B | [✓ heuristic](../tests/cases/enforce/no-instantiation/python/heuristic/README.md) [✓ effects](../tests/cases/enforce/no-instantiation/python/effects/README.md) | [✓ heuristic](../tests/cases/enforce/no-instantiation/csharp/heuristic/README.md) [✓ effects](../tests/cases/enforce/no-instantiation/csharp/effects/README.md) | [✓](../tests/cases/enforce/no-instantiation/odin/README.md) | [✓](../tests/cases/enforce/no-instantiation/lua/README.md) | [✓](../tests/cases/enforce/no-instantiation/julia/README.md) | — | — |
 | [`no-side-effects`](#no-side-effects) | B (effects) | [✓](../tests/cases/enforce/no-side-effects/python/effects/README.md) | [✓](../tests/cases/enforce/no-side-effects/csharp/effects/README.md) | — | — | — | — | — |
@@ -1201,6 +1206,7 @@ a blank line between the comment block and the declaration detaches the tag.
 | [`layer`](#layer) | `@layer("name")` | `[Layer("name")]` | class | `check` → `layer-dependencies` |
 | [`sealed`](#sealed) | `@sealed` | `[Sealed]` | class | `enforce` (structural) |
 | [`immutable`](#immutable) | `@immutable` | `[Immutable]` | class | `enforce` (body) |
+| [`stateless`](#stateless) | `@stateless(mode=…, deep=…, allow=[…])` | `[Stateless(Mode = …, Deep = …, Allow = new[]{…})]` | class | `enforce` (structure and body) |
 | [`factory`](#factory) | `@factory(creates=[…])` | `[Factory(Creates = new[]{…})]` | class, method | `enforce` (body) |
 | [`no-instantiation`](#no-instantiation) | `@no_instantiation(allow=[…])` | `[NoInstantiation(Allow = new[]{…})]` | class, method | `enforce` (body) |
 | [`no-side-effects`](#no-side-effects) | `@no_side_effects(allow=[…])` | `[NoSideEffects(Allow = new[]{…})]` | method | `enforce` (body) with `analysis: effects`; drift only under the heuristic |
@@ -1223,6 +1229,7 @@ spelling, so the vocabulary can never drift between languages:
 | `layer` | `@layer "name"` | `---@cdec layer("name")` | `//@cdec layer("name")` |
 | `sealed` | `@sealed` | `---@cdec sealed` | `//@cdec sealed` |
 | `immutable` | `@immutable` | `---@cdec immutable` | `//@cdec immutable` |
+| `stateless` | `@stateless mode="init" deep=true` | `---@cdec stateless(mode = "init")` | `//@cdec stateless(mode = "init")` |
 | `factory` | `@factory creates=["R"]` | `---@cdec factory(creates = {"R"})` | `//@cdec factory(creates = ["R"])` |
 | `no-instantiation` | `@no_instantiation allow=["A"]` | `---@cdec no_instantiation(allow = {"A"})` | `//@cdec no_instantiation(allow = ["A"])` |
 | `no-side-effects` | `@no_side_effects` | `---@cdec no_side_effects` | `//@cdec no_side_effects` |
@@ -1233,8 +1240,9 @@ spelling, so the vocabulary can never drift between languages:
 where Odin and Julia use brackets (`["A"]`); both are read correctly.
 
 Tags are available in **Python, C#, Odin, Lua and Julia**. TypeScript has the behavioural
-tags (`pure`, `effects`, `spine`, `owns`, `invariant`), from the `cdec-rules.ts` shim, which
-`tag-conformance` checks through effect summaries. Svelte parses into the model and supports
+tags (`pure`, `effects`, `spine`, `owns`, `invariant`) and `stateless`, from the
+`cdec-rules.ts` shim, which `tag-conformance` checks through effect summaries (and, for
+`stateless`, against the declared fields). Svelte parses into the model and supports
 every `rules.yaml` rule, but has no tags. The `implementation-locks` rule refuses both by name.
 
 > **Per-language detail** — how each language recovers classes from code that may not have
@@ -1427,6 +1435,171 @@ class Receipt:
 [tags-must-be-honoured] (error) — 1 finding(s):
   - [immutable] orders/billing.py:38: 'orders.Receipt' is @immutable but
     'apply_discount' reassigns field 'self.total' outside __init__.
+```
+
+---
+
+### `stateless`
+
+**Fires when** a class that must not carry state from one call to the next holds some. Use it
+on services, strategies, policies and handlers: a field that changes lets one call leave
+data behind that changes the result of the next, a bug that is hard to find.
+
+The tag takes three options:
+
+| Option | Values | Default | Meaning |
+|---|---|---|---|
+| `mode` | `"strict"`, `"constants"`, `"init"` | `"strict"` | What the class may hold (below). |
+| `deep` | `True` / `False` | `False` | Also require every held field's type to be free of changing state. No effect in `strict` mode. |
+| `allow` | list of type names | `[]` | Types deep mode trusts without proof. |
+
+**The modes:**
+
+| | `strict` | `constants` | `init` |
+|---|---|---|---|
+| Instance fields | no | no | yes, set during construction only |
+| Class-level / static values | no | constants only | constants only |
+| A write to a field after construction | no | no | no |
+| An in-place change of a field (`self.items.append(x)`) | — | no | no |
+| A cache (`functools.cached_property`, `@cache`, `@lru_cache`, C# `Lazy<T>`) | no | no | no |
+| Fields inherited from a project base class | the same limits apply | the same | the same |
+
+`init` is for configured objects: the constructor sets the starting values, and the object
+never changes after. To get a different one, build a new one.
+
+**A constant**, per language:
+
+| Language | Constant |
+|---|---|
+| Python | a class-level name in UPPER_CASE, or annotated `Final` / `ClassVar[Final[…]]` |
+| C# | a `const` field, a `static readonly` field, or a static property with a getter only |
+| TypeScript | a `static readonly` field |
+| Lua | an UPPER_CASE field set in the table constructor or by a top-level `Class.NAME = …` |
+| Julia, Odin | none: these languages have no constants scoped to a type, so `constants` works like `strict` |
+
+Names the language needs for the class to work are never state: Python dunders
+(`__slots__`, `__match_args__`), Lua metamethods (`__index`), and C# computed properties with
+no backing field (`int X => …`). A Python dataclass field, and a bare class-body annotation
+(`limit: int`), are instance fields.
+
+**Construction**, per language: Python `__init__`, `__new__`, `__post_init__`; C# the
+constructors; TypeScript `constructor`; Lua `new`, `create`, `init`; Julia a function named
+after the struct; Odin a procedure named `init`, `make`, `new`, `create`, or starting with one
+of them and `_`. A base class's constructor counts for its subclass.
+
+**What counts as a change** after construction: an assignment, augmented assignment, `del`,
+`++`/`--` whose target starts at the receiver (`self.x`, `self.x[k]`, `self.x.y`), and a call
+to a method that changes a collection in place on such an expression (`append`, `update`,
+`Add`, `push!`, `table.insert`, `append(&p.x, …)`, …). A write through the class's own name
+(`cls.X`, `Klass.X`) is a change in every method, constructors included.
+
+**Deep mode** checks the type of every field the mode allows. A type is proven safe when it
+is a built-in immutable value type (`int`, `str`, `Decimal`, `string`, `Guid`, `Float64`, …),
+a safe wrapper of safe types (`tuple[…]`, `frozenset[…]`, `Optional[…]`,
+`ImmutableArray<…>`, `ReadonlyArray<…>`, `Tuple{…}`), an enum of the project, a project type
+that is itself stateless in strict mode or with `deep=True`, a C# `readonly struct` or a
+Julia non-mutable struct whose fields are safe, or a name in `allow`. Anything else fails:
+a mutable collection, an untagged project class, a third-party type, and a field with no type
+(`->?`). An `@immutable` class does not count, because its default check allows in-place
+changes; list it in `allow` if you trust it. In Python the type of a field is its annotation,
+or the annotation of the constructor parameter assigned to it directly; a constant without
+one takes the type of its literal value.
+
+**Details:**
+
+| Finding | Detail |
+|---|---|
+| An attribute the mode forbids | `attr:<name>` |
+| One inherited from a project base class | `attr:<Base>.<name>` |
+| A change after construction | `<method>.<field>` (`<Base>.<method>.<field>` for an inherited method) |
+| A cache | `cache:<member>` |
+| A type deep mode cannot prove | `deep:<field>-><Type>`, or `deep:<field>->?` |
+| An option value that is not valid | `option:<name>` (the default is used until it is fixed) |
+
+**With `analysis: effects`** (Python, C#, TypeScript) the changes come from effect summaries:
+a write from another class (`<Writer.qn>.<field>`) and a change through an alias are caught
+too, and the class's own changes keep the same details. TypeScript has no heuristic body
+analysis: without `analysis: effects`, `init` mode requires every instance field to be
+`readonly`, and in-place changes are not seen.
+
+**Limits.** Fields of base classes outside the project are not visible. Module-level state
+is out of scope. The compiled Odin backend (`backend: odin`) does not implement `stateless`
+or `stateless-classes` yet: use the Python backend.
+
+```python
+from cdec_rules import stateless
+
+@stateless(mode="init", deep=True, allow=["Clock"])
+class Pricer:
+    def __init__(self, rate: Decimal, clock: Clock) -> None:
+        self.rate = rate            # construction: fine
+        self.clock = clock          # Clock is trusted through allow
+
+    def price(self, amount: Decimal) -> Decimal:
+        return amount * self.rate   # reads are free
+
+    def with_rate(self, rate: Decimal) -> "Pricer":
+        return Pricer(rate, self.clock)   # a changed copy, not a change
+```
+
+```csharp
+[Stateless(Mode = "constants")]
+public class Formatter
+{
+    public const string Prefix = "#";
+    public string Render(int n) => Prefix + n;
+}
+```
+
+**❌ Violates:**
+
+```python
+@stateless(mode="init")
+class Pricer:
+    def __init__(self, rate: float) -> None:
+        self.rate = rate
+        self.history: list[float] = []
+
+    def remember(self, x: float) -> None:
+        self.history.append(x)        # changes a field after construction
+```
+
+```
+[tags-must-be-honoured] (error) — 1 finding(s):
+  - [stateless] pricing/pricer.py:9: 'pricing.Pricer' is @stateless(mode="init") but
+    'remember' changes (append) field 'self.history' after construction.
+```
+
+### `stateless-classes`
+
+The `rules.yaml` side of [`stateless`](#stateless): the same checks, on classes chosen by
+glob instead of by a tag. The requirement then lives in the reviewed `.cdec/` folder, so
+nobody can delete it from the code by accident, and one entry covers a whole package.
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `classes` | list of globs | — (required) | Qualified class names to check. A glob that matches no class is not an error: a class added later is covered from day one. |
+| `mode` | `strict` \| `constants` \| `init` | `strict` | As on the tag. |
+| `deep` | bool | `false` | As on the tag. |
+| `allow` | list of type names | `[]` | As on the tag. |
+| `ignore` | list of globs | `[]` | Qualified names exempt from the rule. |
+
+Snapshot scope by default: every matching class is checked. With `scope: diff`, only new
+classes. Violations are keyed under the entry (`V-` keys). When a class is covered by the
+rule and by a tag, each reports on its own: the rule is the guarantee outside the code, and
+it holds even if the tag is looser or missing. Svelte is skipped by name.
+
+**Placeholders:** `{qualified_name}`, `{detail}`, `{message}`
+
+```yaml
+  - id: services-are-stateless
+    type: stateless-classes
+    severity: error
+    classes: ["myapp.services.*"]
+    mode: init
+    deep: true
+    allow: ["Clock"]
+    ignore: ["myapp.services.Legacy*"]
 ```
 
 ---
@@ -1908,6 +2081,7 @@ Two things are deliberately **not** escape hatches:
 | "Nobody quietly deletes a constraint to make their change compile" | [`frozen-rules`](#frozen-rules) |
 | "There is one way to construct this type" | [`@factory`](#factory) + [`@no_instantiation`](#no-instantiation) |
 | "This is a value object" | [`@immutable`](#immutable) + [`@sealed`](#sealed) |
+| "This service keeps no state between calls" | [`@stateless`](#stateless), or [`stateless-classes`](#stateless-classes) for a whole package |
 | "*This function* is settled — nobody touches it" | [`@locked`](#locked) ([§4](#4--implementation-locks)) |
 | "Naming tells you the role" | [`subclass-naming`](#subclass-naming) |
 | "New code uses the building blocks we already have" | [`new-class-constraints`](#new-class-constraints) |
@@ -2636,11 +2810,12 @@ evidence is added for `E-` keys.
     analysis: effects
 ```
 
-With `effects`, for Python and C#:
+With `effects`, for Python and C# (and TypeScript for `@stateless`):
 
 | Tag | Checked as | Detail |
 |---|---|---|
 | `@immutable` | no `M` on the class's fields outside its constructors, from any function | `method.field`, or `Writer.qn.field` |
+| `@stateless` | the same, also on fields inherited from project bases and below a field (`p.box.value = 1`); the attribute, cache and deep checks do not change | `method.field`, or `Writer.qn.field` |
 | `@no_side_effects` | no `R W E N`, no `M` except on fresh objects; `allow` honoured; `?` silent | `operation:kind:lane` |
 | `@factory` / `@no_instantiation` | over **resolved** constructions (import aliases, `module.Class(...)`, C# target-typed `new()`) | `method->Type` |
 

@@ -407,12 +407,12 @@ Placeholders: `{qualified_name}`, `{fanout}`, `{limit}`
 
 ## Rules that read the source
 
-These four rules read the code again, not only the model.
+These five rules read the code again, not only the model.
 
 ### `tag-conformance`
 
 Fails when the code does not obey its constraint tags. It checks `sealed`, `immutable`,
-`factory` and `no-instantiation`. The tags are in `./tags.md`. It supports Python, C#,
+`stateless`, `factory` and `no-instantiation`. The tags are in `./tags.md`. It supports Python, C#,
 Odin, Lua and Julia. On TypeScript and Svelte, the rule is skipped.
 
 | Option | Default | Meaning |
@@ -430,6 +430,30 @@ Placeholders: `{qualified_name}`, `{rule}`, `{detail}`, `{message}`
       [{rule}] {message}
       A constraint tag is a promise that the code must keep. Use the designated
       collaborator. Do not delete the tag.
+```
+
+### `stateless-classes`
+
+Fails when a class chosen by glob holds state. It runs the checks of the `stateless` tag
+(`./tags.md`), but the requirement is in `.cdec/rules.yaml`, where nobody deletes it from
+the code by accident. A class added later under the glob is checked from day one.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `classes` | required | Globs of the qualified class names to check. |
+| `mode` | `strict` | `strict` (no attributes), `constants` (constants only) or `init` (fields set only during construction). |
+| `deep` | `false` | Also check that the type of every field cannot change. |
+| `allow` | `[]` | Type names that `deep` trusts. |
+| `ignore` | `[]` | Elements that are exempt. |
+
+Placeholders: `{qualified_name}`, `{detail}`, `{message}`
+
+```yaml
+  - id: services-are-stateless
+    type: stateless-classes
+    severity: error
+    classes: ["myapp.services.*"]
+    mode: init
 ```
 
 ### `implementation-locks`

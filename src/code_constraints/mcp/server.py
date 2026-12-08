@@ -62,8 +62,9 @@ carries its own key prefix so you can tell them apart:
 
   * V- configured architectural rules — drift, dependencies, naming, shape
   * F- `tag-conformance` ............. does the code OBEY its @sealed /
-                                       @immutable / @factory / @no_instantiation
-                                       tags, checked in the method bodies
+                                       @immutable / @stateless / @factory /
+                                       @no_instantiation tags, checked in the
+                                       method bodies
   * L- `implementation-locks` ........ did an @locked body CHANGE at all
   * R- `reference-architecture` ...... any structural deviation from
                                        .cdec/reference.xmi

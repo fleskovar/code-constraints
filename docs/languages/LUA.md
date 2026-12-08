@@ -220,6 +220,12 @@ is the honest trade — a looser heuristic would flag every ordinary call.
 **`immutable`** flags `self.x = …` outside the constructor, where "the constructor" means a
 function with one of the names above.
 
+**`@cdec stateless`** uses the same constructors. An UPPER_CASE field set in the table
+constructor or by a top-level `Class.NAME = …` is a constant, and names that start with
+`__` (metamethods such as `__index`) are never state. `table.insert`, `table.remove`,
+`table.sort` and `table.move` on a field are changes. Lua fields have no declared types,
+so deep mode can prove only constants with a literal value. See the [catalogue](../RULES_CATALOGUE.md#stateless) for the modes and deep mode.
+
 **A type may always construct itself** — without this rule every Lua constructor would be
 flagged, since `Receipt.new` necessarily does `setmetatable({}, Receipt)`.
 

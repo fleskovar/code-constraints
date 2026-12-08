@@ -50,6 +50,7 @@ vocabulary can never drift between languages.
 | `layer` | `@layer("orders")` | `[Layer("orders")]` | `@layer "orders"` | `@cdec layer("orders")` |
 | `sealed` | `@sealed` | `[Sealed]` | `@sealed` | `@cdec sealed` |
 | `immutable` | `@immutable` | `[Immutable]` | `@immutable` | `@cdec immutable` |
+| `stateless` | `@stateless(mode="init")` | `[Stateless(Mode = "init")]` | `@stateless mode="init"` | `@cdec stateless(mode = "init")` |
 | `factory` | `@factory(creates=["R"])` | `[Factory(Creates = new[]{"R"})]` | `@factory creates=["R"]` | `@cdec factory(creates = ["R"])` |
 | `no-instantiation` | `@no_instantiation(allow=["A"])` | `[NoInstantiation(Allow = new[]{"A"})]` | `@no_instantiation allow=["A"]` | `@cdec no_instantiation(allow = ["A"])` |
 | `no-side-effects` | `@no_side_effects` | `[NoSideEffects]` | `@no_side_effects` | `@cdec no_side_effects` |

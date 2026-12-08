@@ -145,6 +145,14 @@ suppression is needed.
 
 **`immutable`** flags `self.x = …` outside `__init__`.
 
+**`stateless`** reads the attributes from the model and the bodies from the source. The
+receiver is the method's first parameter, whatever its name. `__init__`, `__new__` and
+`__post_init__` are construction. A dataclass field and a bare class annotation
+(`limit: int`) are instance fields; UPPER_CASE names and `Final` are constants;
+`functools.cached_property`, `cache` and `lru_cache` are state in every mode. Deep mode
+takes a field's type from its annotation, or from the annotated `__init__` parameter
+assigned to it. See the [catalogue](../RULES_CATALOGUE.md#stateless) for the modes and deep mode.
+
 **`sealed`** is structural and fully reliable — it compares the tag against every other
 class's base list.
 

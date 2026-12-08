@@ -8,8 +8,9 @@ TypeScript and Svelte are **parse-only** languages today: full modelling, diagra
 and every `rules.yaml` rule (the model rules) plus the reference gate (`reference-architecture`).
 TypeScript also has the behaviour model (`cdec esd`, `cdec components`, the behaviour rules)
 and a shim, `cdec-rules.ts`, for the **behavioural tags**: `pure`, `effects`, `spine`, `owns`,
-`invariant`. The structural tags (`sealed`, `immutable`, `factory`, `no-instantiation`) are
-recorded but not checked, and the `implementation-locks` rule refuses by name. Svelte has no tags.
+`invariant`, and for `stateless`, which is checked against the declared fields (and, with
+`analysis: effects`, the effect summaries). The structural tags (`sealed`, `immutable`,
+`factory`, `no-instantiation`) are recorded but not checked, and the `implementation-locks` rule refuses by name. Svelte has no tags.
 
 That still covers most of what teams actually gate on — layering, dependency direction,
 cycles, naming, fanout, and "did the architecture change since we agreed on it".

@@ -3,13 +3,14 @@
 A tag puts a design constraint on the declaration of a class or a method. `cdec` records
 each tag in the model, shows it as a badge on the diagram, and includes it in the diff.
 
-## The seven tags
+## The eight tags
 
 | Tag id | Goes on | Meaning | What enforces it |
 | --- | --- | --- | --- |
 | `layer` | class | The class is in the named architectural layer. | The `layer-dependencies` rule |
 | `sealed` | class | No class extends this class. | The `tag-conformance` rule |
 | `immutable` | class | No method assigns to a field after construction. | The `tag-conformance` rule |
+| `stateless` | class | The class keeps no state between calls. `mode`: `strict` (no attributes), `constants` (constants only), `init` (fields set only during construction). `deep=True` also checks the field types. | The `tag-conformance` rule, or `stateless-classes` for classes chosen by glob |
 | `factory` | class, method | Only this class constructs the types in `creates`. | The `tag-conformance` rule |
 | `no-instantiation` | class, method | The body constructs no object, except the types in `allow`. | The `tag-conformance` rule |
 | `no-side-effects` | method | The method writes, mutates and emits nothing, directly or through a callee. | The `tag-conformance` rule with `analysis: effects` (Python and C#). In other languages, or without that option, nothing examines the body; `frozen-rules` protects the tag. |
@@ -44,6 +45,7 @@ The other behaviour tags (`pure`, `effects`, `context`, `multiplicity`, `owns`,
 | `layer` | `@layer("domain")` | `[Layer("domain")]` | `@layer "domain"` |
 | `sealed` | `@sealed` | `[Sealed]` | `@sealed` |
 | `immutable` | `@immutable` | `[Immutable]` | `@immutable` |
+| `stateless` | `@stateless(mode="init", deep=True)` | `[Stateless(Mode = "init", Deep = true)]` | `@stateless mode="init" deep=true` |
 | `factory` | `@factory(creates=["Receipt"])` | `[Factory(Creates = new[] { "Receipt" })]` | `@factory creates=["Receipt"]` |
 | `no-instantiation` | `@no_instantiation(allow=["AuditEntry"])` | `[NoInstantiation(Allow = new[] { "AuditEntry" })]` | `@no_instantiation allow=["AuditEntry"]` |
 | `no-side-effects` | `@no_side_effects` | `[NoSideEffects]` | `@no_side_effects` |
@@ -54,6 +56,7 @@ The other behaviour tags (`pure`, `effects`, `context`, `multiplicity`, `owns`,
 | `layer` | `---@cdec layer("domain")` | `//@cdec layer("domain")` |
 | `sealed` | `---@cdec sealed` | `//@cdec sealed` |
 | `immutable` | `---@cdec immutable` | `//@cdec immutable` |
+| `stateless` | `---@cdec stateless(mode = "init")` | `//@cdec stateless(mode = "init")` |
 | `factory` | `---@cdec factory(creates = {"Receipt"})` | `//@cdec factory(creates = ["Receipt"])` |
 | `no-instantiation` | `---@cdec no_instantiation(allow = {"AuditEntry"})` | `//@cdec no_instantiation(allow = ["AuditEntry"])` |
 | `no-side-effects` | `---@cdec no_side_effects` | `//@cdec no_side_effects` |
@@ -62,10 +65,11 @@ The other behaviour tags (`pure`, `effects`, `context`, `multiplicity`, `owns`,
 | Tag id | Python | C# | TypeScript |
 | --- | --- | --- | --- |
 | `spine` | `@spine(name="Game loop", allow=["self"], locked=True)` | `[Spine(Name = "Game loop", Allow = new[] { "self" }, Locked = true)]` | `@spine({ name: "Game loop", allow: ["self"], locked: true })`; on a free function, `//@cdec spine(name = "Boot")` on the line above |
+| `stateless` | see above | see above | `@stateless({ mode: "init" })` |
 
 TypeScript has decorators for the members of a class, from the `cdec-rules.ts` shim, and
 `//@cdec` comments for free functions. Only the behavioural tags (`pure`, `effects`,
-`spine`, `owns`, `invariant`) are checked there. Svelte has no tags. Use rules in
+`spine`, `owns`, `invariant`) and `stateless` are checked there. Svelte has no tags. Use rules in
 `.cdec/rules.yaml` for it.
 
 ## The shim
@@ -82,7 +86,7 @@ The command reads the language from `.cdec/rules.yaml`. Before `cdec init`, give
 
 | Language | Shim file | The import that makes the tags valid |
 | --- | --- | --- |
-| Python | `cdec_rules.py` | `from cdec_rules import layer, sealed, immutable, factory, no_instantiation, no_side_effects, locked` |
+| Python | `cdec_rules.py` | `from cdec_rules import layer, sealed, immutable, stateless, factory, no_instantiation, no_side_effects, locked` |
 | C# | `CodeConstraintsRules.cs` | `using CodeConstraints.Rules;` |
 | Julia | `CdecRules.jl` | `using CdecRules` |
 | Lua | `cdec_rules.lua` | None. The `@cdec` prefix in the comment is the namespace. |
@@ -166,6 +170,35 @@ class Receipt:
 
     def apply_discount(self, pct: float) -> None:
         self.total *= (1 - pct)                          # fails
+```
+
+### `stateless`
+
+Fails when the class holds state that its `mode` forbids. Put it on services, strategies,
+policies and handlers, where one call must not leave data behind for the next.
+
+| `mode` | The class may hold |
+| --- | --- |
+| `strict` (the default) | Nothing: no instance field, no class-level value. |
+| `constants` | Constants only: UPPER_CASE or `Final` in Python, `const` or `static readonly` in C#. |
+| `init` | Constants, and instance fields that only the constructor sets. |
+
+In every mode, a write to a field after construction fails, and so does an in-place change
+(`self.items.append(x)`) and a cache (`cached_property`, `lru_cache`, `Lazy<T>`).
+`deep=True` also fails a field whose type can change: a list, a dict, a class that is not
+itself `stateless`. `allow` names the types that deep mode trusts.
+
+```python
+@stateless(mode="init")
+class Pricer:
+    def __init__(self, rate: float) -> None:
+        self.rate = rate                                 # passes: the constructor
+
+    def price(self, amount: float) -> float:
+        return amount * self.rate                        # passes: a read
+
+    def set_rate(self, rate: float) -> None:
+        self.rate = rate                                 # fails
 ```
 
 ### `factory`

@@ -665,6 +665,7 @@ called `sealed` will never be mistaken for the architectural one.
 | `no-instantiation` | `@no_instantiation` / `[NoInstantiation]` | class, method | `enforce` (body) | May not construct objects, except types in `allow`. |
 | `factory` | `@factory(creates=[…])` / `[Factory]` | class, method | `enforce` (body) | The only place allowed to construct those types. |
 | `immutable` | `@immutable` / `[Immutable]` | class | `enforce` (body) | Fields may not be reassigned after construction. |
+| `stateless` | `@stateless(mode=…)` / `[Stateless]` | class | `enforce` (body) | Keeps no state between calls: no attributes, constants only, or fields set only in the constructor. |
 | `sealed` | `@sealed` / `[Sealed]` | class | `enforce` (structural) | May not be subclassed. |
 | `layer` | `@layer("name")` / `[Layer("name")]` | class | `check` | Assigns an architectural layer. |
 | `locked` | `@locked` / `[Locked]` | class, method, function | `lock check` | Implementation frozen — see [Part 6](#part-6--freezing-implementations). |

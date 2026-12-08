@@ -220,6 +220,13 @@ rooted at the receiver argument. Note a plain `struct` is already immutable to t
 the tag earns its keep on `mutable struct`, where it says the mutability is an
 implementation detail operations may not use.
 
+**`@stateless`** goes before the struct, with space-separated options:
+`@stateless mode="init" deep=true struct Pricer`. Every struct field is an instance field,
+and Julia has no constants scoped to a type, so `constants` works like `strict`. A function
+named after the struct is construction; a write to `recv.field`, or a call to a function
+ending in `!` on it (`push!(p.items, x)`), is a change. In deep mode a non-mutable struct
+whose fields are safe is proven. See the [catalogue](../RULES_CATALOGUE.md#stateless) for the modes and deep mode.
+
 **A type may always construct itself**, so inner constructors are never flagged.
 
 **`sealed`** needs no body analysis and is fully reliable — it compares the tag against

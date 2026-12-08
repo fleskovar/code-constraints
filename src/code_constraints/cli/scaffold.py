@@ -472,8 +472,10 @@ output:
 #
 # --- source rules (re-read the code itself) ---
 #   tag-conformance .......................... the implementation obeys its
-#                                              @sealed / @immutable / @factory /
-#                                              @no_instantiation tags
+#                                              @sealed / @immutable / @stateless /
+#                                              @factory / @no_instantiation tags
+#   stateless-classes ........................ classes matched by a glob keep
+#                                              no state between calls
 #   implementation-locks ..................... an @locked body may not change
 #   reference-architecture ................... no structural deviation from
 #                                              reference.xmi at all

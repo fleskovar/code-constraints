@@ -128,6 +128,12 @@ should rarely need `Allow = new[]{…}` to silence a false positive.
 **`immutable`** matches `this.<field>` access and bare assignment to a known field outside
 the constructor.
 
+**`[Stateless]`** treats `const`, `static readonly` and a static get-only property as
+constants, and a property with an accessor body and no backing field (`int X => …`) as no
+state at all. Writes are checked in methods, operators and property or indexer setters
+(`Total.set`). A `Lazy<T>` field is a cache. In deep mode a `readonly struct` whose fields
+are safe is proven; a `record` is not, because its properties may have setters. See the [catalogue](../RULES_CATALOGUE.md#stateless) for the modes and deep mode.
+
 **`sealed`** is structural: the tag compared against every other class's base list.
 
 ---

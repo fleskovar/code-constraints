@@ -562,7 +562,7 @@ On the Project page, select **Run the check automatically**. See [section 7.9](#
 The JSON panel at the side shows the same model as text. You can type there. The diagram follows.
 
 Add the constraints to the model at the same time. A class can carry tags: `sealed`,
-`immutable`, `no-instantiation`, `factory`, `layer`, `locked`. The tags show as badges on
+`immutable`, `stateless`, `no-instantiation`, `factory`, `layer`, `locked`. The tags show as badges on
 the diagram.
 
 ### Step 3. Set the goal

@@ -97,6 +97,7 @@ architecture proposal. See the `cdec-architecture-first` skill.
 | "There is one way to construct this type." | `factory` tag + `no-instantiation` tag + `tag-conformance` |
 | "This service wires its collaborators. It does not build them." | `no-instantiation` tag + `tag-conformance` |
 | "This is a value object." | `immutable` tag + `sealed` tag + `tag-conformance` |
+| "This service keeps no state between calls." | `stateless` tag + `tag-conformance`, or `stateless-classes` for a whole package |
 | "Nobody extends this class." | `sealed` tag + `tag-conformance` |
 | "The name tells the role." | `subclass-naming` |
 | "No class becomes a hub." | `max-class-fanout` |
