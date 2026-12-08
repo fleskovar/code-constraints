@@ -11,8 +11,38 @@ default value.
 | `source_language` | string | `python`, `csharp`, `typescript`, `svelte`, `odin`, `lua` or `julia`. |
 | `packages` | list of package | The top-level packages. |
 | `associations` | list of association | Explicit associations. Most models leave this list empty. |
-| `activities`, `sequences` | list | Activity and sequence diagrams. Keep what `cdec parse` wrote. |
+| `activities`, `sequences` | list | Activity and sequence diagrams. Keep what `cdec parse` wrote. Add a sequence to plan the order of calls of a loop or a handler (see [Sequence](#sequence)). |
 | `root_path` | string | The source folder of the parse. Keep what `cdec parse` wrote. |
+
+## Sequence
+
+A sequence is a UML sequence diagram. `cdec parse` writes one for each region tagged
+`<uml-sequence>` and for each function tagged `@spine` (C# `[Spine]`), named after the
+`name` of the tag. Sequences match on `name` in a diff, so a planned sequence with the
+name of a `@spine` tag is compared with the code: `cdec propose` shows the planned calls
+that the code does not make yet in green, and the calls that the plan removes in red.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The name. Use the `name` of the `@spine` tag of the function. |
+| `lifelines` | list | `{"name": "world", "represents": "game.World"}`: a participant and its class. |
+| `messages` | list | `{"sender": "game", "receiver": "world", "label": "step(dt)"}`, in order. `"is_return": true` for a return. `"guard": "dt > 0"` for a call in a branch. |
+| `fragments` | list | Optional: `{"kind": "loop", "label": "each entity", "start_row": 1, "end_row": 3}`, over message rows. `kind` is `alt`, `opt` or `loop`. |
+
+```json
+{
+  "name": "Game loop",
+  "lifelines": [
+    {"name": "game", "represents": "game.Game"},
+    {"name": "world", "represents": "game.World"},
+    {"name": "renderer", "represents": "game.Renderer"}
+  ],
+  "messages": [
+    {"sender": "game", "receiver": "world", "label": "step(dt)"},
+    {"sender": "game", "receiver": "renderer", "label": "draw(world)"}
+  ]
+}
+```
 
 ## Package
 

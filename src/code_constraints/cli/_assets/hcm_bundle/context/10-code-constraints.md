@@ -31,6 +31,17 @@ This project uses code-constraints (`cdec`) to gate its architecture. The contra
   review or a refactor of existing code, use `cdec-brownfield`. To judge a design, use
   `cdec-clean-architecture`. To add a class to a pattern or to choose a pattern, use
   `cdec-design-patterns`.
+- **Look at what the code does, not only at what it mentions.** In Python, C# and
+  TypeScript, `cdec esd <function>` draws what a function does in order, `cdec components`
+  who writes which state, and `cdec architecture` how the services connect. Draw the
+  functions that you change before and after the change (`--against rev:<base>`). Use the
+  `cdec-behaviour` skill to read them. To understand an area, use `cdec-codebase-tour`. To
+  simplify or refactor, use `cdec-simplify`. To design who may change what in new code,
+  use `cdec-behaviour-first`. To review a change, use `cdec-change-review`.
+- **Keep the watched behaviour.** A function tagged `@spine` (C# `[Spine]`) is a main loop
+  or a handler that the team follows. Run `cdec spines --against rev:<base>` after a change
+  and report each changed step. Do not run `cdec check -A effects` or `cdec check -A spines`
+  to accept a changed behaviour without the approval of a lead.
 - **Add guardrails with the catalogue.** Use the `cdec-guardrails` skill to write a rule or
   a constraint tag. If the project has no `.cdec/` folder, that skill tells you how to
   create it.

@@ -7,7 +7,11 @@ description: >-
   (cdec): plan the architecture first, propose it as a UML JSON model for
   review, build guardrails from the rules catalogue, and keep `cdec check` green.
   Also start a new codebase, review and refactor an existing one, find smells,
-  and make design patterns binding with rules.
+  and make design patterns binding with rules. Read what the code does with the
+  behaviour diagrams (execution spines, component views, the solution
+  architecture), tour a codebase, simplify it with refactors that keep the
+  behaviour, design who may change what before the code, and review how a
+  change made the code evolve.
 author: Francisco Leskovar
 homepage: https://github.com/fleskovar/code-constraints
 tags:
@@ -16,6 +20,8 @@ tags:
   - uml
   - planning
   - code-review
+  - behaviour
+  - refactoring
 
 # The bundle has no MCP server on purpose. `cdec-mcp` needs the optional extra
 # (pip install "code-constraints[mcp]"), and a bundle cannot make a resource

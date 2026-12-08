@@ -1276,8 +1276,16 @@ hcm update                                     # after an upgrade of code-constr
 | `cdec-brownfield` (skill) | Reviewing existing code and planning a refactor in reviewed steps. |
 | `cdec-clean-architecture` (skill) | Clean architecture principles, smells and their fixes. |
 | `cdec-design-patterns` (skill) | Patterns for the class hierarchy, with the rules that keep them. |
+| `cdec-behaviour` (skill) | The behaviour diagrams: what each shows, how to read it, which code is worth one, views and comparisons. |
+| `cdec-codebase-tour` (skill) | Explaining an existing codebase top-down, with a behaviour map. |
+| `cdec-simplify` (skill) | Simplifying code and refactoring with the behaviour frozen and each step proven with `--against`. |
+| `cdec-behaviour-first` (skill) | Deciding services, owners of state, contexts and main loops before the code. |
+| `cdec-change-review` (skill) | Reviewing a change and reporting how the behaviour evolved. |
 | `cdec-architect` (subagent) | Writes the proposal and its guardrails; never approves its own proposal. |
+| `cdec-behaviour-analyst` (subagent) | Explains what code does at run time and finds what to simplify; reads only. |
+| `cdec-change-reviewer` (subagent) | Compares a change with its base and writes the change report; reads only. |
 | `/cdec-plan` (command) | Writes an architecture-first work plan and stops for review. |
+| `/cdec-tour`, `/cdec-plan-simplify`, `/cdec-review-change` (commands) | Explain an area, plan a simplification, review the current work. |
 
 See [Agent skills (hcm bundle)](../README.md#agent-skills-hcm-bundle) for the details.
 

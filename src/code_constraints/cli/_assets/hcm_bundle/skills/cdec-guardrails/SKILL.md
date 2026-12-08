@@ -1,5 +1,5 @@
 ---
-description: Builds guardrails with code-constraints, as rule entries in `.cdec/rules.yaml` and as constraint tags in the code. Gives each rule type with its options, each tag in each language, guidance on the shape of the codebase (layers, couplings, cycles, shared code), and a cookbook of patterns such as layers, ports and adapters, composition root, factory, value object and frozen implementation. Use when you add or change a rule or a tag, set up cdec in a project, organise the code in layers, decide where a new dependency can go, or turn a design decision into a check.
+description: Builds guardrails with code-constraints, as rule entries in `.cdec/rules.yaml` and as constraint tags in the code. Gives each rule type with its options (structural and behavioural, such as effects, hazards, writers, contexts, spine and effect locks and the solution architecture), each tag in each language, guidance on the shape of the codebase (layers, couplings, cycles, shared code), and a cookbook of patterns such as layers, ports and adapters, composition root, factory, value object and frozen implementation. Use when you add or change a rule or a tag, set up cdec in a project, organise the code in layers, decide where a new dependency can go, or turn a design decision into a check.
 ---
 
 # Build guardrails and constraints
@@ -19,10 +19,14 @@ The reference files of this skill:
 - `./shape.md` — how to control the shape of the codebase: the layers, the matrix, the
   couplings, and a rule set to start with.
 - `./patterns.md` — the cookbook: one recipe for each common pattern.
+- `./behaviour-rules.md` — the rules and tags that check what the code *does*: effects,
+  hazards, writers, contexts, locks on a behaviour, and the solution architecture.
 
 For the full approach, use the skill of the kind of work: `cdec-greenfield` for a new
 codebase, `cdec-brownfield` for existing code, `cdec-clean-architecture` for a review, and
-`cdec-design-patterns` for the patterns of the class hierarchy.
+`cdec-design-patterns` for the patterns of the class hierarchy. For a decision about who
+may change what, and in which order, use `cdec-behaviour-first` to design it and
+`./behaviour-rules.md` to check it.
 
 ## Set up a project
 
@@ -102,6 +106,14 @@ architecture proposal. See the `cdec-architecture-first` skill.
 | "The game loop does these steps, in this order, and touches only these lanes." | `spine` tag (`allow`, `locked=True`) + `tag-conformance` + `spine-lock` |
 | "Nothing in the public shape changes without review." | `reference-architecture` |
 | "Nobody adds a copy of a function that exists." | `abstraction-candidates` (recipe 21) |
+| "The domain does no I/O and reads no clock." | `forbidden-effects` (`behaviour-rules.md`) |
+| "The UI reads the domain and never changes it." | `forbidden-interactions` |
+| "Only `OrderBook` writes the orders." | `writers-only`, or the `owns` tag |
+| "No write crosses into another thread's state without a guard." | `contexts:` + `context-boundaries` |
+| "No lost update, no stale read after an await, no dual write, no lost task." | `forbidden-hazards` |
+| "Each database write is in a transaction." | `require-guard` |
+| "This function keeps touching the same state." | `effect-signature-lock` |
+| "The services talk only as declared, and each table has one writer." | `.cdec/architecture.yaml` + `architecture` |
 
 ## Anatomy of a rule
 
@@ -185,6 +197,8 @@ entries whose issue is gone.
 | `spine` tag, `spine-lock` | yes | yes | no | no | no | yes (no UML sequence) | no |
 | `implementation-locks` | yes | yes | yes | yes | yes | no | no |
 | `abstraction-candidates` | yes | yes | yes | yes | yes | yes | yes |
+| Behaviour rules and `cdec esd` / `components` | yes | yes | no | no | no | yes | no |
+| `architecture` (relations derived from the code of a container) | yes | yes | no | no | no | yes | no |
 
 Svelte has no tags, and TypeScript checks only the behavioural tags (`pure`, `effects`,
 `spine`, `owns`, `invariant`). For the rest, write each constraint as a package rule or a

@@ -125,6 +125,12 @@ edit the result.
 Each field, with its permitted values, is in `./model-format.md`. Read it before you add a
 constraint tag with arguments to the model. The form of the arguments is exact.
 
+To plan the order of calls of a main loop or a handler, add a sequence with the name of
+its `@spine` tag. The section "Sequence" of `./model-format.md` gives the format. The
+reviewer sees the planned calls next to the classes. In Python, C# and TypeScript, also
+give the reviewer the current spine (`cdec esd <function>`), so that they see the effects
+and hazards that the sequence does not show.
+
 ## The Timeline: snapshots and plans
 
 The Timeline of the web app shows how the architecture moves. Its main line is the

@@ -1,5 +1,5 @@
 ---
-description: Starts a new codebase with code-constraints so that the complexity stays low while it grows. Gives the folder layout, the building blocks and their responsibilities, a starter rule set that is strict from the first commit, the first model, and the loop that grows the code one reviewed slice at a time. Use when you start a new project, a new service or a new module from nothing.
+description: Starts a new codebase with code-constraints so that the complexity stays low while it grows. Gives the folder layout, the building blocks and their responsibilities, a starter rule set that is strict from the first commit, the first model, the decisions about behaviour (services, contexts, owners of state, the order of the main loops), and the loop that grows the code one reviewed slice at a time. Use when you start a new project, a new service or a new module from nothing.
 ---
 
 # Start a new codebase
@@ -17,6 +17,10 @@ The other skills of this bundle:
 - `cdec-design-patterns` — the patterns that give the hierarchy its structure.
 - `cdec-clean-architecture` — the principles and the smells to look for in a review.
 - `cdec-architecture-first` — the procedure for each change after the start.
+- `cdec-behaviour-first` — the decisions about behaviour: which services talk, who owns
+  each piece of state, which contexts run at once, and the steps of each main loop. Do
+  them with the shape, in step 2 and step 4. In Python, C# and TypeScript, each one
+  becomes a rule that is strict from the first commit.
 
 ## Step 1 — Set up the tool
 
@@ -177,6 +181,10 @@ Add these rules when the code reaches the point that needs them:
 | An external system uses a package | `frozen-members` + `no-removed-classes` | 10 |
 | A calculation is approved by the business | `locked` + `implementation-locks` | 12 |
 | Each structural change must be a decision | `reference-architecture` | 11 |
+| The first piece of state that two contexts touch | `contexts:` + `context-boundaries`, `writers-only` | `behaviour-rules.md` |
+| The first handler that writes a database or a queue | `forbidden-hazards` (`exposure`, `dual_write`, `unobserved_future`), `require-guard` | `behaviour-rules.md` |
+| The main loop or the first entry point works | `@spine(name=…, locked=True)` + `spine-lock` | `tags.md`, `behaviour-rules.md` |
+| A second service | `.cdec/architecture.yaml` + `architecture` | `behaviour-rules.md` |
 
 ## Step 5 — Draw the first model
 
@@ -202,12 +210,17 @@ The `cdec ui` web app can draw the model too. Open the project, go to **Diagrams
 Do this loop for each new use case or feature. The `cdec-architecture-first` skill gives
 the full procedure.
 
-1. Model the slice. Reuse each class that already owns a concept.
+1. Model the slice. Reuse each class that already owns a concept. If the slice has a main
+   loop or a handler whose order matters, add its planned calls as a sequence (the
+   `cdec-behaviour-first` skill shows the format).
 2. Do the coupling review of the `cdec-architecture-first` skill.
 3. `cdec propose`, and get the approval.
 4. `cdec reference set` (or `cdec plan lock`).
 5. Build the structure, then the logic, with its tests. Run `cdec check` after each step.
-6. `cdec snapshot take "<what you built>"`.
+6. Compare the built spines with the plan: `cdec spines`, and `cdec esd <function>` for
+   each handler of the slice. In `cdec ui`, save them in a shared view named after the
+   slice, so the next slice compares with them.
+7. `cdec snapshot take "<what you built>"`. The snapshot records the watched spines.
 
 Each slice adds classes. It does not add new kinds of class. A new kind of class (a new
 building block, a new pattern) is a design decision: propose it on its own.
@@ -222,6 +235,11 @@ building block, a new pattern) is a design decision: propose it on its own.
 | Parameters of an operation | 4 or fewer | Review. `review_model.py` reports a long list. |
 | Exceptions in `rules.yaml` | 0 | `cdec exceptions list` |
 | Dead classes | 0 | `dangling-classes` |
+| Writers of one piece of state | 1 (its owner) | `writers-only`, `max-writers` |
+| Steps of a handler | 20 or fewer | `max-spine-steps` |
+| Unguarded writes across contexts, lost updates, dual writes | 0 | `context-boundaries`, `forbidden-hazards` |
+| Undeclared relations between services | 0 | `architecture` |
+| Unknown calls (`?`) in the handlers | as few as possible | `cdec effects unresolved`, then `.cdec/effects.yaml` |
 
 No rule counts the members of a class or the depth of a hierarchy. Run the review script of
 the `cdec-brownfield` skill on a parse of the code at the end of each slice.

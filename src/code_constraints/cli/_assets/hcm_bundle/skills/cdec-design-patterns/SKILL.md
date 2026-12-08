@@ -71,10 +71,29 @@ entries.
 | **Shape** | Does the abstraction stay stable? | `frozen-members` on the interface or base, `locked` on a template method, `frozen-rules` on the tags |
 | **Wiring** | Who knows the concrete classes, and who constructs them? | `forbidden-references` from the context to the concrete classes, `no-instantiation`, `factory`, the composition root |
 | **Placement** | In which layer is each role? | The layer rules of the `cdec-guardrails` skill |
+| **Behaviour** | Does each role do only its part at run time? | The behaviour rules of the `cdec-guardrails` skill, file `behaviour-rules.md` (Python, C#, TypeScript) |
 
 Add `reference-architecture` (recipe 11 of the `cdec-guardrails` skill) when a new
 abstraction or a new kind of class must always be a decision. Then a contributor can add a
 member of an existing family, and a new family needs a proposal.
+
+The structure of a pattern can be right while its behaviour drifts: an observer that
+writes back into its subject, a command handler that emits before it commits, a value
+object that a method changes. The behavioural guardrails of the usual patterns:
+
+| Pattern | The behaviour it promises | Rule or tag |
+| --- | --- | --- |
+| Value object | No method changes it. | `immutable` with `analysis: effects`, or `@pure` on its methods |
+| Strategy, policy | It computes. It does no I/O. | `forbidden-effects` on the family, or `@pure` |
+| Repository, gateway (adapter) | Only it talks to its store or system. | `writers-only` with `lane: db`, `forbidden-effects` on the domain |
+| Command and handler | One handler changes one aggregate, in one transaction, and emits after. | `writers-only`, `require-guard`, `forbidden-hazards` with `dual_write` |
+| Observer, domain event | A listener reacts. It does not change its subject. | `forbidden-interactions` from the listeners to the subject, `kinds: [W, M]` |
+| Template method | The skeleton keeps its steps. | `@spine(locked=True)` on the template method, `spine-lock` |
+| Facade | It calls. It owns no state of the subsystem. | `forbidden-effects` with `effects: [M]` and `allow_self: false` |
+| Single owner, actor | Only the owner writes its state, from its own context. | `@owns`, `writers-only`, `contexts:` + `context-boundaries` |
+
+`cdec components --scope component:<the classes of the pattern>` draws the roles and who
+touches whom. Save it in the shared view of the pattern.
 
 Write each `message:` for a contributor who does not know the pattern:
 

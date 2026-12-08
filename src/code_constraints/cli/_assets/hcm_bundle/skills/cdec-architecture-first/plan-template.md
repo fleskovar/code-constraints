@@ -23,6 +23,13 @@
 
 Group is Free, Constrained or Conflict.
 
+**Behaviour that the change touches** (Python, C# and TypeScript):
+
+| Function or state | Today (`cdec esd`, `cdec effects who-writes`) | Hazards today | Locks and tags |
+| --- | --- | --- | --- |
+| `pkg.Handler.handle` | reads `db (orders)`, writes `db (orders)`, emits `bus` | `dual_write` | `effect_locks:` entry |
+| `pkg.Cart.total` | writers: `Cart.add`, `CartView.on_click` | — | `@owns("total")` on `Cart` |
+
 ## 2. Proposed architecture
 
 **Model file:** `.cdec/proposals/<change>.json`
@@ -46,6 +53,14 @@ cdec propose .cdec/proposals/<change>.json --focus pkg.ClassA,pkg.ClassB
 | From | To | Layers | Why the change needs it |
 | --- | --- | --- | --- |
 | `pkg.NewClass` | `pkg.PortB` | `application` → `domain` | |
+
+**Intended behaviour change** (in diagram words; checked after the implementation with
+`--against rev:<base>`):
+
+| Function or state | Before | After | Why |
+| --- | --- | --- | --- |
+| `pkg.Handler.handle` | `dual_write` on `db` + `bus` | writes `db (orders, outbox)` only | The outbox removes the dual write. |
+| `Game loop` (`pkg.Game.tick`) | `poll`, `step` | `poll`, `step`, `draw` | Planned sequence in the model. |
 
 **Proposed guardrails:**
 
@@ -85,3 +100,5 @@ Each task depends on section 3.
 - [ ] `cdec check` exits with code 0
 - [ ] The report lists each recorded exception, with its key, its reason and its approver
 - [ ] The code and the approved model have no difference
+- [ ] `cdec spines --against rev:<base>` and `cdec esd <function> --against rev:<base>` show
+      only the intended behaviour change of section 2

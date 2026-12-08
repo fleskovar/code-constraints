@@ -61,7 +61,19 @@ Phases 1 to 3 change no production code. Phase 3 has a hard stop.
    - The rules in `.cdec/rules.yaml` whose globs match the class or its package.
    - The layer of the class, and the `allow:` matrix of the `layer-dependencies` rule.
    - The `locks:` entries whose `target` is the class or one of its methods.
-6. Put each necessary change in one of three groups:
+6. In Python, C# and TypeScript, look at the behaviour that the change touches. The
+   `cdec-behaviour` skill tells how to read it.
+   - `cdec esd <function>` for each function that the change modifies, and for the entry
+     point or main loop that calls it. Note its steps, its writes and its hazards.
+   - `cdec effects who-writes <lane>` for each piece of state that the change writes.
+   - `cdec components --scope component:<Class>` for the classes that the change touches.
+   - `cdec architecture`, if the change adds a call between services.
+   - The behaviour constraints: `effect_locks:` and `spine_locks:` entries, `@spine`,
+     `@owns`, `@pure` and `@effects` tags, and the behaviour rules whose `in`, `lane` or
+     `from` match.
+   A new writer of an owned state, a change to a locked spine, or a new hazard is a
+   conflict, like a structural one.
+7. Put each necessary change in one of three groups:
 
    | Group | Meaning | What you do |
    | --- | --- | --- |
@@ -71,7 +83,9 @@ Phases 1 to 3 change no production code. Phase 3 has a hard stop.
 
 A conflict is a question for the reviewer. It is not a decision for you. Examples of a
 conflict are a subclass of a `sealed` class, a change to a `@locked` body, a change to a
-member under `frozen-members`, and a reference that a dependency rule forbids.
+member under `frozen-members`, a reference that a dependency rule forbids, a new step in
+a locked spine, and a new writer of a state that `writers-only` or `@owns` gives to
+another class.
 
 The `cdec-guardrails` skill tells you what each rule type and each tag means.
 
@@ -91,6 +105,10 @@ The `cdec-guardrails` skill tells you what each rule type and each tag means.
    hard to review.
 8. Write the new rules for `.cdec/rules.yaml` as text in the plan. Do not add them to the
    file yet.
+9. If the order of calls of a main loop or a handler is part of the change, add the
+   planned order as a sequence in the model, and write the intended behaviour change in
+   diagram words: "`place` gains a step `reserve()` before `charge()`", "`Cart.total` keeps
+   one writer". The `cdec-behaviour-first` skill shows the format.
 
 #### Coupling review
 
@@ -123,6 +141,8 @@ guidance in its file `shape.md`.
    - The classes and members that the proposal adds, removes and changes.
    - The constraints that apply, and how the design obeys each one.
    - Each new reference between two packages or two layers, with its direction.
+   - The intended behaviour change: new writers, new or changed steps of a watched
+     spine, new relations between services, hazards removed or possibly added.
    - Each conflict, with the options and your recommendation.
    - The new tags and the new rules that you propose as guardrails.
    - The open questions.
@@ -193,8 +213,12 @@ the difference go away.
 ### Phase 6 — Verify and report
 
 1. Run `cdec check`. It must exit with code 0.
-2. Report these items:
+2. Compare the behaviour with the plan: `cdec spines --against rev:<base>`, and
+   `cdec esd <function> --against rev:<base>` for each function that the change modified.
+   Each `+` and `-` must be one that the plan intended.
+3. Report these items:
    - The result of the last `cdec check`, with the rules that it skipped.
+   - The behaviour change that the comparison shows, and each difference from the plan.
    - Each exception that you recorded: the key, the reason, and who approved it.
    - Each difference between the approved model and the code. The correct number is zero.
 

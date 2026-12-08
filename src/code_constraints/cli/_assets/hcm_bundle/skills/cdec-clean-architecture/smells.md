@@ -51,13 +51,35 @@ A signal is a candidate, not a proof. Read the code before you call a smell.
 | **Feature tangle** | Each feature refers to the internals of the others. | The package diagram. `forbidden-package-references` between features. | Let a feature use another only through its domain or a published interface. | Recipe 17 |
 | **Dead code** | Classes that nothing uses. | `dangling-classes`. Review script: abstractions with no implementation. | Delete them. | `dangling-classes` as an error |
 
+## Smells of the behaviour
+
+Python, C# and TypeScript. The signals come from the behaviour diagrams of the
+`cdec-behaviour` skill. The `cdec-simplify` skill plans the fixes.
+
+| Smell | It looks like | The `cdec` signal | The fix | The guardrail after the fix |
+| --- | --- | --- | --- | --- |
+| **Many writers** | One field, table or topic is changed from many places. | `cdec effects who-writes <lane>`. `max-writers`. | One owner. The others ask it. | `writers-only`, `@owns` |
+| **Long handler** | One request or frame does several jobs in one function. | The step count of `cdec esd`. `max-spine-steps`. | Split it where the jobs change. | `max-spine-steps` |
+| **Lost update** | Read, decide, write back, with nothing that stops a second writer. | The `exposure` hazard. | One atomic statement, a guard, or one writer. | `forbidden-hazards`, `require-guard` |
+| **Stale read** | A value read before an `await` or a `yield` is used after it. | The `held_value` hazard, the `!held_read` overlay. | Read again after the wait. | `forbidden-hazards` |
+| **Dual write** | A database and a queue, or two services, written with nothing over both. | The `dual_write` hazard, also on relations of `cdec architecture`. | An outbox, or one writer of the second system. | `forbidden-hazards`, `architecture` with `hazards: [dual_write]` |
+| **Fire and forget** | A task is started and its failure is lost. | The `unobserved_future` hazard. | Await it, or handle its error. | `forbidden-hazards` |
+| **Cross-thread write** | The network thread or a worker writes the state of the main loop. | The `!unguarded_write` overlay in `cdec components --scope context:<name>`. | A queue into the owner's context. | `context-boundaries` |
+| **Impure domain** | The domain reads the clock, the database or the network. | `cdec effects of <function>` on domain functions. | A port. The adapter does the I/O. | `forbidden-effects` |
+| **Presentation decides** | The UI changes domain state directly. | `W`/`M` edges from the UI to the domain in `cdec components`. | The UI sends a command. | `forbidden-interactions` |
+| **Leaked self** | A collaborator keeps or changes the object that called it. | `retained_escape`, `wide_handle`, `overwritten_effect`; `cdec effects who-holds <type>`. | Pass a narrow interface, per call. | `no-retained-escape` |
+| **Hidden coupling between services** | A service writes a table or a topic of another team. | `undeclared` and `ownership` in `cdec architecture`. | Call the owner's API, or declare the relation. | `architecture` |
+| **Opaque code** | Many `?` steps: calls the analysis cannot resolve. | `cdec effects unresolved`. | Rules in `.cdec/effects.yaml`, type annotations. | `forbidden-effects` with `unknown: true` on the domain |
+
 ## What `cdec` cannot see
 
 Tell the reviewer that these smells need a reading of the code:
 
-- The body of a method: a long method, a `switch` on a type, an override that does nothing.
-  A duplicated algorithm is the exception: `cdec abstractions` reads the bodies.
+- The body of a method in Odin, Lua, Julia and Svelte: a long method, a `switch` on a
+  type, an override that does nothing. In Python, C# and TypeScript, the behaviour model
+  reads the bodies for effects and order, and `cdec abstractions` reads them for
+  duplication in each language. A `switch` on a type stays a matter of review.
 - A dependency on a third-party library. Only references to project classes are edges.
-- In Python, a module-level function.
+- In Python, a module-level function, on the class diagram. The behaviour model sees it.
 - The history of a class. Use `cdec diff` between two git refs for divergent change and
   shotgun surgery.

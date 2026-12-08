@@ -623,6 +623,8 @@ the Odin port and `py-ast/1` in Python. After a change of backend, a Python lock
 harness config manager. hcm installs it into Claude Code, GitHub Copilot, OpenCode,
 Reasonix and Pi. With the bundle, the agent plans the architecture first, proposes it as a
 model with `cdec propose`, and writes the implementation only after a person approves it.
+It also reads what the code does with the behaviour diagrams, explains a codebase, plans
+refactors that keep the behaviour, and reports how a change made the code evolve.
 
 | Resource | Name | What it gives the agent |
 | --- | --- | --- |
@@ -635,8 +637,18 @@ model with `cdec propose`, and writes the implementation only after a person app
 | Skill | `cdec-brownfield` | How to review existing code and plan a refactor in small reviewed steps. |
 | Skill | `cdec-clean-architecture` | Clean architecture principles with the check for each, and a catalogue of smells. |
 | Skill | `cdec-design-patterns` | How to choose a pattern, make it binding with rules, and refactor toward it. |
+| Skill | `cdec-behaviour` | The behaviour diagrams (spines, component views, the solution architecture, watched spines): what each shows, how to read it, which code is worth one, views and comparisons. |
+| Skill | `cdec-codebase-tour` | How to explain an existing codebase top-down, and write a behaviour map that a new developer can read. |
+| Skill | `cdec-simplify` | How to find what to simplify, freeze the behaviour with effect and spine locks, and prove each refactor step with `--against`. |
+| Skill | `cdec-behaviour-first` | How to decide services, owners of state, contexts and the steps of the main loops before the code, and check them from the first commit. |
+| Skill | `cdec-change-review` | How to review a branch with the diagrams, and write a change report on how the behaviour evolved. |
 | Subagent | `cdec-architect` | An architect that writes the proposal and its guardrails. It does not approve its own proposal. |
+| Subagent | `cdec-behaviour-analyst` | Explains what code does at run time, finds hazards and simplification targets, and proposes what to watch. It reads only. |
+| Subagent | `cdec-change-reviewer` | Compares a change with its base through every diagram and writes the change report. It reads only. |
 | Command | `/cdec-plan` | Writes an architecture-first work plan for a change, and stops for the review. |
+| Command | `/cdec-tour` | Explains an area or answers a question about how the code works. |
+| Command | `/cdec-plan-simplify` | Plans the simplification of an area, and stops for the review. |
+| Command | `/cdec-review-change` | Reviews the current work against a base, and writes the change report. |
 
 **Install it.** This needs Node.js for hcm. Run the `cdec` of the project environment in
 the root of the project:

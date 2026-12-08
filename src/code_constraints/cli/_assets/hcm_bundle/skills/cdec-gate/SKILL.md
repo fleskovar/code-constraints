@@ -76,12 +76,17 @@ Summary: 2 error(s), 0 warning(s).
   | `V-` | Model rules | Did the architecture drift, and does it obey the written laws? |
   | `F-` | `tag-conformance` | Does the code obey its constraint tags? |
   | `L-` | `implementation-locks` | Did a frozen implementation change? |
-  | `R-` | `reference-architecture` | Is the public shape different from the reference? |
+  | `R-` | `reference-architecture`, `architecture` | Is the public shape different from the reference? Do the services talk as declared? |
+  | `E-` | Behaviour rules | Does the code do only what it may: effects, writers, hazards, contexts, locked behaviour? |
 
 - A key comes from what the issue is, not from where it is. It stays the same when the
   code moves or when the format changes.
 - Read the **skipped** list. A skipped rule did not run. It is not a pass. Two usual causes
-  are a `scope: diff` rule with no baseline, and a tag rule on TypeScript or Svelte.
+  are a `scope: diff` rule with no baseline, and a tag rule on Svelte. Behaviour rules
+  are skipped for languages without a behaviour model (Odin, Lua, Julia, Svelte).
+- `cdec explain <key>` prints the evidence behind one issue. For an `E-` key, it gives the
+  chain of calls behind each effect, the steps of a hazard and its fix. `--diagram` adds
+  the spine of the function.
 
 ## Decide what to do
 
@@ -163,12 +168,49 @@ Read both units before you change one. Then use the row of the verdict:
 - A `missing` lock means that a new `@locked` tag has no recorded digest. Ask before you
   run `cdec check --automatic-exceptions locks`. That command only adds digests.
 
+**`E-` — a behaviour rule.** Run `cdec explain <key> --diagram` first. The `cdec-behaviour`
+skill, file `reading.md`, tells what each hazard and overlay means.
+
+- `forbidden-effects`: the function, or a callee, does I/O, reads the clock or emits where
+  it may not. Follow the chain of `cdec explain` to the call that brings the effect. Move
+  that call out, behind a port, or to the caller. Do not wrap it to hide it.
+- `forbidden-interactions`, `writers-only`, `max-writers`, `@owns`: a component changes
+  state that it may not change. Ask the owner to do it: call a method of the owner, or
+  send it a command.
+- `context-boundaries`: a write crosses into the state of another context. Send it through
+  a queue to the owner's context, or guard it. Do not mark the lane as protected in
+  `.cdec/effects.yaml` unless the system really protects it.
+- `forbidden-hazards`: read the steps of the hazard. `exposure`: one atomic statement or a
+  guard. `held_value`: read again after the wait. `dual_write`: an outbox, or one writer.
+  `unobserved_future`: await it, or handle its error. If the hazard cannot happen (one
+  writer, a strong isolation), say so and ask. The answer goes in `resources:` or
+  `multiplicity:` of `.cdec/effects.yaml`, with approval.
+- `require-guard`: put the write inside the guard that the rule names.
+- `max-spine-steps`: split the function where its jobs change, not at a random line.
+- `no-retained-escape`: do not store the handle. Pass it per call.
+- `trace-agreement`: `unpredicted` means a rule of `.cdec/effects.yaml` is missing or
+  wrong. `unmatched` means the code changed since the trace was recorded.
+- `effect-signature-lock`, `spine-lock`: a frozen behaviour changed. Like a lock, it has no
+  exception. Compare with `cdec esd <function> --against rev:<base>`. If you did not
+  intend the change, revert it. If the task needs it, stop and show the ledger diff to a
+  lead, who runs `cdec check -A effects --target <function> --force` or
+  `cdec check -A spines --target <function> --force`. An `unrecorded` issue is a new
+  target: ask before you run `cdec check -A effects` or `cdec check -A spines`. These only
+  add.
+- `tag-conformance` on `spine`: `outside` means an effect on a lane that `allow` does not
+  list. `hazard` means the spine shows a hazard that `forbid` names.
+
 **`R-` — the public shape is different from the reference.**
 
 - If you did not intend the change, revert it. The report names the class and the member.
 - If the reference is the target of an approved proposal, the issue is work that is still
   to do. Continue the implementation until the code matches.
 - If you intended the change and no proposal covers it, go through the design loop.
+- From the `architecture` rule: `undeclared` means the code has a relation between services
+  that `.cdec/architecture.yaml` does not allow. Remove it, or ask to declare it.
+  `ownership` means a container writes a table or topic of another. `stale` means a
+  declared relation that no code does. `new-relation` and `new-container` compare with the
+  pinned baseline: a decision for a person.
 
 ## Record an exception
 
@@ -214,6 +256,10 @@ These commands change what the gate accepts. Do not run them on your own initiat
 | `cdec check --automatic-exceptions locks --force` | Each change to frozen code. Only a lead approves this. |
 | `cdec check --automatic-exceptions locks --target <glob> --force` | The change to the named elements only. Only a lead approves this. |
 | `cdec check --bypass-locks` | A run that ignores lock issues. It prints an audit banner. |
+| `cdec check --automatic-exceptions effects` / `spines` | New effect signatures or spine shapes. They only add. |
+| `cdec check --automatic-exceptions effects` / `spines` `--target <glob> --force` | A changed behaviour of the named functions. Only a lead approves this. |
+| `cdec architecture --derive`, `cdec architecture --pin` | A new declared architecture, or a new baseline of it. |
+| **Record all again** on a shared view of `cdec ui` | A new copy that the team compares with. |
 | `cdec reference set` | A new target architecture. |
 | `cdec plan lock`, `cdec plan accept` | A plan as the new target. The lock also adds the rule `locked-plan` and the Stop hook. |
 | `cdec plan unlock`, `cdec plan delete` | The end of the lock on a plan. |

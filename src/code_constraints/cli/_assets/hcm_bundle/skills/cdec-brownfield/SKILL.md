@@ -1,5 +1,5 @@
 ---
-description: Reviews an existing codebase with code-constraints and plans a refactor that lowers its complexity. Records the start, measures the class hierarchy, finds duplicated and overlapping classes, duplicated functions, hubs, cycles and weak hierarchies with a review script and `cdec abstractions`, chooses the rules to adopt, and splits the refactor into small reviewed designs with a ratchet. Use when you adopt cdec on existing code, audit a codebase, review a class hierarchy, or plan a refactor.
+description: Reviews an existing codebase with code-constraints and plans a refactor that lowers its complexity. Records the start, measures the class hierarchy, finds duplicated and overlapping classes, duplicated functions, hubs, cycles and weak hierarchies with a review script and `cdec abstractions`, finds shared state with many writers, races and long handlers with the behaviour diagrams, chooses the rules to adopt, and splits the refactor into small reviewed designs with a ratchet. Use when you adopt cdec on existing code, audit a codebase, review a class hierarchy, or plan a refactor.
 ---
 
 # Review an existing codebase and plan its refactor
@@ -24,6 +24,9 @@ The other skills of this bundle:
 - `cdec-design-patterns` — the patterns to refactor toward.
 - `cdec-guardrails` — each rule type and tag. Its file `shape.md` explains the layers.
 - `cdec-architecture-first` — the procedure for each step.
+- `cdec-behaviour` — the diagrams of what the code does: spines, components, the
+  solution architecture. `cdec-codebase-tour` uses them to explain the code, and
+  `cdec-simplify` to plan and prove a refactor that keeps the behaviour.
 
 ## Phase 1 — Record the start
 
@@ -115,6 +118,22 @@ Run `cdec ui` and open the project. On the **Diagrams** page:
 4. Save a view of each area of the review with **Shared views**. The views go to
    `.cdec/views/`, so the team can open them in the review.
 
+### Look at the behaviour
+
+In Python, C# and TypeScript, the class diagram is half of the picture. The other half is
+who changes what at run time. The `cdec-codebase-tour` skill does this in full. At least:
+
+1. `cdec effects unresolved`. Add the rules of the main libraries to `.cdec/effects.yaml`,
+   so that the diagrams are complete.
+2. `cdec architecture`, if the code has more than one service.
+3. `cdec components --scope subsystem:<namespace>` for each subsystem of the review.
+4. `cdec effects who-writes <lane>` for each piece of state that more than one class
+   touches.
+5. `cdec esd` on the entry points and main loops. Note the hazards.
+6. Add the observation rules `max-writers` (`max: 2`) and `forbidden-hazards` as
+   warnings. The `cdec-guardrails` skill, file `behaviour-rules.md`, gives the YAML.
+7. Save the diagrams in a shared view, `Review: start`. Each later step compares with it.
+
 ## Phase 3 — Review the class hierarchy
 
 Answer these questions for each hierarchy of project classes. The `cdec-clean-architecture`
@@ -194,11 +213,15 @@ steps in this order. Each one makes the next one smaller.
 | 6 | Split the god classes and the hubs | `max-class-fanout` |
 | 7 | Flatten the hierarchies, replace inheritance for reuse with composition | `sealed`, `new-class-constraints` |
 | 8 | Move each class into its layer | the layer rules as errors |
+| 9 | Give each shared state one owner, and remove the races | `writers-only`, `context-boundaries`, `forbidden-hazards` (the `cdec-simplify` skill) |
 
 ### Step 0 — Freeze the behaviour
 
 A refactor changes the structure and keeps the behaviour. The tests prove the behaviour, so
-they must not change during the refactor. Lock them:
+they must not change during the refactor. In Python, C# and TypeScript, also freeze what
+the refactored functions touch with `effect-signature-lock`, and the order of the main
+loops with `spine-lock`. The `cdec-simplify` skill, Phase 3, tells which lock fits which
+step. Lock the tests:
 
 ```yaml
   - id: frozen-tests
@@ -219,7 +242,9 @@ class that a step changes and that has no test.
 3. `cdec propose`, and get the approval.
 4. `cdec plan lock <step>.json --title "<step>" -m "why"`. Then `cdec check` fails until
    the code matches the step.
-5. Do the refactor. Run `cdec check` after each change. The tests must pass.
+5. Do the refactor. Run `cdec check` after each change. The tests must pass. Compare the
+   spines of the changed functions with the start: `cdec esd <function> --against
+   view:<the review view>`. Each `+` and `-` must be one that the step planned.
 6. `cdec snapshot take "<step>"`. The snapshot that matches the locked plan ends the plan.
 7. Turn on the rule of the step as an error. Its exceptions are now the work list of a
    later step, or zero.

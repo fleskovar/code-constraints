@@ -34,6 +34,9 @@ The function gets a UML sequence (Python and C#), comes first on the Behaviour p
 `cdec ui` and in `cdec spines`, and every snapshot records its spine.
 `cdec spines --against rev:main` shows how each watched function changed.
 
+The other behaviour tags (`pure`, `effects`, `context`, `multiplicity`, `owns`,
+`invariant`) are in the file `behaviour-rules.md`.
+
 ## How to write each tag
 
 | Tag id | Python | C# | Julia |
