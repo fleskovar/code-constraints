@@ -1488,3 +1488,75 @@ def test_rule_skips_svelte(tmp_path: Path) -> None:
         source_context=SourceContext(source=tmp_path, language="svelte", config_dir=tmp_path),
     )
     assert report.skipped
+
+
+# ---------------------------------------------------------------- final review fixes
+
+
+def test_rule_with_effects_analysis_matches_the_tag(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "orders/pricer.py": "from cdec_rules import stateless\n" + PRICER,
+            "orders/other.py": """\
+                from orders.pricer import Pricer
+
+
+                class Other:
+                    def poke(self, p: Pricer) -> None:
+                        p.rate = 0.0
+                """,
+        },
+    )
+    entry = {"id": "s", "type": "stateless-classes", "classes": ["orders.Pricer"], "mode": "init"}
+    heuristic = run_rule(root, "python", entry)
+    effects = run_rule(root, "python", {**entry, "analysis": "effects"})
+    assert sorted(v.signature for v in heuristic.violations) == ["remember.history", "retune.rate"]
+    assert sorted(v.signature for v in effects.violations) == details(
+        stateless_findings(root, "python", analysis="effects")
+    )
+
+
+def test_rule_rejects_bad_analysis() -> None:
+    from code_constraints.lint.config import build_rule
+
+    with pytest.raises(ValueError, match="analysis"):
+        build_rule({"id": "s", "type": "stateless-classes", "classes": ["*"], "analysis": "deep"})
+
+
+def test_rule_effects_analysis_falls_back_where_there_is_no_walker(tmp_path: Path) -> None:
+    root = write(tmp_path, {"svc.lua": "local Svc = {}\nSvc.count = 0\nreturn Svc\n"})
+    entry = {"id": "s", "type": "stateless-classes", "classes": ["*"], "analysis": "effects"}
+    report = run_rule(root, "lua", entry)
+    assert not report.skipped
+    assert [v.signature for v in report.violations] == [
+        v.signature for v in run_rule(root, "lua", {**entry, "analysis": "heuristic"}).violations
+    ]
+
+
+def test_python_deep_parses_the_tree_a_fixed_number_of_times(tmp_path: Path, monkeypatch) -> None:
+    import code_constraints.python.conformance as pyconf
+
+    def classes(n: int) -> str:
+        return "".join(
+            f'@stateless(mode="init", deep=True)\nclass C{i}:\n'
+            f"    def __init__(self, x: int) -> None:\n        self.x = x\n\n"
+            for i in range(n)
+        )
+
+    original = pyconf._class_nodes
+
+    def calls_for(n: int) -> int:
+        root = py(tmp_path / f"n{n}", classes(n))
+        count = 0
+
+        def counting(*args, **kwargs):
+            nonlocal count
+            count += 1
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(pyconf, "_class_nodes", counting)
+        assert stateless_findings(root, "python") == []
+        return count
+
+    assert calls_for(1) == calls_for(6)

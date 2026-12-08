@@ -1582,6 +1582,7 @@ nobody can delete it from the code by accident, and one entry covers a whole pac
 | `mode` | `strict` \| `constants` \| `init` | `strict` | As on the tag. |
 | `deep` | bool | `false` | As on the tag. |
 | `allow` | list of type names | `[]` | As on the tag. |
+| `analysis` | `heuristic` \| `effects` | `heuristic` | As on `tag-conformance`: `effects` takes the writes from effect summaries (Python, C#, TypeScript), so the rule reports what the tag reports under the same setting. Other languages fall back to `heuristic`. |
 | `ignore` | list of globs | `[]` | Qualified names exempt from the rule. |
 
 Snapshot scope by default: every matching class is checked. With `scope: diff`, only new

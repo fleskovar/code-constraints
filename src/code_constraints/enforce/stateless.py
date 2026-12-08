@@ -304,11 +304,14 @@ def _enums(project: Project) -> frozenset[str]:
     return frozenset(c.name for c in project.iter_classes() if c.kind == "enum")
 
 
-def _field_types(root: Path, lang: str, project: Project, qn: str) -> dict[str, str]:
+def _field_types(
+    root: Path, lang: str, project: Project, qns: list[str]
+) -> dict[str, dict[str, str]]:
+    """qn -> field -> a type the model does not carry, for every class at once."""
     if lang == "python":
         from code_constraints.python.conformance import field_types
 
-        return field_types(root, project, qn)
+        return field_types(root, project, qns)
     return {}
 
 
@@ -340,13 +343,14 @@ def _deep(
     for c in by_qn.values():
         by_short.setdefault(c.name, []).append(c)
 
+    all_declared = _field_types(root, lang, project, list(deep_targets))
     out: list[Finding] = []
     for qn, spec in deep_targets.items():
         cls = by_qn.get(qn)
         if cls is None:
             continue
         loc = cls.location
-        declared = _field_types(root, lang, project, qn)
+        declared = all_declared.get(qn, {})
         for owner, attr in _attributes_with_bases(cls, by_short):
             if _is_housekeeping(attr.name, lang):
                 continue

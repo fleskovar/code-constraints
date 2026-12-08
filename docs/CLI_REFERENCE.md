@@ -1530,7 +1530,7 @@ model, and are the three that used to be separate commands. See
 | `type` | Key options | Fires when… |
 |--------|-------------|-------------|
 | `tag-conformance` | `rules` | A method body breaks the constraint tag written on it (`no-instantiation`, `factory`, `immutable`, `stateless`), or a `@sealed` class is subclassed. |
-| `stateless-classes` | `classes`, `mode`, `deep`, `allow` | A class matched by `classes` holds state that `mode` forbids. The same checks as the `stateless` tag, kept in `rules.yaml`. |
+| `stateless-classes` | `classes`, `mode`, `deep`, `allow`, `analysis` | A class matched by `classes` holds state that `mode` forbids. The same checks as the `stateless` tag, kept in `rules.yaml`. |
 | `implementation-locks` | `targets`, `include_docstrings` | A frozen body changed, was deleted, lost its tag, or was never baselined. **Not acceptable as an exception.** |
 | `reference-architecture` | `reference`, `categories` | The code deviates structurally from the reference model in any way. |
 | `abstraction-candidates` | `threshold`, `min_tokens`, `verdicts`, `units` | Two functions, methods or classes are candidates for one shared abstraction. The key names the pair. |

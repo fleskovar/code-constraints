@@ -16,8 +16,8 @@ The `allow` kwarg is the documented escape hatch for false positives.
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
 from pathlib import Path
-
 from typing import TYPE_CHECKING
 
 from code_constraints.core.model import Project, RuleAnnotation
@@ -470,14 +470,16 @@ def _dedupe_state(rows: list[tuple[str, int, str]]) -> list[tuple[str, int, str]
     return out
 
 
-def field_types(root: Path, project: Project, qn: str) -> dict[str, str]:
-    """The declared type of each instance field of a class, where the model has
-    none: the annotation of the constructor parameter assigned to it directly
-    (`self.repo = repo` with `repo: Repo`)."""
-    node_info = _class_nodes(root, project).get(qn)
-    if node_info is None:
-        return {}
-    node = node_info[0]
+def field_types(root: Path, project: Project, qns: Iterable[str]) -> dict[str, dict[str, str]]:
+    """qn -> the declared type of each instance field of that class, where the
+    model has none: the annotation of the constructor parameter assigned to it
+    directly (`self.repo = repo` with `repo: Repo`). The tree is read once for
+    all the classes."""
+    nodes = _class_nodes(root, project)
+    return {qn: _init_field_types(nodes[qn][0]) for qn in qns if qn in nodes}
+
+
+def _init_field_types(node: ast.ClassDef) -> dict[str, str]:
     out: dict[str, str] = {}
     for member in node.body:
         if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) or member.name not in CONSTRUCTION:

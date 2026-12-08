@@ -32,7 +32,7 @@ from code_constraints.lint.rules.base import (
     match_any_glob,
 )
 
-_OPTIONS = ("classes", "mode", "deep", "allow")
+_OPTIONS = ("classes", "mode", "deep", "allow", "analysis")
 
 
 @register("stateless-classes")
@@ -45,6 +45,10 @@ class StatelessClasses(Rule):
                 init (set at construction, never changed). Default strict.
       deep:     also require every held field's type to be stateless.
       allow:    type names deep mode trusts without proof.
+      analysis: heuristic | effects (default heuristic). `effects` takes the
+                writes from effect summaries (Python, C#, TypeScript), as
+                `tag-conformance` does, so the rule and the tag agree; in a
+                language with no effects walker it falls back to heuristic.
 
     Snapshot rule: checks every matching class. With `scope: diff` it checks
     only the classes that are new against the baseline.
@@ -66,6 +70,11 @@ class StatelessClasses(Rule):
             raise ValueError("'classes' must list at least one glob of qualified class names")
         self.classes = [str(c) for c in classes]
         self.spec = spec_from_options(self.options)
+        from code_constraints.enforce.engine import ANALYSES
+
+        self.analysis = str(self.options.get("analysis", "heuristic"))
+        if self.analysis not in ANALYSES:
+            raise ValueError(f"'analysis' must be one of {', '.join(ANALYSES)}; got {self.analysis!r}")
 
     def check(self, ctx: RuleContext) -> Iterable[Violation]:
         from code_constraints.lint.rules.tag_conformance import TAGGED_LANGUAGES
@@ -91,7 +100,21 @@ class StatelessClasses(Rule):
             targets[qn] = self.spec
         if not targets:
             return
-        for finding in stateless.check(ctx.source, ctx.language, ctx.project, targets):
+        model = None
+        if self.analysis == "effects":
+            from code_constraints.effects import EFFECT_LANGUAGES, build_behaviour
+
+            if ctx.language in EFFECT_LANGUAGES:
+                model = build_behaviour(ctx.source, ctx.language, None, ctx.config_dir)
+        findings = stateless.check(
+            ctx.source,
+            ctx.language,
+            ctx.project,
+            targets,
+            analysis="effects" if model is not None else "heuristic",
+            model=model,
+        )
+        for finding in findings:
             location = (
                 SourceLocation(file=finding.file, start_line=finding.line, end_line=finding.line)
                 if finding.file

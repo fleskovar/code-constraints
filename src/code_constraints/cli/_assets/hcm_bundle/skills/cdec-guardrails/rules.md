@@ -444,6 +444,7 @@ the code by accident. A class added later under the glob is checked from day one
 | `mode` | `strict` | `strict` (no attributes), `constants` (constants only) or `init` (fields set only during construction). |
 | `deep` | `false` | Also check that the type of every field cannot change. |
 | `allow` | `[]` | Type names that `deep` trusts. |
+| `analysis` | `heuristic` | `effects` also catches writes from other classes (Python, C#, TypeScript). Use the same value as on `tag-conformance`. |
 | `ignore` | `[]` | Elements that are exempt. |
 
 Placeholders: `{qualified_name}`, `{detail}`, `{message}`
