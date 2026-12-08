@@ -411,3 +411,228 @@ def test_csharp_property_kinds(tmp_path: Path) -> None:
         },
     )
     assert details(stateless_findings(root, "csharp")) == ["attr:Count", "attr:Hits"]
+
+
+# ---------------------------------------------------------------- Task 3
+
+
+@pytest.mark.parametrize("mode", ["strict", "constants", "init"])
+def test_write_outside_init_is_flagged_in_every_mode(tmp_path: Path, mode: str) -> None:
+    root = py(
+        tmp_path,
+        f"""
+        @stateless(mode="{mode}")
+        class A:
+            def reset(self) -> None:
+                self.total = 0
+        """,
+    )
+    assert "reset.total" in details(stateless_findings(root, "python"))
+
+
+def test_construction_writes_are_not_body_findings(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class A:
+            def __init__(self, rate: float) -> None:
+                self.rate = rate
+                self.table = {}
+                self.table["k"] = 1
+        """,
+    )
+    assert stateless_findings(root, "python") == []
+
+
+def test_in_place_mutation_is_flagged(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class A:
+            def __init__(self) -> None:
+                self.items = []
+
+            def add(self, x: int) -> None:
+                self.items.append(x)
+
+            def first(self) -> int:
+                return self.items.index(0)
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["add.items"]
+
+
+def test_subscript_nested_and_delete_writes_are_flagged(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class A:
+            def __init__(self) -> None:
+                self.table = {}
+                self.box = Box()
+
+            def put(self, k: str) -> None:
+                self.table[k] = 1
+
+            def poke(self) -> None:
+                self.box.value += 1
+
+            def drop(self, k: str) -> None:
+                del self.table[k]
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["drop.table", "poke.box", "put.table"]
+
+
+def test_write_through_a_renamed_receiver_is_flagged(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class A:
+            def reset(me) -> None:
+                me.total = 0
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["reset.total"]
+
+
+def test_class_level_write_is_flagged(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="constants")
+        class A:
+            COUNT = 0
+
+            def __init__(self) -> None:
+                A.COUNT += 1
+
+            @classmethod
+            def bump(cls) -> None:
+                cls.COUNT += 1
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["__init__.COUNT", "bump.COUNT"]
+
+
+@pytest.mark.parametrize(
+    "decorator,imports",
+    [
+        ("@cached_property", "from functools import cached_property"),
+        ("@functools.cached_property", "import functools"),
+        ("@ft.cache", "import functools as ft"),
+        ("@lru_cache(maxsize=4)", "from functools import lru_cache"),
+    ],
+)
+def test_cache_decorators_are_state_in_every_mode(
+    tmp_path: Path, decorator: str, imports: str
+) -> None:
+    root = py(
+        tmp_path,
+        f"""
+        {imports}
+
+        @stateless(mode="init")
+        class A:
+            {decorator}
+            def total(self) -> int:
+                return 1
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["cache:total"]
+
+
+def test_a_local_decorator_named_cache_is_not_a_cache(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        def cache(f):
+            return f
+
+        @stateless
+        class A:
+            @cache
+            def total(self) -> int:
+                return 1
+        """,
+    )
+    assert stateless_findings(root, "python") == []
+
+
+def test_dataclass_fields_are_instance_fields_in_init_mode(tmp_path: Path) -> None:  # Review Focus 3
+    root = py(
+        tmp_path,
+        """
+        from dataclasses import dataclass, field
+        from typing import ClassVar
+
+        @stateless(mode="init")
+        @dataclass(frozen=True)
+        class Cfg:
+            rate: float
+            tags: tuple[str, ...] = ()
+            registry: ClassVar[dict] = {}
+
+            def __post_init__(self) -> None:
+                object.__setattr__(self, "rate", round(self.rate, 2))
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["attr:registry"]
+
+
+def test_dataclass_fields_are_state_in_constants_mode(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        import dataclasses
+
+        @stateless(mode="constants")
+        @dataclasses.dataclass
+        class Cfg:
+            RATE = 1.0
+            rate: float = 1.0
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["attr:rate"]
+
+
+def test_inherited_method_write_is_flagged(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "app/base.py": """\
+                class Base:
+                    def touch(self) -> None:
+                        self.seen = True
+                """,
+            "app/svc.py": """\
+                from cdec_rules import stateless
+                from app.base import Base
+
+                @stateless(mode="init")
+                class Svc(Base):
+                    pass
+                """,
+        },
+    )
+    findings = stateless_findings(root, "python")
+    assert details(findings) == ["Base.touch.seen"]
+    assert findings[0].qualified_name == "app.Svc"
+
+
+def test_body_findings_carry_the_line_of_the_write(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class A:
+            def reset(self) -> None:
+                self.total = 0
+        """,
+    )
+    (finding,) = stateless_findings(root, "python")
+    assert finding.file == "app/svc.py" and finding.line == 6

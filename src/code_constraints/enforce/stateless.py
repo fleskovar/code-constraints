@@ -37,6 +37,15 @@ RULE = "stateless"
 Mode = Literal["strict", "constants", "init"]
 MODES: tuple[str, ...] = ("strict", "constants", "init")
 
+#: Method names that change a collection in place, per language. A call to one
+#: on a field of the receiver, outside construction, changes the object's state.
+MUTATING_METHODS: dict[str, frozenset[str]] = {
+    "python": frozenset(
+        {"append", "extend", "insert", "pop", "remove", "clear", "update", "add",
+         "discard", "setdefault", "popitem", "sort", "reverse"}
+    ),
+}
+
 
 @dataclass(frozen=True)
 class StatelessSpec:
@@ -177,17 +186,33 @@ def check(
     """Every way a target class holds state."""
     if not targets:
         return []
-    kinds = _member_kinds(root, lang)
+    kinds = _member_kinds(root, lang, project)
     findings = _structural(project, targets, lang, kinds)
+    findings.extend(_body(root, lang, project, targets))
     return findings
 
 
-def _member_kinds(root: Path, lang: str) -> dict[tuple[str, str], str]:
+def _body(
+    root: Path, lang: str, project: Project, targets: dict[str, StatelessSpec]
+) -> list[Finding]:
+    """The per-language part: what the methods do to the receiver."""
+    if lang == "python":
+        from code_constraints.python.conformance import stateless_body
+
+        return stateless_body(root, project, targets)
+    return []
+
+
+def _member_kinds(root: Path, lang: str, project: Project) -> dict[tuple[str, str], str]:
     """Per-language facts about members that the model does not carry."""
     if lang == "csharp":
         from code_constraints.csharp.conformance import member_kinds
 
         return member_kinds(root)
+    if lang == "python":
+        from code_constraints.python.conformance import member_kinds as py_kinds
+
+        return py_kinds(root, project)
     return {}
 
 
@@ -266,6 +291,8 @@ def _structural(
                 continue  # a property with no backing field holds nothing
             if kind in ("const", "constant"):
                 attr = replace(attr, is_static=True, is_readonly=True)
+            elif kind == "instance":
+                attr = replace(attr, is_static=False)
             why = _forbidden(attr, spec, lang)
             if why is None:
                 continue

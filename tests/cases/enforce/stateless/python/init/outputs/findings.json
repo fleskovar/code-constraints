@@ -1,0 +1,17 @@
+[
+  {
+    "detail": "cache:label",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  },
+  {
+    "detail": "remember.history",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  },
+  {
+    "detail": "retune.rate",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  }
+]
