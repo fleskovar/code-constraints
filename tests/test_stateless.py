@@ -1352,3 +1352,139 @@ def test_nested_own_write_key_is_identical_across_analyses(tmp_path: Path) -> No
     heuristic = keys(stateless_findings(root, "python", analysis="heuristic"))
     assert heuristic == keys(stateless_findings(root, "python", analysis="effects"))
     assert len(heuristic) == 1
+
+
+# ---------------------------------------------------------------- Task 8
+
+
+def run_rule(root: Path, lang: str, entry: dict):
+    from code_constraints.lint.config import build_rule
+    from code_constraints.lint.engine import SourceContext, run_checks
+
+    rule = build_rule(entry)
+    return run_checks(
+        _parse(root, lang),
+        [rule],
+        has_diff=False,
+        source_context=SourceContext(source=root, language=lang, config_dir=root),
+    )
+
+
+def test_rule_requires_classes() -> None:
+    from code_constraints.lint.config import ConfigError, build_rule
+
+    with pytest.raises(ConfigError):
+        build_rule({"id": "s", "type": "stateless-classes"})
+    with pytest.raises(ConfigError):
+        build_rule({"id": "s", "type": "stateless-classes", "classes": []})
+
+
+def test_rule_rejects_bad_mode() -> None:
+    from code_constraints.lint.config import ConfigError, build_rule
+
+    with pytest.raises(ConfigError):
+        build_rule({"id": "s", "type": "stateless-classes", "classes": ["a.*"], "mode": "inti"})
+    with pytest.raises(ConfigError):
+        build_rule({"id": "s", "type": "stateless-classes", "classes": ["a.*"], "deep": "yes"})
+
+
+def test_rule_rejects_unknown_option() -> None:
+    from code_constraints.lint.config import ConfigError, build_rule
+
+    with pytest.raises(ConfigError):
+        build_rule({"id": "s", "type": "stateless-classes", "classes": ["a.*"], "depth": True})
+
+
+def test_rule_checks_matching_classes_only(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "app/services/pricing.py": """\
+                class Pricer:
+                    RATE = 1.0
+
+                class LegacyCache:
+                    def __init__(self) -> None:
+                        self.items = {}
+                """,
+            "app/models/order.py": """\
+                class Order:
+                    def __init__(self) -> None:
+                        self.lines = []
+                """,
+        },
+    )
+    report = run_rule(
+        root,
+        "python",
+        {
+            "id": "services-stateless",
+            "type": "stateless-classes",
+            "classes": ["app.services.*"],
+            "ignore": ["app.services.Legacy*"],
+        },
+    )
+    assert [(v.rule_id, v.qualified_name, v.signature) for v in report.violations] == [
+        ("services-stateless", "app.services.Pricer", "attr:RATE")
+    ]
+    assert not report.violations[0].key().startswith("F-")
+    message = report.violations[0].message
+    assert "rule 'services-stateless'" in message and 'mode="strict"' in message
+    assert "@stateless" not in message
+
+
+def test_rule_glob_matching_no_class_is_silent(tmp_path: Path) -> None:
+    root = py(tmp_path, "class A:\n    X = 1\n")
+    report = run_rule(root, "python", {"id": "s", "type": "stateless-classes", "classes": ["nothing.*"]})
+    assert report.violations == [] and not report.skipped
+
+
+def test_rule_and_looser_tag_both_report(tmp_path: Path) -> None:
+    from code_constraints.enforce.engine import enforce
+
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class Pricer:
+            def __init__(self, rate: float) -> None:
+                self.rate = rate
+        """,
+    )
+    assert [f for f in enforce(root, "python") if f.rule == "stateless"] == []
+    report = run_rule(
+        root, "python",
+        {"id": "services-stateless", "type": "stateless-classes", "classes": ["app.*"], "mode": "strict"},
+    )
+    assert [(v.rule_id, v.signature) for v in report.violations] == [("services-stateless", "attr:rate")]
+
+
+def test_rule_diff_scope_checks_new_classes_only(tmp_path: Path) -> None:
+    from code_constraints.core.diff import diff_projects
+    from code_constraints.lint.config import build_rule
+    from code_constraints.lint.engine import SourceContext, run_checks
+
+    old = write(tmp_path / "old", {"app/a.py": "class A:\n    X = 1\n"})
+    new = write(tmp_path / "new", {"app/a.py": "class A:\n    X = 1\n", "app/b.py": "class B:\n    Y = 1\n"})
+    rule = build_rule({"id": "s", "type": "stateless-classes", "classes": ["app.*"], "scope": "diff"})
+    report = run_checks(
+        diff_projects(_parse(old, "python"), _parse(new, "python")),
+        [rule],
+        has_diff=True,
+        source_context=SourceContext(source=new, language="python", config_dir=new),
+    )
+    assert [v.qualified_name for v in report.violations] == ["app.B"]
+
+
+def test_rule_skips_svelte(tmp_path: Path) -> None:
+    from code_constraints.lint.config import build_rule
+    from code_constraints.lint.engine import SourceContext, run_checks
+
+    rule = build_rule({"id": "s", "type": "stateless-classes", "classes": ["*"]})
+    report = run_checks(
+        _parse(write(tmp_path, {"a.svelte": "<script>let x = 1;</script>\n"}), "svelte"),
+        [rule],
+        has_diff=False,
+        source_context=SourceContext(source=tmp_path, language="svelte", config_dir=tmp_path),
+    )
+    assert report.skipped

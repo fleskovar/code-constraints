@@ -54,6 +54,8 @@ from code_constraints.lint.rules import (  # noqa: F401
     reference_architecture,
     # Watched spines: `@spine(locked=True)` freezes a spine's shape.
     spine_lock,
+    # `rules.yaml` side of `@stateless`: classes matched by glob hold no state.
+    stateless_classes,
     subclass_naming,
     # Adapters for the three decoupled engines that used to be separate
     # commands. They import their engine lazily and translate its results into

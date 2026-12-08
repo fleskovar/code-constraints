@@ -1,0 +1,8 @@
+[
+  {
+    "element": "App.Services.Pricing",
+    "member": "attr:_count",
+    "rule": "services-are-stateless",
+    "severity": "error"
+  }
+]

@@ -1,0 +1,7 @@
+rules:
+  - id: services-are-stateless
+    type: stateless-classes
+    severity: error
+    classes: ["App.Services.*"]
+    mode: constants
+    ignore: ["App.Services.Legacy*"]

@@ -1,0 +1,8 @@
+[
+  {
+    "element": "app.services.Throttle",
+    "member": "hit.calls",
+    "rule": "services-are-stateless",
+    "severity": "error"
+  }
+]

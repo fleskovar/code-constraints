@@ -165,7 +165,7 @@ def _run_check(case: Case) -> list[dict[str, Any]]:
     """Engine A — `cdec check`. Diff-scope rules need `inputs/baseline/`."""
     from code_constraints.core.diff import diff_projects
     from code_constraints.lint.config import load_rules
-    from code_constraints.lint.engine import run_checks
+    from code_constraints.lint.engine import SourceContext, run_checks
 
     if not (case.inputs / "rules.yaml").is_file():
         raise CaseError(f"{case.name}: Engine A cases need inputs/rules.yaml")
@@ -179,7 +179,17 @@ def _run_check(case: Case) -> list[dict[str, Any]]:
         base, project, has_diff = None, head, False
 
     rules = load_rules(case.inputs).rules
-    report = run_checks(project, rules, has_diff=has_diff, baseline_project=base)
+    # The source tree goes along for the rules that read bodies
+    # (`stateless-classes`); the model rules never look at it.
+    report = run_checks(
+        project,
+        rules,
+        has_diff=has_diff,
+        baseline_project=base,
+        source_context=SourceContext(
+            source=case.src, language=case.language, config_dir=case.inputs
+        ),
+    )
     return sorted(
         (
             {
