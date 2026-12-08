@@ -195,14 +195,29 @@ _STARTERS: list[dict[str, Any]] = [
         "type": "tag-conformance",
         "group": "source",
         "title": "The code obeys its own tags",
-        "summary": "Reads the method bodies and checks the `@sealed`, `@immutable`, `@factory`, "
-                   "`@no_instantiation`, `@no_side_effects`, `@pure` and `@effects` tags. "
+        "summary": "Reads the method bodies and checks the `@sealed`, `@immutable`, `@stateless`, "
+                   "`@factory`, `@no_instantiation`, `@no_side_effects`, `@pure` and `@effects` tags. "
                    "`analysis: effects` checks them through effect inference (Python, C#).",
         "entry": {
             "id": "tags-must-be-honoured",
             "type": "tag-conformance",
             "severity": "error",
             "analysis": "effects",
+        },
+    },
+    {
+        "type": "stateless-classes",
+        "group": "source",
+        "title": "Services hold no state",
+        "summary": "The classes the globs match may not keep state between calls: in `init` mode the "
+                   "constructor sets the fields and nothing changes them after. The rule lives in "
+                   "rules.yaml, so it cannot be deleted from the code by accident.",
+        "entry": {
+            "id": "services-are-stateless",
+            "type": "stateless-classes",
+            "severity": "error",
+            "classes": ["myapp.services.*"],
+            "mode": "init",
         },
     },
     {
