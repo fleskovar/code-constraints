@@ -47,6 +47,13 @@ export const factory: (options?: { creates?: string[] }) => any = tag;
 export const sealed: any = tag;
 /** Forbid reassigning the class's fields after construction. */
 export const immutable: any = tag;
+/**
+ * Forbid the class from holding state. `mode`: "strict" (the default: no fields),
+ * "constants" (`static readonly` only) or "init" (`readonly` fields set in the
+ * constructor, then never changed). `deep: true` also requires every held object
+ * to be stateless; `allow` lists the types deep mode trusts without proof.
+ */
+export const stateless: any = tag;
 /** Put the class in an architectural layer, e.g. `@layer("domain")`. */
 export const layer: (name: string) => any = tag;
 /** Freeze the implementation (`cdec lock`). */

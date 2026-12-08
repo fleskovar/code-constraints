@@ -69,6 +69,14 @@ function cdec.immutable(subject)
   return passthrough(subject)
 end
 
+--- Forbid the tagged table from holding state. Options: `mode` ("strict", the
+--- default: no data fields; "constants": UPPER_CASE constants only; "init":
+--- fields set in `new`/`create`/`init`, then never changed), `deep` (also check
+--- held objects; Lua fields have no types, so list trusted ones in `allow`).
+function cdec.stateless(subject, _opts)
+  return passthrough(subject)
+end
+
 --- Mark the tagged table/function as the designated constructor of the types in
 --- `creates`; constructing those types elsewhere is forbidden.
 function cdec.factory(subject, _opts)

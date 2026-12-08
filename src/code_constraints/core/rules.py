@@ -84,6 +84,19 @@ _SPECS: tuple[RuleSpec, ...] = (
         ),
     ),
     RuleSpec(
+        id="stateless",
+        python_name="stateless",
+        csharp_name="Stateless",
+        targets=frozenset({"class"}),
+        params=("mode", "deep", "allow"),
+        enforcement="implementation",
+        summary=(
+            "Holds no state: strict (no attributes), constants (constants only) or "
+            "init (set at construction, then never changed); deep=True also checks "
+            "the held objects."
+        ),
+    ),
+    RuleSpec(
         id="factory",
         python_name="factory",
         csharp_name="Factory",

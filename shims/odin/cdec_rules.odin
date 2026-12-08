@@ -52,6 +52,12 @@ sealed :: proc(subject: rawptr = nil) {}
 // Forbid reassigning the tagged struct's fields after construction.
 immutable :: proc(subject: rawptr = nil) {}
 
+// Forbid the tagged struct from holding state. Options: `mode` ("strict", the
+// default, and "constants": no fields; "init": fields set at construction, then
+// never changed through the receiver), `deep` (every field's type must be
+// stateless) and `allow` (types deep mode trusts).
+stateless :: proc(subject: rawptr = nil) {}
+
 // Mark the tagged struct/procedure as the designated constructor of the types in
 // `creates`; constructing those types elsewhere is forbidden.
 factory :: proc(subject: rawptr = nil) {}

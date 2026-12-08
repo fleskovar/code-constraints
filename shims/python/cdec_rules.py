@@ -94,6 +94,19 @@ def immutable(obj: _T) -> _T:
     return obj
 
 
+def stateless(*args: Any, **kwargs: Any):
+    """Forbid the tagged class from holding state.
+
+    `mode`: "strict" (the default: no attributes at all), "constants" (constants
+    only) or "init" (fields set at construction, then never changed).
+    `deep=True` also requires every held object to be stateless; `allow` lists
+    the types deep mode trusts without proof.
+    """
+    if len(args) == 1 and not kwargs and callable(args[0]):
+        return args[0]
+    return _passthrough
+
+
 # ---- behavioural tags (effects engine) -------------------------------------
 #
 # These are read by the effects engine (`tag-conformance` with

@@ -92,6 +92,21 @@ namespace CodeConstraints.Rules
     [AttributeUsage(AttributeTargets.Class)]
     public sealed class ImmutableAttribute : Attribute { }
 
+    /// <summary>
+    /// Forbid the tagged class from holding state. <c>Mode</c>: "strict" (the
+    /// default: no fields or properties), "constants" (<c>const</c> and
+    /// <c>static readonly</c> only) or "init" (set in the constructor, then never
+    /// changed). <c>Deep = true</c> also requires every held object to be
+    /// stateless; <c>Allow</c> lists the types deep mode trusts without proof.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct)]
+    public sealed class StatelessAttribute : Attribute
+    {
+        public string Mode { get; set; } = "strict";
+        public bool Deep { get; set; }
+        public string[] Allow { get; set; } = Array.Empty<string>();
+    }
+
     // ---- behavioural tags (effects engine) ---------------------------------
     // Effect kinds: R (read a resource), W (write), M (mutate state),
     // E (emit a message), N (non-determinism: clocks, randomness).

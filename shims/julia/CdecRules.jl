@@ -42,6 +42,7 @@ in any order and unknown extra arguments are ignored rather than erroring.
 module CdecRules
 
 export @no_instantiation, @no_side_effects, @sealed, @immutable
+export @stateless
 export @factory, @locked, @layer
 export @pure, @effects, @context, @multiplicity, @owns, @invariant
 
@@ -92,6 +93,18 @@ Forbid reassigning the tagged struct's fields after construction. A plain
 operations may not use.
 """
 macro immutable(args...)
+    return esc(args[end])
+end
+
+"""
+    @stateless [mode="strict"|"constants"|"init"] [deep=true] [allow=[...]] <struct>
+
+Forbid the tagged struct from holding state. `strict` (the default) and
+`constants` allow no fields (Julia has no type-scoped constants); `init` allows
+fields set by the constructors and never changed after. `deep=true` also
+requires every field's type to be stateless; `allow` lists trusted types.
+"""
+macro stateless(args...)
     return esc(args[end])
 end
 
