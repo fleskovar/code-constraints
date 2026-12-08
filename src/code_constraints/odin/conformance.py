@@ -242,3 +242,88 @@ def _factory_index(project: Project) -> dict[str, set[str]]:
             for created in literal_set(rule.kwargs.get("creates", "")):
                 idx.setdefault(created, set()).add(cls.name)
     return idx
+
+
+# ---------------------------------------------------------------- @stateless
+
+_ODIN_MUTATING = frozenset(
+    {"append", "append_elem", "append_elems", "inject_at", "assign_at", "delete",
+     "delete_key", "clear", "pop", "pop_front", "ordered_remove", "unordered_remove",
+     "resize", "reserve", "shrink"}
+)
+#: Odin has no constructors: a procedure named `init`/`make`/`new`/`create`, or
+#: starting with one of them and `_`, sets the starting values of its receiver.
+_ODIN_CONSTRUCTION = ("init", "make", "new", "create")
+
+
+def _odin_constructs(name: str) -> bool:
+    return name in _ODIN_CONSTRUCTION or name.startswith(tuple(f"{p}_" for p in _ODIN_CONSTRUCTION))
+
+
+def _stateless_grammar():
+    from code_constraints.enforce.stateless_ts import Grammar
+
+    return Grammar(
+        assignments=frozenset({"assignment_statement", "update_statement"}),
+        fields=frozenset({"member_expression"}),
+        wrappers=frozenset({"index_expression", "unary_expression"}),
+        call="call_expression",
+        mutating=lambda name: name in _ODIN_MUTATING,
+        arguments=lambda call: list(call.named_children[1:]),
+    )
+
+
+def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]:
+    """Writes and in-place calls (`append(&l.lines, …)`) through the receiver
+    of the procedures a struct owns, outside its `init`/`make`/`new`/`create`
+    procedures."""
+    from code_constraints.enforce.stateless_ts import OwnedFunction, body_findings
+
+    files: list[tuple[Path, bytes, Node, str]] = []
+    struct_index: dict[tuple[str, str], str] = {}
+    for odin_file in sorted(root.rglob("*.odin")):
+        if _should_skip(odin_file):
+            continue
+        try:
+            source = odin_file.read_bytes()
+        except OSError:
+            continue
+        tree = _PARSER.parse(source)
+        rel = odin_file.relative_to(root)
+        package_qn = _package_name(tree.root_node, source, rel)
+        files.append((rel, source, tree.root_node, package_qn))
+        for child in tree.root_node.named_children:
+            if child.type not in _TYPE_DECL_TYPES:
+                continue
+            name_node = next((c for c in child.children if c.type == "identifier"), None)
+            if name_node is not None:
+                name = _text(name_node, source)
+                struct_index[(package_qn, name)] = f"{package_qn}.{name}" if package_qn != "__root__" else name
+
+    owned: list[OwnedFunction] = []
+    for rel, source, root_node, package_qn in files:
+        for decl in root_node.named_children:
+            if decl.type != "procedure_declaration":
+                continue
+            name_node = next((c for c in decl.children if c.type == "identifier"), None)
+            proc = next((c for c in decl.children if c.type == "procedure"), None)
+            block = next((c for c in proc.children if c.type == "block"), None) if proc is not None else None
+            if name_node is None or block is None:
+                continue
+            params = _parameters(proc, source)
+            owner_qn = resolve_owner(_receiver_name(params), package_qn, struct_index)
+            if owner_qn is None or not params:
+                continue
+            name = _text(name_node, source)
+            owned.append(
+                OwnedFunction(
+                    owner_qn=owner_qn,
+                    name=name,
+                    receiver=params[0].name,
+                    body=[block],
+                    source=source,
+                    file=rel.as_posix(),
+                    constructing=_odin_constructs(name),
+                )
+            )
+    return body_findings(owned, _stateless_grammar(), project, targets)

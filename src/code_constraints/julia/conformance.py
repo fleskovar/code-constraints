@@ -280,3 +280,69 @@ def _factory_index(project: Project) -> dict[str, set[str]]:
             for created in literal_set(rule.kwargs.get("creates", "")):
                 idx.setdefault(created, set()).add(cls.name)
     return idx
+
+
+# ---------------------------------------------------------------- @stateless
+
+
+def _stateless_grammar():
+    from code_constraints.enforce.stateless_ts import Grammar
+
+    def arguments(call: Node) -> list[Node]:
+        args = next((c for c in call.named_children if c.type == "argument_list"), None)
+        return list(args.named_children) if args is not None else []
+
+    return Grammar(
+        assignments=frozenset({"assignment", "compound_assignment_expression"}),
+        fields=frozenset({"field_expression"}),
+        wrappers=frozenset({"index_expression"}),
+        call="call_expression",
+        # Julia's convention: a function that changes an argument ends in `!`.
+        mutating=lambda name: name.endswith("!"),
+        arguments=arguments,
+    )
+
+
+def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]:
+    """Writes and `f!(recv.field, …)` calls in the functions a struct owns (its
+    first argument is typed with the struct). A function named after the struct
+    is a constructor."""
+    from code_constraints.enforce.stateless_ts import OwnedFunction, body_findings
+
+    struct_index: dict[tuple[str, str], str] = {}
+    functions: list[tuple[Node, bytes, str, str, bool]] = []
+    for jl_file in sorted(root.rglob("*.jl")):
+        if _should_skip(jl_file):
+            continue
+        try:
+            source = jl_file.read_bytes()
+        except OSError:
+            continue
+        tree = _PARSER.parse(source)
+        rel = jl_file.relative_to(root)
+        shim = using_has_shim(tree.root_node, source)
+        _scan(tree.root_node, source, _qualified_package_name(rel), rel.as_posix(), shim, struct_index, functions)
+
+    owned: list[OwnedFunction] = []
+    for member, source, package_qn, file, shim in functions:
+        rules, definition = unwrap_macros(member, source, shim)
+        if definition is None:
+            continue
+        operation = _operation(definition, rules, source)
+        if operation is None or not operation.parameters:
+            continue
+        owner_qn = resolve_owner(_base_name(operation.parameters[0].type), package_qn, struct_index)
+        if owner_qn is None:
+            continue
+        owned.append(
+            OwnedFunction(
+                owner_qn=owner_qn,
+                name=operation.name,
+                receiver=operation.parameters[0].name,
+                body=_body_nodes(definition),
+                source=source,
+                file=file,
+                constructing=operation.name == owner_qn.rsplit(".", 1)[-1],
+            )
+        )
+    return body_findings(owned, _stateless_grammar(), project, targets)

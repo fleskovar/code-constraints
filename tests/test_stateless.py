@@ -733,3 +733,131 @@ def test_csharp_lazy_field_is_cache_in_init_mode(tmp_path: Path) -> None:
         """,
     )
     assert details(stateless_findings(root, "csharp")) == ["cache:_text"]
+
+
+# ---------------------------------------------------------------- Task 5
+
+
+def test_julia_field_write_and_push_bang_on_field(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "svc.jl": """\
+                module Svc
+                using CdecRules
+                @stateless mode="init" mutable struct Pricer
+                    rate::Float64
+                    history::Vector{Float64}
+                end
+                Pricer(rate) = Pricer(rate, Float64[])
+                price(p::Pricer, x) = x * p.rate
+                function retune(p::Pricer, r)
+                    p.rate = r
+                end
+                function remember(p::Pricer, x)
+                    push!(p.history, x)
+                end
+                function bump(p::Pricer)
+                    p.rate += 1
+                    p.history[1] = 0.0
+                end
+                end
+                """
+        },
+    )
+    assert details(stateless_findings(root, "julia")) == [
+        "bump.history",
+        "bump.rate",
+        "remember.history",
+        "retune.rate",
+    ]
+
+
+def test_lua_table_insert_on_field(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "app/log.lua": """\
+                ---@cdec stateless(mode = "init")
+                local Log = {}
+                Log.__index = Log
+
+                function Log.new(prefix)
+                  local self = setmetatable({}, Log)
+                  self.prefix = prefix
+                  self.lines = {}
+                  return self
+                end
+
+                function Log:write(s)
+                  table.insert(self.lines, self.prefix .. s)
+                end
+
+                function Log:tag(k)
+                  self.lines[k] = true
+                end
+
+                function Log:render()
+                  return table.concat(self.lines, "\n")
+                end
+
+                return Log
+                """
+        },
+    )
+    assert details(stateless_findings(root, "lua")) == ["tag.lines", "write.lines"]
+
+
+def test_lua_upper_case_constant_write(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "app/svc.lua": """\
+                ---@cdec stateless(mode = "constants")
+                local Svc = {}
+                Svc.__index = Svc
+                Svc.LIMIT = 3
+
+                function Svc.new()
+                  return setmetatable({}, Svc)
+                end
+
+                function Svc:raise()
+                  Svc.LIMIT = Svc.LIMIT + 1
+                end
+
+                return Svc
+                """
+        },
+    )
+    assert details(stateless_findings(root, "lua")) == ["raise.LIMIT"]
+
+
+def test_odin_append_on_field(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "svc.odin": """\
+                package svc
+                //@cdec stateless(mode = "init")
+                Log :: struct { lines: [dynamic]string, count: int }
+
+                init_log :: proc(l: ^Log) {
+                	l.count = 0
+                }
+
+                write :: proc(l: ^Log, s: string) {
+                	append(&l.lines, s)
+                }
+
+                bump :: proc(l: ^Log) {
+                	l.count += 1
+                }
+
+                size :: proc(l: ^Log) -> int {
+                	return l.count
+                }
+                """
+        },
+    )
+    assert details(stateless_findings(root, "odin")) == ["bump.count", "write.lines"]

@@ -237,3 +237,69 @@ def _factory_index(project: Project) -> dict[str, set[str]]:
             for created in literal_set(rule.kwargs.get("creates", "")):
                 idx.setdefault(created, set()).add(cls.name)
     return idx
+
+
+# ---------------------------------------------------------------- @stateless
+
+_LUA_MUTATING = frozenset({"table.insert", "table.remove", "table.sort", "table.move"})
+
+
+def _stateless_grammar():
+    from code_constraints.enforce.stateless_ts import Grammar
+
+    def arguments(call: Node) -> list[Node]:
+        args = next((c for c in call.named_children if c.type == "arguments"), None)
+        return list(args.named_children) if args is not None else []
+
+    return Grammar(
+        assignments=frozenset({"assignment_statement"}),
+        fields=frozenset({"dot_index_expression"}),
+        wrappers=frozenset({"bracket_index_expression"}),
+        call="function_call",
+        mutating=lambda name: name in _LUA_MUTATING,
+        arguments=arguments,
+    )
+
+
+def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]:
+    """Writes to `self.<field>` outside the constructor (`new`, `create`,
+    `init`), `table.insert(self.<field>, …)` and the like, and writes through
+    the table's own name (`Svc.LIMIT = …`) in any function."""
+    from code_constraints.enforce.stateless_ts import OwnedFunction, body_findings
+
+    owned: list[OwnedFunction] = []
+    for lua_file in sorted(root.rglob("*.lua")):
+        if _should_skip(lua_file):
+            continue
+        try:
+            source = lua_file.read_bytes()
+        except OSError:
+            continue
+        tree = _PARSER.parse(source)
+        rel = lua_file.relative_to(root)
+        package_qn = _qualified_package_name(rel)
+        for stmt in tree.root_node.named_children:
+            if stmt.type != "function_declaration":
+                continue
+            target = next(
+                (c for c in stmt.children if c.type in ("dot_index_expression", "method_index_expression")),
+                None,
+            )
+            block = next((c for c in stmt.children if c.type == "block"), None)
+            if target is None or block is None:
+                continue
+            owner_name, name = _dot_parts(target, source)
+            if not owner_name or not name:
+                continue
+            owned.append(
+                OwnedFunction(
+                    owner_qn=f"{package_qn}.{owner_name}" if package_qn != "__root__" else owner_name,
+                    name=name,
+                    receiver="self",
+                    body=[block],
+                    source=source,
+                    file=rel.as_posix(),
+                    constructing=name in _CONSTRUCTOR_NAMES,
+                )
+            )
+    return body_findings(owned, _stateless_grammar(), project, targets)

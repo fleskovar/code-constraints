@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "attr:rate",
+    "element": "Pricing.Pricer",
+    "rule": "stateless"
+  }
+]

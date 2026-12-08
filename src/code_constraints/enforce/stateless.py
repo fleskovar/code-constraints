@@ -210,6 +210,11 @@ def _body(
         from code_constraints.csharp.conformance import stateless_body as cs_body
 
         return cs_body(root, project, targets)
+    if lang in ("julia", "lua", "odin"):
+        import importlib
+
+        module = importlib.import_module(f"code_constraints.{lang}.conformance")
+        return module.stateless_body(root, project, targets)
     return []
 
 

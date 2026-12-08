@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "remember.history",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  },
+  {
+    "detail": "retune.rate",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  }
+]
