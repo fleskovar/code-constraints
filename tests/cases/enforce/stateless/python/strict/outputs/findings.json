@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "attr:LIMIT",
+    "element": "svc.Counter",
+    "rule": "stateless"
+  },
+  {
+    "detail": "attr:count",
+    "element": "svc.Counter",
+    "rule": "stateless"
+  }
+]

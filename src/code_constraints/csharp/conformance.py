@@ -330,3 +330,89 @@ def _text(node: Node | None, source: bytes) -> str:
     if node is None:
         return ""
     return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+# ---------------------------------------------------------------- @stateless
+
+
+def member_kinds(root: Path) -> dict[tuple[str, str], str]:
+    """What the model cannot tell about a C# member, keyed by (class qn, name):
+
+    * `const`    — a `const` field, static and unchangeable (the model shows it
+      readonly but not static, since `static` is implicit);
+    * `constant` — a static property with a getter only (`{ get; }`);
+    * `computed` — a property with no backing field (`=> expr`, or accessors
+      that all have bodies): it holds nothing.
+    """
+    kinds: dict[tuple[str, str], str] = {}
+    for cs_file in sorted(root.rglob("*.cs")):
+        if any(part in _SKIP_DIR_NAMES for part in cs_file.parts):
+            continue
+        try:
+            source = cs_file.read_bytes()
+        except OSError:
+            continue
+        tree = _PARSER.parse(source)
+        for cls_node, qn, _ in _iter_classes(tree.root_node, source):
+            body = cls_node.child_by_field_name("body")
+            if body is None:
+                continue
+            for member in body.named_children:
+                kind_names = _member_kind(member, source)
+                for name, kind in kind_names:
+                    kinds[(qn, name)] = kind
+    return kinds
+
+
+def _modifier_words(node: Node, source: bytes) -> set[str]:
+    return {_text(c, source) for c in node.children if c.type == "modifier"}
+
+
+def _member_kind(member: Node, source: bytes) -> list[tuple[str, str]]:
+    if member.type == "field_declaration":
+        if "const" not in _modifier_words(member, source):
+            return []
+        decl = next((c for c in member.named_children if c.type == "variable_declaration"), None)
+        if decl is None:
+            return []
+        return [
+            (_text(d.child_by_field_name("name"), source), "const")
+            for d in decl.named_children
+            if d.type == "variable_declarator" and d.child_by_field_name("name") is not None
+        ]
+    if member.type != "property_declaration":
+        return []
+    name = _member_name(member, source)
+    accessors = _accessors(member)
+    if not accessors:
+        # `int X => expr;`: an arrow expression and no accessor list.
+        if any(c.type == "arrow_expression_clause" for c in member.named_children):
+            return [(name, "computed")]
+        return []
+    if all(_accessor_has_body(a) for a in accessors):
+        return [(name, "computed")]
+    words = {_accessor_word(a, source) for a in accessors}
+    if "static" in _modifier_words(member, source) and words == {"get"}:
+        return [(name, "constant")]
+    return []
+
+
+def _accessors(prop: Node) -> list[Node]:
+    acc = prop.child_by_field_name("accessors") or next(
+        (c for c in prop.named_children if c.type == "accessor_list"), None
+    )
+    if acc is None:
+        return []
+    return [c for c in acc.named_children if c.type == "accessor_declaration"]
+
+
+def _accessor_has_body(accessor: Node) -> bool:
+    return any(c.type in ("block", "arrow_expression_clause") for c in accessor.named_children)
+
+
+def _accessor_word(accessor: Node, source: bytes) -> str:
+    for c in accessor.children:
+        word = _text(c, source)
+        if word in ("get", "set", "init"):
+            return word
+    return ""

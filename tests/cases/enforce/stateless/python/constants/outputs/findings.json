@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "attr:count",
+    "element": "svc.Counter",
+    "rule": "stateless"
+  }
+]

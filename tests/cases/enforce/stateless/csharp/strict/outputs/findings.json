@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "attr:Max",
+    "element": "Svc.Counter",
+    "rule": "stateless"
+  },
+  {
+    "detail": "attr:_count",
+    "element": "Svc.Counter",
+    "rule": "stateless"
+  }
+]

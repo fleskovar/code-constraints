@@ -185,3 +185,229 @@ def test_spec_from_options_rejects_bad_values() -> None:
         spec_from_options({"deep": "yes"})
     with pytest.raises(ValueError):
         spec_from_options({"allow": "Clock"})
+
+
+# ---------------------------------------------------------------- Task 2
+
+
+def stateless_findings(root: Path, lang: str, analysis: str = "heuristic"):
+    from code_constraints.enforce.engine import enforce
+
+    return [f for f in enforce(root, lang, analysis=analysis) if f.rule == "stateless"]
+
+
+def details(findings) -> list[str]:
+    return sorted(f.detail for f in findings)
+
+
+def py(tmp_path: Path, body: str, name: str = "app/svc.py") -> Path:
+    return write(tmp_path, {name: "from cdec_rules import stateless\n" + textwrap.dedent(body)})
+
+
+def test_strict_flags_every_attribute_python(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless
+        class A:
+            X = 1
+
+            def __init__(self) -> None:
+                self.y = 0
+        """,
+    )
+    findings = stateless_findings(root, "python")
+    assert details(findings) == ["attr:X", "attr:y"]
+    assert all(f.qualified_name == "app.A" for f in findings)
+    assert 'mode="strict"' in findings[0].message
+
+
+def test_constants_allows_upper_case_and_final_python(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        from typing import Final
+
+        @stateless(mode="constants")
+        class A:
+            MAX = 3
+            LIMIT: Final = 2
+            scale = 1.0
+
+            def __init__(self) -> None:
+                self.y = 0
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["attr:scale", "attr:y"]
+
+
+def test_init_allows_instance_fields_but_not_class_variables_python(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="init")
+        class A:
+            MAX = 3
+            registry = {}
+
+            def __init__(self, rate: float) -> None:
+                self.rate = rate
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["attr:registry"]
+
+
+def test_dunder_names_are_not_attributes(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless
+        class A:
+            __slots__ = ()
+            __match_args__ = ()
+        """,
+    )
+    assert stateless_findings(root, "python") == []
+
+
+def test_untagged_class_is_not_checked(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        class A:
+            X = 1
+        """,
+    )
+    assert stateless_findings(root, "python") == []
+
+
+def test_inherited_attribute_from_other_file_counts(tmp_path: Path) -> None:  # Review Focus 1
+    root = write(
+        tmp_path,
+        {
+            "app/base.py": """\
+                class Base:
+                    def __init__(self) -> None:
+                        self.cache = {}
+                """,
+            "app/svc.py": """\
+                from cdec_rules import stateless
+                from app.base import Base
+
+                @stateless
+                class Svc(Base):
+                    pass
+                """,
+        },
+    )
+    findings = stateless_findings(root, "python")
+    assert details(findings) == ["attr:Base.cache"]
+    assert findings[0].qualified_name == "app.Svc"
+
+
+def test_inheritance_cycle_terminates(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless
+        class A(B):
+            pass
+
+        class B(A):
+            X = 1
+        """,
+    )
+    assert details(stateless_findings(root, "python")) == ["attr:B.X"]
+
+
+def test_typescript_init_requires_readonly(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "app/c.ts": """\
+                import { stateless } from "./cdec-rules";
+                @stateless({ mode: "init" })
+                export class C {
+                  readonly a: number;
+                  b: number;
+                  constructor(a: number, b: number) { this.a = a; this.b = b; }
+                }
+                """
+        },
+    )
+    assert details(stateless_findings(root, "typescript")) == ["attr:b"]
+
+
+def test_csharp_constants_allows_const_and_static_readonly(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "Svc.cs": """\
+                using CodeConstraints.Rules;
+                namespace App {
+                    [Stateless(Mode = "constants")]
+                    public class Pricing {
+                        public const int Max = 3;
+                        private static readonly string Name = "p";
+                        private static int _hits;
+                        private int _count;
+                    }
+                }
+                """
+        },
+    )
+    assert details(stateless_findings(root, "csharp")) == ["attr:_count", "attr:_hits"]
+
+
+def test_lua_metamethods_are_not_attributes(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "app/svc.lua": """\
+                ---@cdec stateless(mode = "constants")
+                local Svc = {}
+                Svc.__index = Svc
+                Svc.LIMIT = 3
+                function Svc.new() return setmetatable({}, Svc) end
+                return Svc
+                """
+        },
+    )
+    assert stateless_findings(root, "lua") == []
+
+
+def test_julia_and_odin_constants_mode_allows_no_fields(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "svc.odin": """\
+                package svc
+                //@cdec stateless(mode = "constants")
+                Svc :: struct { x: int }
+                """
+        },
+    )
+    assert details(stateless_findings(root, "odin")) == ["attr:x"]
+
+
+def test_csharp_property_kinds(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "Svc.cs": """\
+                using CodeConstraints.Rules;
+                namespace App {
+                    [Stateless(Mode = "constants")]
+                    public class Pricing {
+                        public static string Name { get; } = "p";
+                        public int Doubled => Max * 2;
+                        public int Tripled { get { return Max * 3; } }
+                        public const int Max = 3;
+                        public static int Hits { get; set; }
+                        public int Count { get; set; }
+                    }
+                }
+                """
+        },
+    )
+    assert details(stateless_findings(root, "csharp")) == ["attr:Count", "attr:Hits"]

@@ -22,12 +22,12 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from code_constraints.core.annotations import literal_set
-from code_constraints.core.model import Project, RuleAnnotation
+from code_constraints.core.model import Attribute, Class, Project, RuleAnnotation
 from code_constraints.enforce.model import Finding
 
 if TYPE_CHECKING:
@@ -175,4 +175,149 @@ def check(
     model: BehaviourModel | None = None,
 ) -> list[Finding]:
     """Every way a target class holds state."""
-    return []
+    if not targets:
+        return []
+    kinds = _member_kinds(root, lang)
+    findings = _structural(project, targets, lang, kinds)
+    return findings
+
+
+def _member_kinds(root: Path, lang: str) -> dict[tuple[str, str], str]:
+    """Per-language facts about members that the model does not carry."""
+    if lang == "csharp":
+        from code_constraints.csharp.conformance import member_kinds
+
+        return member_kinds(root)
+    return {}
+
+
+# ---------------------------------------------------------------- structural part
+
+
+def _is_housekeeping(name: str, lang: str) -> bool:
+    """Names the language needs for the class to work, which hold no state:
+    Python dunders (`__slots__`, `__match_args__`), Lua metamethods (`__index`)."""
+    if lang == "lua":
+        return name.startswith("__")
+    return name.startswith("__") and name.endswith("__")
+
+
+def _upper(name: str) -> bool:
+    letters = name.lstrip("_")
+    return bool(letters) and letters == letters.upper() and any(c.isalpha() for c in letters)
+
+
+def is_constant(attr: Attribute, lang: str) -> bool:
+    """A class-level value that cannot change.
+
+    Python: an UPPER_CASE name or a `Final` annotation. C#: `const` or
+    `static readonly`. TypeScript: `static readonly`. Lua: an UPPER_CASE field.
+    Julia and Odin have no type-scoped constants, so nothing is one there."""
+    if not attr.is_static:
+        return False
+    if lang == "python":
+        return _upper(attr.name) or "Final" in attr.type
+    if lang in ("csharp", "typescript"):
+        return attr.is_readonly
+    if lang == "lua":
+        return _upper(attr.name)
+    return False
+
+
+def _forbidden(attr: Attribute, spec: StatelessSpec, lang: str) -> str | None:
+    """Why `attr` is state under `spec`, or None when the mode allows it."""
+    if spec.mode == "strict":
+        return "static attribute" if attr.is_static else "instance attribute"
+    if attr.is_static:
+        return None if is_constant(attr, lang) else "class-level attribute that is not a constant"
+    if spec.mode == "constants":
+        return "instance attribute"
+    # init: an instance field set at construction is the point of the mode. In
+    # TypeScript the compiler enforces "never reassigned" when it is `readonly`,
+    # and the heuristic analysis has no body walker, so `readonly` is required.
+    if lang == "typescript" and not attr.is_readonly:
+        return "instance field that is not readonly"
+    return None
+
+
+def _structural(
+    project: Project,
+    targets: dict[str, StatelessSpec],
+    lang: str,
+    kinds: dict[tuple[str, str], str] | None = None,
+) -> list[Finding]:
+    kinds = kinds or {}
+    by_qn = {c.qualified_name: c for c in project.iter_classes()}
+    by_short: dict[str, list[Class]] = {}
+    for c in by_qn.values():
+        by_short.setdefault(c.name, []).append(c)
+
+    out: list[Finding] = []
+    for qn, spec in targets.items():
+        cls = by_qn.get(qn)
+        if cls is None:
+            continue
+        loc = cls.location
+        for owner, attr in _attributes_with_bases(cls, by_short):
+            if _is_housekeeping(attr.name, lang):
+                continue
+            kind = kinds.get((owner.qualified_name, attr.name))
+            if kind == "computed":
+                continue  # a property with no backing field holds nothing
+            if kind in ("const", "constant"):
+                attr = replace(attr, is_static=True, is_readonly=True)
+            why = _forbidden(attr, spec, lang)
+            if why is None:
+                continue
+            inherited = owner is not cls
+            detail = f"attr:{owner.name}.{attr.name}" if inherited else f"attr:{attr.name}"
+            where = f" (inherited from '{owner.qualified_name}')" if inherited else ""
+            out.append(
+                Finding(
+                    rule=RULE,
+                    qualified_name=qn,
+                    message=(
+                        f"'{qn}' is {spec.label()} but declares {why} "
+                        f"'{attr.name}'{where}."
+                    ),
+                    file=loc.file if loc else "",
+                    line=loc.start_line if loc else 0,
+                    detail=detail,
+                )
+            )
+    return out
+
+
+def project_bases(cls: Class, by_short: dict[str, list[Class]]) -> list[Class]:
+    """The project classes `cls` derives from, nearest first, each once. Bases
+    are matched by short name (the parsers keep bases as written), as the
+    `sealed` check does; a cycle in a broken hierarchy ends the walk."""
+    seen = {cls.qualified_name}
+    out: list[Class] = []
+    queue = [cls]
+    while queue:
+        current = queue.pop(0)
+        for base in current.bases:
+            short = base.split("[", 1)[0].split("<", 1)[0].rsplit(".", 1)[-1].strip()
+            for candidate in by_short.get(short, []):
+                if candidate.qualified_name in seen:
+                    continue
+                seen.add(candidate.qualified_name)
+                out.append(candidate)
+                queue.append(candidate)
+    return out
+
+
+def _attributes_with_bases(
+    cls: Class, by_short: dict[str, list[Class]]
+) -> list[tuple[Class, Attribute]]:
+    own = [(cls, a) for a in cls.attributes]
+    names = {a.name for a in cls.attributes}
+    inherited: list[tuple[Class, Attribute]] = []
+    for base in project_bases(cls, by_short):
+        for attr in base.attributes:
+            if attr.name in names:
+                continue  # redeclared by a nearer class: reported there
+            names.add(attr.name)
+            inherited.append((base, attr))
+    return own + inherited

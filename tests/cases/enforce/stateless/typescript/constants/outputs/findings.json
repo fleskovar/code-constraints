@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "attr:count",
+    "element": "svc.Counter",
+    "rule": "stateless"
+  },
+  {
+    "detail": "attr:hits",
+    "element": "svc.Counter",
+    "rule": "stateless"
+  }
+]

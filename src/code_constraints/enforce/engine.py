@@ -99,6 +99,16 @@ def _enforce_heuristic(root: str | Path, lang: str) -> list[Finding]:
     findings: list[Finding] = []
     findings.extend(_check_sealed(project))
     findings.extend(_analyze_bodies(root_path, lang, project))
+    findings.extend(_check_stateless(root_path, lang, project))
+    return findings
+
+
+def _check_stateless(root: Path, lang: str, project: Project) -> list[Finding]:
+    """`@stateless`: the attributes, the bodies and (deep) the held types."""
+    from code_constraints.enforce import stateless
+
+    targets, findings = stateless.tagged_targets(project)
+    findings.extend(stateless.check(root, lang, project, targets))
     return findings
 
 
