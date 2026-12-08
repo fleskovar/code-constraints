@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "pricing.Auditor.reset.rate",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  },
+  {
+    "detail": "remember.history",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  }
+]

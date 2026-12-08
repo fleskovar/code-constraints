@@ -1,0 +1,3 @@
+engine: enforce
+language: csharp
+analysis: effects

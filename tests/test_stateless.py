@@ -1163,3 +1163,192 @@ def test_deep_lua_constant_literal_is_safe(tmp_path: Path) -> None:
         },
     )
     assert details(stateless_findings(root, "lua")) == ["deep:TABLE->?"]
+
+
+# ---------------------------------------------------------------- Task 7
+
+PRICER = """
+@stateless(mode="init")
+class Pricer:
+    def __init__(self, rate: float) -> None:
+        self.rate = rate
+        self.history: list[float] = []
+
+    def retune(self, rate: float) -> None:
+        self.rate = rate
+
+    def remember(self, x: float) -> None:
+        self.history.append(x)
+"""
+
+
+def keys(findings) -> list[str]:
+    return sorted(f.key() for f in findings)
+
+
+def test_effects_catches_a_write_from_another_class(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "orders/pricer.py": "from cdec_rules import stateless\n" + PRICER,
+            "orders/other.py": """\
+                from orders.pricer import Pricer
+
+
+                class Other:
+                    def poke(self, p: Pricer) -> None:
+                        p.rate = 0.0
+                """,
+        },
+    )
+    heuristic = details(stateless_findings(root, "python", analysis="heuristic"))
+    effects = details(stateless_findings(root, "python", analysis="effects"))
+    assert "orders.Other.poke.rate" not in heuristic
+    assert effects == ["orders.Other.poke.rate", "remember.history", "retune.rate"]
+
+
+def test_write_key_is_identical_across_analyses(tmp_path: Path) -> None:  # Review Focus 5
+    root = write(tmp_path, {"orders/pricer.py": "from cdec_rules import stateless\n" + PRICER})
+    heuristic = keys(stateless_findings(root, "python", analysis="heuristic"))
+    effects = keys(stateless_findings(root, "python", analysis="effects"))
+    assert heuristic == effects and len(heuristic) == 2
+
+
+def test_effects_keeps_structural_cache_and_deep_findings(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        from functools import cached_property
+
+        class Repo:
+            pass
+
+        @stateless(mode="init", deep=True)
+        class Svc:
+            REGISTRY = {}
+            registry = {}
+
+            def __init__(self, repo: Repo) -> None:
+                self.repo = repo
+
+            @cached_property
+            def label(self) -> str:
+                return "x"
+        """,
+    )
+    assert details(stateless_findings(root, "python", analysis="effects")) == [
+        "attr:registry",
+        "cache:label",
+        "deep:REGISTRY->dict",
+        "deep:repo->Repo",
+    ]
+
+
+def test_effects_flags_class_level_write_in_constructor(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        @stateless(mode="constants")
+        class A:
+            COUNT = 0
+
+            def __init__(self) -> None:
+                A.COUNT += 1
+        """,
+    )
+    assert details(stateless_findings(root, "python", analysis="effects")) == ["__init__.COUNT"]
+
+
+def test_effects_csharp_write_from_another_class(tmp_path: Path) -> None:
+    root = cs(
+        tmp_path,
+        """
+        [Stateless(Mode = "init")]
+        public class Pricer {
+            public decimal Rate;
+            public Pricer(decimal rate) { Rate = rate; }
+        }
+        public class Other {
+            public void Poke(Pricer p) { p.Rate = 0; }
+        }
+        """,
+    )
+    assert details(stateless_findings(root, "csharp", analysis="effects")) == ["App.Other.Poke.Rate"]
+
+
+def test_immutable_effects_findings_unchanged(tmp_path: Path) -> None:
+    from code_constraints.enforce.engine import enforce
+
+    root = write(
+        tmp_path,
+        {
+            "orders/receipt.py": """\
+                from cdec_rules import immutable
+
+
+                @immutable
+                class Receipt:
+                    def __init__(self, total: float) -> None:
+                        self.total = total
+                        self.lines: list[str] = []
+
+                    def add(self, line: str) -> None:
+                        self.lines.append(line)
+                """
+        },
+    )
+    found = [(f.rule, f.detail) for f in enforce(root, "python", analysis="effects")]
+    assert found == [("immutable", "add.lines")]
+
+
+def test_effects_catches_a_nested_write_from_another_class(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "orders/pricer.py": """\
+                from cdec_rules import stateless
+
+
+                class Box:
+                    def __init__(self) -> None:
+                        self.value = 0
+
+
+                @stateless(mode="init")
+                class Pricer:
+                    def __init__(self, box: Box) -> None:
+                        self.box = box
+                """,
+            "orders/other.py": """\
+                from orders.pricer import Pricer
+
+
+                class Other:
+                    def poke(self, p: Pricer) -> None:
+                        p.box.value = 1
+                """,
+        },
+    )
+    assert details(stateless_findings(root, "python", analysis="effects")) == ["orders.Other.poke.box"]
+
+
+def test_nested_own_write_key_is_identical_across_analyses(tmp_path: Path) -> None:
+    root = py(
+        tmp_path,
+        """
+        class Box:
+            def __init__(self) -> None:
+                self.value = 0
+
+        @stateless(mode="init")
+        class Pricer:
+            def __init__(self, box: Box) -> None:
+                self.box = box
+
+            def poke(self) -> None:
+                self.box.value += 1
+        """,
+    )
+    heuristic = keys(stateless_findings(root, "python", analysis="heuristic"))
+    assert heuristic == keys(stateless_findings(root, "python", analysis="effects"))
+    assert len(heuristic) == 1

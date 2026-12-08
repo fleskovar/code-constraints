@@ -194,9 +194,70 @@ def check(
         return []
     kinds = _member_kinds(root, lang, project)
     findings = _structural(project, targets, lang, kinds)
-    findings.extend(_body(root, lang, project, targets))
+    body = _body(root, lang, project, targets)
+    if analysis == "effects" and model is not None:
+        # The effects analysis sees writes from other classes and through any
+        # alias; it replaces the heuristic's writes. Caches are not effects.
+        body = [f for f in body if f.detail.startswith("cache:")] + _effects_body(
+            model, project, targets
+        )
+    findings.extend(body)
     findings.extend(_deep(root, lang, project, targets, kinds))
     return findings
+
+
+def _effects_body(
+    model: BehaviourModel, project: Project, targets: dict[str, StatelessSpec]
+) -> list[Finding]:
+    """Writes and in-place changes of a target's fields (its own and its project
+    bases'), outside construction, from any function. The details match the
+    heuristic's (`<method>.<field>`, `<Base>.<method>.<field>`) for the class's
+    own methods, so a granted exception keeps its key across the switch; a write
+    from another class is `<writer qn>.<field>`."""
+    from code_constraints.effects.conformance import field_mutations
+
+    by_qn = {c.qualified_name: c for c in project.iter_classes()}
+    by_short: dict[str, list[Class]] = {}
+    for c in by_qn.values():
+        by_short.setdefault(c.name, []).append(c)
+    owners_of: dict[str, set[str]] = {}
+    for qn in targets:
+        cls = by_qn.get(qn)
+        if cls is not None:
+            owners_of[qn] = {qn} | {b.qualified_name for b in project_bases(cls, by_short)}
+    every_owner = set().union(*owners_of.values()) if owners_of else set()
+
+    out: list[Finding] = []
+    seen: set[tuple[str, str]] = set()
+    for owner_cls, fld, f, ev, _own, static in field_mutations(
+        model, every_owner, static_in_constructor=True, nested=True
+    ):
+        for qn, owners in owners_of.items():
+            if owner_cls not in owners:
+                continue
+            spec = targets[qn]
+            if f.owner in owners:
+                prefix = "" if f.owner == qn else f"{f.owner.rsplit('.', 1)[-1]}."
+                detail = f"{prefix}{f.name}.{fld}"
+                who = f"'{prefix}{f.name}'"
+            else:
+                detail = f"{f.qn}.{fld}"
+                who = f"'{f.qn}'"
+            if (qn, detail) in seen:
+                continue
+            seen.add((qn, detail))
+            what = "class-level" if static else "field"
+            out.append(
+                Finding(
+                    rule=RULE,
+                    qualified_name=qn,
+                    message=f"'{qn}' is {spec.label()} but {who} changes {what} '{fld}' ({ev.text}).",
+                    file=ev.loc.file if ev.loc else f.file,
+                    line=ev.loc.line if ev.loc else f.line,
+                    detail=detail,
+                )
+            )
+    return out
 
 
 # ---------------------------------------------------------------- deep mode

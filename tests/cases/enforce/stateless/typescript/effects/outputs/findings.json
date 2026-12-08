@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "pricing.Auditor.wipe.history",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  },
+  {
+    "detail": "remember.history",
+    "element": "pricing.Pricer",
+    "rule": "stateless"
+  }
+]

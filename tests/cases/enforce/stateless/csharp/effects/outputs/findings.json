@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "Pricing.Auditor.Reset.Rate",
+    "element": "Pricing.Pricer",
+    "rule": "stateless"
+  }
+]

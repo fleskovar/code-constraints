@@ -60,6 +60,8 @@ def enforce(
     model = build_behaviour(root_path, lang, project, config_dir)
     if delegated:
         findings = [f for f in findings if f.rule not in DELEGATED]
+        findings = [f for f in findings if f.rule != "stateless"]
+        findings.extend(_check_stateless(root_path, lang, project, model=model))
     findings.extend(tag_findings(model, project, delegated=delegated))
     return findings
 
@@ -103,12 +105,24 @@ def _enforce_heuristic(root: str | Path, lang: str) -> list[Finding]:
     return findings
 
 
-def _check_stateless(root: Path, lang: str, project: Project) -> list[Finding]:
-    """`@stateless`: the attributes, the bodies and (deep) the held types."""
+def _check_stateless(
+    root: Path, lang: str, project: Project, *, model: object | None = None
+) -> list[Finding]:
+    """`@stateless`: the attributes, the bodies and (deep) the held types. With
+    a behaviour model, the writes come from effect summaries."""
     from code_constraints.enforce import stateless
 
     targets, findings = stateless.tagged_targets(project)
-    findings.extend(stateless.check(root, lang, project, targets))
+    findings.extend(
+        stateless.check(
+            root,
+            lang,
+            project,
+            targets,
+            analysis="effects" if model is not None else "heuristic",
+            model=model,  # type: ignore[arg-type]
+        )
+    )
     return findings
 
 

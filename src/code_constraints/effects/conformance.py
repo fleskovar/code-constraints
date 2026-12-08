@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ast
 import re
+from typing import Any
 
 from code_constraints.core.model import Class, Project
 from code_constraints.effects import BehaviourModel
@@ -77,11 +78,24 @@ def has_effect_tags(project: Project) -> bool:
 # ---------------------------------------------------------------- immutable
 
 
-def _immutable(model: BehaviourModel, classes: dict[str, Class]) -> list[Finding]:
-    tagged = {qn for qn, c in classes.items() if any(r.name == IMMUTABLE for r in c.rules)}
-    if not tagged:
-        return []
-    out: list[Finding] = []
+def field_mutations(
+    model: BehaviourModel,
+    owners: set[str],
+    *,
+    static_in_constructor: bool = False,
+    nested: bool = False,
+) -> list[tuple[str, str, FunctionFacts, Any, bool, bool]]:
+    """Every direct `M` effect on a field of a class in `owners`, outside the
+    constructors of that class and its subclasses:
+    `(owner class, field, writer facts, evidence, own, static)`. `own` is True
+    when the writer is a method of the class (or a subclass); `static` when the
+    field is class-level. With `static_in_constructor`, a constructor's write to
+    a class-level field is kept: initialising an instance does not set it.
+    With `nested`, a write below a field (`p.items.length = 0`,
+    `p.box.value = 1`) counts as a change of the field it starts at."""
+    out: list[tuple[str, str, FunctionFacts, Any, bool, bool]] = []
+    if not owners:
+        return out
     for qn in model.functions():
         s = model.summaries[qn]
         f = s.facts
@@ -90,26 +104,46 @@ def _immutable(model: BehaviourModel, classes: dict[str, Class]) -> list[Finding
                 continue  # direct only: a caller is not the writer
             lane = model.canonical(key)
             owner_cls, _, fld = lane.rpartition(".")
-            if owner_cls not in tagged:
+            if nested and key.owner in owners and key.target and (
+                key.lane in ("self", "obj") or key.lane.startswith(("param:", "static:"))
+            ):
+                # Attribute the write to the field it starts at, before the
+                # lane is resolved through that field's type.
+                owner_cls, fld = key.owner, key.target.split(".", 1)[0]
+            if owner_cls not in owners:
                 continue
-            if f.is_constructor and f.owner and model.env.is_subclass(f.owner, owner_cls):
+            static = key.lane.startswith("static:")
+            if (
+                f.is_constructor
+                and f.owner
+                and model.env.is_subclass(f.owner, owner_cls)
+                and not (static and static_in_constructor)
+            ):
                 continue
-            own = f.owner and model.env.is_subclass(f.owner, owner_cls)
-            line = ev.loc.line if ev.loc else f.line
-            file = ev.loc.file if ev.loc else f.file
-            if own:
-                detail = f"{f.name}.{fld}"
-                message = (
-                    f"'{owner_cls}' is @immutable but '{f.name}' changes field "
-                    f"'self.{fld}' outside construction ({ev.text})."
-                )
-            else:
-                detail = f"{f.qn}.{fld}"
-                message = (
-                    f"'{owner_cls}' is @immutable but '{f.qn}' changes its field "
-                    f"'{fld}' ({ev.text})."
-                )
-            out.append(Finding(IMMUTABLE, owner_cls, message, file, line, detail))
+            own = bool(f.owner) and model.env.is_subclass(f.owner, owner_cls)
+            out.append((owner_cls, fld, f, ev, own, static))
+    return out
+
+
+def _immutable(model: BehaviourModel, classes: dict[str, Class]) -> list[Finding]:
+    tagged = {qn for qn, c in classes.items() if any(r.name == IMMUTABLE for r in c.rules)}
+    out: list[Finding] = []
+    for owner_cls, fld, f, ev, own, _static in field_mutations(model, tagged):
+        line = ev.loc.line if ev.loc else f.line
+        file = ev.loc.file if ev.loc else f.file
+        if own:
+            detail = f"{f.name}.{fld}"
+            message = (
+                f"'{owner_cls}' is @immutable but '{f.name}' changes field "
+                f"'self.{fld}' outside construction ({ev.text})."
+            )
+        else:
+            detail = f"{f.qn}.{fld}"
+            message = (
+                f"'{owner_cls}' is @immutable but '{f.qn}' changes its field "
+                f"'{fld}' ({ev.text})."
+            )
+        out.append(Finding(IMMUTABLE, owner_cls, message, file, line, detail))
     return _dedupe(out)
 
 
