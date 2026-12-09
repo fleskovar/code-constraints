@@ -4,16 +4,26 @@
   import { openLayers } from "../../lib/state/layers.svelte";
   import { openLayerClasses } from "../../lib/state/layerClasses.svelte";
   import {
+    badgeColor,
     layerName,
+    originMark,
     ruleBadgeLabel,
     rulePresentation,
     ruleTooltip,
   } from "../../lib/rules";
+  import { conflictsFor, openTraitConflict } from "../../lib/state/traitConflict.svelte";
+  import type { ClassGraphRule } from "../../lib/api";
   import { kindPresentation } from "../../lib/kinds";
   import { markMember } from "../../lib/state/behaviourNav.svelte";
   import type { ClassFlowNode } from "./types";
 
   let { data, id, selected }: NodeProps<ClassFlowNode> = $props();
+
+  /** A red badge opens the declarations that disagree. */
+  function showConflict(e: MouseEvent, element: string, r: ClassGraphRule): void {
+    e.stopPropagation();
+    openTraitConflict(conflictsFor(data.conflicts, element, r.name));
+  }
 
   const visSymbol: Record<string, string> = {
     public: "+",
@@ -84,10 +94,12 @@
             <button
               type="button"
               class="rule-badge layer-badge"
-              style="background:{rulePresentation(r.name).color}"
+              class:conflict={r.conflict}
+              style="background:{badgeColor(r)}"
               title={ruleTooltip(r) + " — click to view layer dependencies · right-click to list classes"}
               onpointerdown={(e) => e.stopPropagation()}
               onclick={(e) => {
+                if (r.conflict) return showConflict(e, data.qualifiedName, r);
                 e.stopPropagation();
                 openLayers(layerName(r));
               }}
@@ -95,13 +107,23 @@
                 e.preventDefault();
                 e.stopPropagation();
                 openLayerClasses(layerName(r));
-              }}>{ruleBadgeLabel(r)}</button
+              }}>{ruleBadgeLabel(r)}{#if originMark(r)}<span class="origin-mark">{originMark(r)}</span>{/if}</button
+            >
+          {:else if r.conflict}
+            <button
+              type="button"
+              class="rule-badge conflict"
+              style="background:{badgeColor(r)}"
+              title={ruleTooltip(r)}
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => showConflict(e, data.qualifiedName, r)}
+              >{ruleBadgeLabel(r)}{#if originMark(r)}<span class="origin-mark">{originMark(r)}</span>{/if}</button
             >
           {:else}
             <span
               class="rule-badge"
-              style="background:{rulePresentation(r.name).color}"
-              title={ruleTooltip(r)}>{ruleBadgeLabel(r)}</span
+              style="background:{badgeColor(r)}"
+              title={ruleTooltip(r)}>{ruleBadgeLabel(r)}{#if originMark(r)}<span class="origin-mark">{originMark(r)}</span>{/if}</span
             >
           {/if}
         {/each}
@@ -137,11 +159,19 @@
           ><span class="paren">(</span><span class="paren">)</span>{#if o.returnType}<span
               class="type"
             > : {o.returnType}</span
-          >{/if}{#each o.rules as r, ri (ri + "|" + r.name)}<span
+          >{/if}{#each o.rules as r, ri (ri + "|" + r.name)}{#if r.conflict}<button
+              type="button"
+              class="rule-badge inline conflict"
+              style="background:{badgeColor(r)}"
+              title={ruleTooltip(r)}
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => showConflict(e, `${data.qualifiedName}.${o.name}`, r)}
+              >{rulePresentation(r.name).label}{#if originMark(r)}<span class="origin-mark">{originMark(r)}</span>{/if}</button
+            >{:else}<span
               class="rule-badge inline"
-              style="background:{rulePresentation(r.name).color}"
-              title={ruleTooltip(r)}>{rulePresentation(r.name).label}</span
-            >{/each}
+              style="background:{badgeColor(r)}"
+              title={ruleTooltip(r)}>{rulePresentation(r.name).label}{#if originMark(r)}<span class="origin-mark">{originMark(r)}</span>{/if}</span
+            >{/if}{/each}
         </li>
       {/each}
     </ul>
@@ -222,6 +252,22 @@
   .layer-badge:hover {
     filter: brightness(1.12);
     text-decoration: underline;
+  }
+  /* A trait declared twice with different options: red, and a click shows both. */
+  .rule-badge.conflict {
+    border: none;
+    font-family: inherit;
+    cursor: pointer;
+    outline: 1px solid #7f1d1d;
+  }
+  .rule-badge.conflict:hover {
+    filter: brightness(1.1);
+  }
+  /* ⚙ declared in .cdec/rules.yaml, ⚙+ in the code and rules.yaml. */
+  .origin-mark {
+    margin-left: 2px;
+    font-weight: 400;
+    opacity: 0.9;
   }
   .rule-badge.inline {
     margin-left: 4px;

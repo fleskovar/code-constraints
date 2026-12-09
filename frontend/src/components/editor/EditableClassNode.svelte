@@ -10,7 +10,7 @@
   } from "../../lib/state/editor.svelte";
   import type { ClassFlowNode } from "../diagram/types";
   import { kindPresentation } from "../../lib/kinds";
-  import { ruleBadgeLabel, rulePresentation, ruleTooltip } from "../../lib/rules";
+  import { badgeColor, originMark, ruleBadgeLabel, ruleTooltip } from "../../lib/rules";
 
   let { data, id, selected }: NodeProps<ClassFlowNode> = $props();
 
@@ -101,8 +101,9 @@
     {#if !compact && data.rules?.length}
       <span class="rule-badges">
         {#each data.rules as r, i (i + "|" + r.name)}
-          <span class="rule-badge" style="background:{rulePresentation(r.name).color}" title={ruleTooltip(r)}
-            >{ruleBadgeLabel(r)}</span
+          <span class="rule-badge" style="background:{badgeColor(r)}"
+            title={ruleTooltip(r).replace("click to see both", "the class diagram shows both")}
+            >{ruleBadgeLabel(r)}{#if originMark(r)}<span class="origin-mark">{originMark(r)}</span>{/if}</span
           >
         {/each}
       </span>
@@ -213,6 +214,10 @@
     border-radius: 3px;
     margin: 1px 2px 0 0;
     vertical-align: middle;
+  }
+  .origin-mark {
+    margin-left: 2px;
+    opacity: 0.9;
   }
   .pencil {
     position: absolute;

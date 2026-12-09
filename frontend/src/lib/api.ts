@@ -102,6 +102,21 @@ export interface ClassGraphRule {
   name: string;
   args: string[];
   kwargs: Record<string, string>;
+  /** Where the trait is declared: `code`, `rules.yaml#traits[i]` or
+   *  `rule:<id>`. Absent in payloads from before traits had origins. */
+  origins?: string[];
+  source?: "code" | "yaml" | "both";
+  /** Declared twice with different options: cdec will not choose. */
+  conflict?: boolean;
+}
+
+/** Two or more declarations of one trait that disagree. */
+export interface TraitConflict {
+  /** The class or method (`<class>.<method>`) that declares it. */
+  element: string;
+  tag: string;
+  declarations: { origin: string; text: string; file: string; line: number }[];
+  choices: string[];
 }
 
 export interface ClassGraphOperation {
@@ -132,6 +147,8 @@ export interface ClassGraphNode {
   attributes: ClassGraphAttribute[];
   operations: ClassGraphOperation[];
   rules: ClassGraphRule[];
+  /** The trait conflicts of the class and its methods. */
+  conflicts?: TraitConflict[];
   location: { file: string; startLine: number; endLine: number } | null;
 }
 
@@ -242,6 +259,8 @@ export interface SequenceLifeline {
   represents: string;
   column: number;
   status: DiffStatus;
+  /** The traits of the class the lifeline stands for. */
+  traits?: ClassGraphRule[];
 }
 
 export interface SequenceMessage {
@@ -470,6 +489,8 @@ export interface BehaviourFunction {
   effects: string;
   writes: boolean;
   unknown: boolean;
+  /** Its traits (code tags and rules.yaml), as the class diagram draws them. */
+  traits?: ClassGraphRule[];
 }
 
 export interface BehaviourIndex {
@@ -657,7 +678,7 @@ export interface ComponentEdge {
 export interface ComponentsView {
   doc: {
     scope: string;
-    components: { id: string; kind: string; context?: string; label?: string }[];
+    components: { id: string; kind: string; context?: string; label?: string; traits?: ClassGraphRule[] }[];
     edges: ComponentEdge[];
   };
   svg: string;
@@ -673,7 +694,15 @@ export interface ArchRelation {
   derived: boolean;
   observed?: boolean;
   hazards?: string[];
-  evidence: { container: string; esd: string; file: string; line: number; provenance: string }[];
+  evidence: {
+    container: string;
+    esd: string;
+    file: string;
+    line: number;
+    provenance: string;
+    /** The traits of the function the evidence comes from. */
+    traits?: ClassGraphRule[];
+  }[];
 }
 
 export interface ArchitectureView {

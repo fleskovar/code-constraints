@@ -14,6 +14,7 @@
   } from "../../lib/api";
   import { diffMarks, type CurrentDiagram } from "../../lib/diffMarks";
   import SvgCanvas from "./SvgCanvas.svelte";
+  import TraitChips from "../diagram/TraitChips.svelte";
 
   let {
     project,
@@ -44,6 +45,7 @@
   let edge = $state<{ from: string; to: string } | null>(null);
 
   const functions = $derived(new Set(index.functions.map((f) => f.qn)));
+  const traitsOf = $derived(new Map(index.functions.map((f) => [f.qn, f.traits ?? []])));
   const classes = $derived(new Set(index.functions.map((f) => f.owner).filter(Boolean)));
 
   async function load(s: string) {
@@ -75,6 +77,7 @@
     older ? { doc: older.doc as ComponentsView["doc"], svg: older.svg } : current,
   );
   const marks = $derived(diffMarks("components", compare?.diff, !!older));
+  const shownComponent = $derived(view?.doc.components.find((c) => c.id === component));
 
   function apply(e: Event) {
     e.preventDefault();
@@ -152,12 +155,14 @@
                 {#if functions.has(ev.function)}
                   <button class="link" onclick={() => onspine(ev.function)}>{ev.function}</button>
                 {:else}<code>{ev.function}</code>{/if}
+                <TraitChips traits={traitsOf.get(ev.function)} />
                 <span class="muted">{ev.file}:{ev.line}</span>
               </li>
             {/each}
           </ul>
         {:else if component}
           <h4><code>{component}</code></h4>
+          {#if shownComponent?.traits?.length}<p><TraitChips traits={shownComponent.traits} /></p>{/if}
           {#if classes.has(component) && onShowClasses}
             <button class="link" onclick={() => onShowClasses?.([component])}>Show on the class diagram</button>
           {/if}

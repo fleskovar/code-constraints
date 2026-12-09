@@ -1063,6 +1063,20 @@ def list_diagrams(xmi_id: str) -> DiagramListing:
     )
 
 
+def _trait_entries(project_id: str) -> list[Any]:
+    """The `traits:` entries of a project's rules.yaml as it is now. A saved
+    model keeps where each trait comes from (`traits[i]`) but not the line, so
+    the views take the line from here. None when rules.yaml is missing or
+    broken: the views then name the entry without a line."""
+    from code_constraints.core.traits import TraitsError, load_traits
+
+    try:
+        rules = _find_rules_yaml(Path(_registry.project(project_id).path))
+        return load_traits(rules.parent) if rules is not None else []
+    except (TraitsError, KeyError, OSError, ValueError, HTTPException):
+        return []
+
+
 @app.get("/api/xmi/{xmi_id}/model")
 def xmi_model(xmi_id: str, diagram: str = "class", name: str | None = None) -> dict[str, Any]:
     """JSON graph payload (nodes + edges) for an interactive canvas.
@@ -1070,6 +1084,7 @@ def xmi_model(xmi_id: str, diagram: str = "class", name: str | None = None) -> d
     Supported diagrams: class, package, activity, sequence.
     """
     proj = read_project(_xmi_path(xmi_id))
+    proj.trait_entries = _trait_entries(_registry.xmi(xmi_id).project_id)
     if diagram == "class":
         return build_class_graph(proj)
     if diagram == "package":

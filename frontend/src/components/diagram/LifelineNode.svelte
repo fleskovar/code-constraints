@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Handle, Position, type NodeProps, type Node } from "@xyflow/svelte";
   import type { LifelineNodeData } from "./sequenceTypes";
+  import TraitChips from "./TraitChips.svelte";
 
   let { data }: NodeProps<Node<LifelineNodeData, "lifeline">> = $props();
 
@@ -20,6 +21,9 @@
     <div class="name">{data.name}</div>
     {#if data.represents}
       <div class="represents">: {data.represents}</div>
+    {/if}
+    {#if data.traits?.length}
+      <div class="traits"><TraitChips traits={data.traits} /></div>
     {/if}
   </div>
   <div
@@ -61,6 +65,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   .header {
+    position: relative;
     background: #eef2ff;
     border: 1px solid #94a3b8;
     border-radius: 4px;
@@ -71,6 +76,14 @@
   .name {
     font-weight: 600;
     font-size: 12px;
+  }
+  /* Above the header: the header's height is fixed (the line starts under it). */
+  .traits {
+    position: absolute;
+    bottom: calc(100% + 2px);
+    left: 0;
+    right: 0;
+    text-align: center;
   }
   .represents {
     font-size: 10px;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { KIND_ORDER, KIND_PRESENTATION } from "../../lib/kinds";
   import { diagramState, toggleLegend } from "../../lib/state/diagram.svelte";
+  import { CONFLICT_COLOR } from "../../lib/rules";
 
   // Don't let clicks on the legend pan the canvas.
   function stop(e: Event) {
@@ -26,6 +27,21 @@
           <span class="label">{KIND_PRESENTATION[k].label}</span>
         </li>
       {/each}
+    </ul>
+    <div class="head sub"><span class="title">Traits</span></div>
+    <ul>
+      <li title="The tag is written in the code.">
+        <span class="chip">trait</span><span class="label">in the code</span>
+      </li>
+      <li title="A traits: entry or a rule in .cdec/rules.yaml gives it.">
+        <span class="chip">trait<span class="mark">⚙</span></span><span class="label">in .cdec/rules.yaml</span>
+      </li>
+      <li title="The code and .cdec/rules.yaml both declare it, the same way.">
+        <span class="chip">trait<span class="mark">⚙+</span></span><span class="label">in both</span>
+      </li>
+      <li title="Declared twice with different options. Click the badge to see both; cdec will not choose.">
+        <span class="chip" style="background:{CONFLICT_COLOR}">trait</span><span class="label">conflict — click it</span>
+      </li>
     </ul>
   {:else}
     <button
@@ -96,6 +112,20 @@
     height: 0.8rem;
     border-radius: 3px;
     flex-shrink: 0;
+  }
+  .head.sub {
+    border-top: 1px solid var(--border, #e5e7eb);
+  }
+  .chip {
+    background: #475569;
+    color: #fff;
+    font-size: 9px;
+    padding: 0 4px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
+  .mark {
+    margin-left: 2px;
   }
   .pill {
     background: transparent;

@@ -17,6 +17,7 @@
   } from "../../lib/api";
   import { diffMarks, type CurrentDiagram } from "../../lib/diffMarks";
   import SvgCanvas from "./SvgCanvas.svelte";
+  import TraitChips from "../diagram/TraitChips.svelte";
 
   let {
     project,
@@ -174,6 +175,7 @@
                     {#if functions.has(ev.esd)}
                       <button class="link" onclick={() => onspine(ev.esd)}>{ev.esd}</button>
                     {:else}<code>{ev.esd}</code>{/if}
+                    <TraitChips traits={ev.traits} />
                     <span class="muted">{ev.file}:{ev.line}</span>
                     {#if ev.provenance === "observed"}<span class="obs">observed</span>{/if}
                   </li>

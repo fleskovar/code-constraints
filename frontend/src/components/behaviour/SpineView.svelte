@@ -15,6 +15,7 @@
   } from "../../lib/api";
   import { diffMarks, type CurrentDiagram } from "../../lib/diffMarks";
   import EsdCanvas from "./EsdCanvas.svelte";
+  import TraitChips from "../diagram/TraitChips.svelte";
 
   let {
     project,
@@ -140,7 +141,8 @@
             <button class="fn" class:active={s.qn === fn} onclick={() => open(s.qn)}
               title={`${s.qn}${s.allow.length ? "\nallow: " + s.allow.join(", ") : ""}${s.forbid.length ? "\nforbid: " + s.forbid.join(", ") : ""}${s.lock ? "\n" + LOCK[s.lock] : ""}`}>
               <span class="name">{s.name || short(s.qn, s.owner)}
-                {#if s.lock}<span class="lock {s.lock}">{s.lock === "changed" ? "⚠ locked" : "locked"}</span>{/if}</span>
+                {#if s.lock}<span class="lock {s.lock}">{s.lock === "changed" ? "⚠ locked" : "locked"}</span>{/if}
+                <TraitChips traits={index.functions.find((f) => f.qn === s.qn)?.traits} /></span>
               <span class="eff">{s.name ? s.qn : s.owner}</span>
             </button>
           {/each}
@@ -156,7 +158,7 @@
               onclick={() => open(f.qn)}
               title={`${f.qn}\n${f.effects}`}
             >
-              <span class="name">{short(f.qn, f.owner)}</span>
+              <span class="name">{short(f.qn, f.owner)} <TraitChips traits={f.traits} /></span>
               <span class="eff" class:unknown={f.unknown}>{f.effects}</span>
             </button>
           {/each}

@@ -860,3 +860,17 @@ def test_editor_json_keeps_origins() -> None:
     project = _project_with(RuleAnnotation("immutable", origins=("rules.yaml#traits[0]",)))
     (rule,) = next(project_from_json(project_to_json(project)).iter_classes()).rules
     assert rule.origins == ("rules.yaml#traits[0]",)
+
+
+def test_class_diagram_from_xmi_names_the_yaml_line(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from code_constraints.web.app import app
+
+    write(tmp_path, CONFLICTING)
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    pid = client.post("/api/projects", json={"path": str(tmp_path), "lang": "python"}).json()["id"]
+    xmi = client.post(f"/api/projects/{pid}/parse", json={}).json()["id"]
+    graph = client.get(f"/api/xmi/{xmi}/model", params={"diagram": "class"}).json()
+    (conflict,) = _node(graph, "A")["conflicts"]
+    assert [(d["file"], d["line"]) for d in conflict["declarations"]] == [("app/a.py", 4), (".cdec/rules.yaml", 3)]

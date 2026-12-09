@@ -38,6 +38,7 @@
   import LayerDependenciesModal from "./panel/LayerDependenciesModal.svelte";
   import LayerClassesModal from "./panel/LayerClassesModal.svelte";
   import EdgeFocusModal from "./diagram/EdgeFocusModal.svelte";
+  import TraitConflictModal from "./diagram/TraitConflictModal.svelte";
   import DiagramToolbar from "./DiagramToolbar.svelte";
   import ToolbarMenu from "./ToolbarMenu.svelte";
   import Modal from "./editor/Modal.svelte";
@@ -372,6 +373,7 @@
 <LayerDependenciesModal projectId={xmi.project_id} />
 <LayerClassesModal {xmi} />
 <EdgeFocusModal />
+<TraitConflictModal />
 <Modal
   open={recordForm !== null}
   title={recordKind === "goal" ? "Set the edited diagram as the goal" : "Set this diagram as the reference"}

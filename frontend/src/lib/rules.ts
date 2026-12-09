@@ -99,10 +99,41 @@ export function ruleParams(rule: ClassGraphRule): string {
   return parts.length ? `(${parts.join(", ")})` : "";
 }
 
-/** Full tooltip text for a rule badge: name, params, and the summary line. */
+/** The colour of a badge whose trait is declared twice with different options. */
+export const CONFLICT_COLOR = "#dc2626";
+
+/** A badge's background: the trait's colour, or the conflict colour. */
+export function badgeColor(rule: ClassGraphRule): string {
+  return rule.conflict ? CONFLICT_COLOR : rulePresentation(rule.name).color;
+}
+
+/** The mark after a badge: `⚙` when rules.yaml declares the trait, `⚙+`
+ *  when the code and rules.yaml both do, nothing for the code alone. */
+export function originMark(rule: ClassGraphRule): string {
+  if (rule.source === "yaml") return "⚙";
+  if (rule.source === "both") return "⚙+";
+  return "";
+}
+
+/** One line per place that declares the trait. */
+export function originLines(rule: ClassGraphRule): string[] {
+  const origins = rule.origins?.length ? rule.origins : ["code"];
+  return origins.map((o) => {
+    if (o === "code") return "declared in the code";
+    if (o.startsWith("rule:")) return `declared by rule '${o.slice("rule:".length)}'`;
+    return `declared in .cdec/rules.yaml (${o.replace(/^rules\.yaml#/, "")})`;
+  });
+}
+
+/** Full tooltip text for a rule badge: name, params, the summary line, where
+ *  it is declared, and whether it is in conflict. */
 export function ruleTooltip(rule: ClassGraphRule): string {
   const p = rulePresentation(rule.name);
   const params = ruleParams(rule);
   const head = `@${rule.name}${params}`;
-  return p.summary ? `${head} — ${p.summary}` : head;
+  const lines = [p.summary ? `${head} — ${p.summary}` : head, ...originLines(rule)];
+  if (rule.conflict) {
+    lines.push("In conflict with another declaration — click to see both. cdec will not choose.");
+  }
+  return lines.join("\n");
 }
