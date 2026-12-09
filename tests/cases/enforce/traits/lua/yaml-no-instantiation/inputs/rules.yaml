@@ -1,0 +1,4 @@
+language: lua
+traits:
+  - methods: ["*CheckoutService.quick_receipt"]
+    no-instantiation: true

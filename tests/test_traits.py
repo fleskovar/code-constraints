@@ -527,3 +527,41 @@ def test_yaml_trait_on_free_function(tmp_path: Path) -> None:
         },
     )
     assert [(r, d) for r, d, _ in enforce_rows(tmp_path, "python")] == [("no-instantiation", "build->B")]
+
+
+# ---------------------------------------------------------------- Task 6
+
+JL = "module Orders\n\nusing CdecRules\n\n"
+LUA_MODELS = 'local Receipt = {}\nReceipt.__index = Receipt\n\nfunction Receipt.new(total)\n  local self = setmetatable({}, Receipt)\n  self.total = total\n  return self\nend\n\nreturn { Receipt = Receipt }\n'
+
+SAME.update({
+    ("julia", "immutable"): (
+        {"orders/receipt.jl": JL + "{TAG}mutable struct Receipt\n    total::Float64\nend\n\nfunction apply_discount(r::Receipt, pct::Float64)\n    r.total = r.total * (1 - pct)\nend\n\nend\n"},
+        "@immutable ", '  - classes: ["*Receipt"]\n    immutable: true\n'),
+    ("julia", "no-instantiation-method"): (
+        {"orders/service.jl": JL + "struct Receipt\n    total::Float64\nend\n\nstruct CheckoutService\n    seq::Int\nend\n\n{TAG}function quick_receipt(c::CheckoutService, total::Float64)::Receipt\n    return Receipt(total)\nend\n\nend\n"},
+        "@no_instantiation ", '  - methods: ["*CheckoutService.quick_receipt"]\n    no-instantiation: true\n'),
+    ("lua", "immutable"): (
+        {"orders/receipt.lua": "{TAG}local Receipt = {}\nReceipt.__index = Receipt\n\nfunction Receipt.new(total)\n  local self = setmetatable({}, Receipt)\n  self.total = total\n  return self\nend\n\nfunction Receipt:apply_discount(pct)\n  self.total = self.total * (1 - pct)\nend\n\nreturn Receipt\n"},
+        "---@cdec immutable\n", '  - classes: ["*Receipt"]\n    immutable: true\n'),
+    ("lua", "no-instantiation-method"): (
+        {"orders/models.lua": LUA_MODELS,
+         "orders/service.lua": 'local models = require("orders.models")\nlocal Receipt = models.Receipt\n\nlocal CheckoutService = {}\nCheckoutService.__index = CheckoutService\n\n{TAG}function CheckoutService:quick_receipt(total)\n  return Receipt.new(total)\nend\n\nreturn CheckoutService\n'},
+        "---@cdec no_instantiation\n", '  - methods: ["*CheckoutService.quick_receipt"]\n    no-instantiation: true\n'),
+    ("odin", "immutable"): (
+        {"orders/receipt.odin": "package orders\n\n{TAG}Receipt :: struct {\n\ttotal: f64,\n}\n\napply_discount :: proc(r: ^Receipt, pct: f64) {\n\tr.total = r.total * (1 - pct)\n}\n"},
+        "//@cdec immutable\n", '  - classes: ["*Receipt"]\n    immutable: true\n'),
+    ("odin", "no-instantiation-method"): (
+        {"orders/service.odin": "package orders\n\nReceipt :: struct {\n\ttotal: f64,\n}\n\nCheckoutService :: struct {\n\tseq: int,\n}\n\n{TAG}quick_receipt :: proc(c: ^CheckoutService, total: f64) -> Receipt {\n\treturn Receipt{total}\n}\n"},
+        "//@cdec no_instantiation\n", '  - methods: ["*CheckoutService.quick_receipt"]\n    no-instantiation: true\n'),
+    ("odin", "no-instantiation-free"): (
+        {"orders/service.odin": "package orders\n\nReceipt :: struct {\n\ttotal: f64,\n}\n\n{TAG}build :: proc(total: f64) -> Receipt {\n\treturn Receipt{total}\n}\n"},
+        "//@cdec no_instantiation\n", '  - methods: ["*.build"]\n    no-instantiation: true\n'),
+})
+
+
+@pytest.mark.parametrize("lang, trait", [k for k in SAME if k[0] in ("julia", "lua", "odin")])
+def test_yaml_trait_gives_same_findings_in_tree_sitter_languages(tmp_path: Path, lang: str, trait: str) -> None:
+    from_code, from_yaml = same_pair(tmp_path, lang, trait)
+    assert from_code, "the case must produce a finding"
+    assert from_yaml == from_code

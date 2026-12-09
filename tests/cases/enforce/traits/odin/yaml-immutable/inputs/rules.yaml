@@ -1,0 +1,4 @@
+language: odin
+traits:
+  - classes: ["*Receipt"]
+    immutable: true

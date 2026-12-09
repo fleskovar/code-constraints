@@ -1,0 +1,4 @@
+language: julia
+traits:
+  - classes: ["*Receipt"]
+    immutable: true

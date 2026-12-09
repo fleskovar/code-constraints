@@ -589,3 +589,21 @@ class TraitIndex:
                 for tag in entry.tags:
                     _give(out, tag, entry.origin, self._language)
         return out
+
+
+def function_lookup(project: Project):  # -> Callable[[str, str], dict[str, RuleAnnotation]]
+    """For the checks that resolve a function's owner themselves: given the
+    owner's qualified name and the function's name, the traits from
+    rules.yaml that the function has. A method of a model class takes them
+    from the model (so the conflict views hold); a free function, which the
+    model does not carry, from the index."""
+    index = TraitIndex.of(project)
+    classes = {c.qualified_name: c for c in project.iter_classes()}
+
+    def lookup(owner_qn: str, name: str) -> dict[str, RuleAnnotation]:
+        cls = classes.get(owner_qn)
+        if cls is not None and any(o.name == name for o in cls.operations):
+            return member_rules(cls, name)
+        return {r.name: r for r in index.for_function(f"{owner_qn}.{name}")}
+
+    return lookup

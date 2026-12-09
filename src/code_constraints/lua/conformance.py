@@ -22,12 +22,14 @@ heuristic — closer to the Python analyzer than to the C# one:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import tree_sitter_lua
 from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.annotations import literal_set
 from code_constraints.core.model import Project, RuleAnnotation
+from code_constraints.core.traits import function_lookup
 from code_constraints.enforce.model import Finding
 from code_constraints.lua.parser import (
     _dot_parts,
@@ -52,6 +54,7 @@ _CONSTRUCTOR_NAMES = frozenset({"new", "create", "init", "_init", "_new"})
 def analyze(root: Path, project: Project) -> list[Finding]:
     project_classes = {cls.name for cls in project.iter_classes()}
     factory_index = _factory_index(project)
+    extra = function_lookup(project)
     class_rules = {
         cls.qualified_name: {r.name: r for r in cls.rules}
         for cls in project.iter_classes()
@@ -73,7 +76,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
                 continue
             _analyze_function(
                 stmt, source, package_qn, rel, class_rules,
-                project_classes, factory_index, findings,
+                project_classes, factory_index, findings, extra=extra,
             )
     return findings
 
@@ -87,6 +90,8 @@ def _analyze_function(
     project_classes: set[str],
     factory_index: dict[str, set[str]],
     out: list[Finding],
+    *,
+    extra: Any = None,
 ) -> None:
     target = next(
         (
@@ -114,6 +119,8 @@ def _analyze_function(
     )
 
     func_rules = {r.name: r for r in extract_rules(node, source)}
+    if extra is not None:
+        func_rules.update(extra(owner_qn, name))
     owner_rules = class_rules.get(owner_qn, {})
     file = rel.as_posix()
 

@@ -22,12 +22,14 @@ caller.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import tree_sitter_odin
 from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.annotations import literal_set
 from code_constraints.core.model import Project, RuleAnnotation
+from code_constraints.core.traits import function_lookup
 from code_constraints.core.receivers import resolve_owner
 from code_constraints.enforce.model import Finding
 from code_constraints.odin.parser import (
@@ -54,6 +56,7 @@ _ALLOCATORS = frozenset({"new", "make", "new_clone"})
 def analyze(root: Path, project: Project) -> list[Finding]:
     project_classes = {cls.name for cls in project.iter_classes()}
     factory_index = _factory_index(project)
+    extra = function_lookup(project)
     class_rules = {
         cls.qualified_name: {r.name: r for r in cls.rules}
         for cls in project.iter_classes()
@@ -91,7 +94,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
                 continue
             _analyze_procedure(
                 child, source, package_qn, rel.as_posix(), struct_index,
-                class_rules, project_classes, factory_index, findings,
+                class_rules, project_classes, factory_index, findings, extra=extra,
             )
     return findings
 
@@ -106,6 +109,8 @@ def _analyze_procedure(
     project_classes: set[str],
     factory_index: dict[str, set[str]],
     out: list[Finding],
+    *,
+    extra: Any = None,
 ) -> None:
     name_node = next((c for c in decl.children if c.type == "identifier"), None)
     proc_node = next((c for c in decl.children if c.type == "procedure"), None)
@@ -128,6 +133,8 @@ def _analyze_procedure(
         receiver = params[0].name if params else ""
 
     proc_rules = {r.name: r for r in extract_rules(decl, source)}
+    if extra is not None:
+        proc_rules.update(extra(owner_qn, name))
     owner_rules = class_rules.get(owner_qn, {})
 
     noinst = proc_rules.get(CTOR_RULE, owner_rules.get(CTOR_RULE))

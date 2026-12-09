@@ -1,0 +1,4 @@
+language: lua
+traits:
+  - classes: ["*Receipt"]
+    immutable: true
