@@ -57,7 +57,7 @@ on a codebase. Everything lives in one committed file, `.cdec/rules.yaml`: the \
 settings, the rules enforced, the exceptions granted, and the digests of frozen \
 implementations.
 
-`cdec_check` is the whole gate. Four kinds of rule run inside it, and each one
+`cdec_check` is the whole gate. Five kinds of finding run inside it, and each one
 carries its own key prefix so you can tell them apart:
 
   * V- configured architectural rules — drift, dependencies, naming, shape
@@ -68,6 +68,9 @@ carries its own key prefix so you can tell them apart:
   * L- `implementation-locks` ........ did an @locked body CHANGE at all
   * R- `reference-architecture` ...... any structural deviation from
                                        .cdec/reference.xmi
+  * T- trait conflicts ............... the code and the `traits:` of rules.yaml
+                                       declare one tag with different options;
+                                       never exceptable
 
 Typical flows:
 

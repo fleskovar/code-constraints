@@ -31,12 +31,15 @@ import copy
 import json
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
 from code_constraints.core.model import DiffStatus, Project, RuleAnnotation
 from code_constraints.core.rules import RULE_CATALOG, RuleSpec
+
+if TYPE_CHECKING:
+    from code_constraints.lint.rules.base import Violation
 
 RULES_FILENAME = "rules.yaml"
 CODE = "code"
@@ -486,4 +489,58 @@ def _resolved(rules: list[RuleAnnotation], keep_code: bool) -> list[RuleAnnotati
             if not keep_code and code_only:
                 continue
         out.append(rule)
+    return out
+
+
+# ---------------------------------------------------------------- reporting
+
+CONFLICT_RULE = "trait-conflict"
+CHOICES = (
+    "Change the tag in the code",
+    "change the entry in .cdec/rules.yaml",
+    "or delete one of them",
+)
+
+
+def describe(decl: Declaration) -> str:
+    """Where one declaration is, and what it says."""
+    if decl.origin == CODE:
+        return f"in code ({decl.file}:{decl.line}) {decl.text}"
+    if decl.origin.startswith("rule:"):
+        return f"in rule '{decl.origin.removeprefix('rule:')}' {decl.text}"
+    index = decl.origin.removeprefix("rules.yaml#")
+    return f"in {decl.file}:{decl.line} ({index}) {decl.text}"
+
+
+def conflict_message(conflict: Conflict) -> str:
+    parts = [describe(d) for d in conflict.declarations]
+    listed = ", ".join(parts[:-1]) + f" and {parts[-1]}" if len(parts) > 1 else parts[0]
+    return (
+        f"'{conflict.qualified_name}' declares trait '{conflict.tag}' {len(parts)} times "
+        f"with different options: {listed}. cdec will not choose. "
+        f"{', '.join(CHOICES)}."
+    )
+
+
+def conflict_violations(project: Project, config_dir: Path | None) -> list[Violation]:
+    """One error per conflict. It cannot be accepted as an exception: the
+    diagrams would show two truths."""
+    from code_constraints.core.model import SourceLocation
+    from code_constraints.lint.rules.base import Severity, Violation
+
+    out: list[Violation] = []
+    for conflict in conflicts(project, load_traits(config_dir) if config_dir else None):
+        code = next((d for d in conflict.declarations if d.origin == CODE), conflict.declarations[0])
+        out.append(
+            Violation(
+                rule_id=CONFLICT_RULE,
+                severity=Severity.ERROR,
+                qualified_name=conflict.qualified_name,
+                message=conflict_message(conflict),
+                location=SourceLocation(code.file, code.line, code.line) if code.file else None,
+                signature=conflict.tag,
+                key_engine="traits",
+                waivable=False,
+            )
+        )
     return out

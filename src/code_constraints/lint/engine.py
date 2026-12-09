@@ -74,6 +74,11 @@ def run_checks(
             raw.extend(rule.check(ctx) or ())
         except RuleSkipped as exc:
             skipped.append((rule.rule_id, str(exc)))
+    # A trait declared twice with different options fails every run, whatever
+    # rules are configured (`core.traits`).
+    from code_constraints.core.traits import conflict_violations
+
+    raw.extend(conflict_violations(project, ctx.config_dir))
     if baseline is not None:
         kept, suppressed = baseline.filter(raw)
     else:

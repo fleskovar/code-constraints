@@ -58,7 +58,12 @@ class Report:
         for rule_id in sorted(by_rule):
             group = by_rule[rule_id]
             lines.append(f"[{rule_id}] ({group[0].severity.value})")
-            if not group[0].waivable:
+            if not group[0].waivable and group[0].key_engine == "traits":
+                lines.append(
+                    "  NOT EXCEPTABLE: the code and .cdec/rules.yaml disagree; "
+                    "fix one of them. cdec does not choose."
+                )
+            elif not group[0].waivable:
                 what = "effects" if group[0].key_engine == "effects" else "locks"
                 if group[0].key_rule == "spine-lock":
                     what = "spines"

@@ -13,6 +13,7 @@ import pytest
 
 from code_constraints.core.model import RuleAnnotation
 from code_constraints.core.rules import by_id
+from code_constraints.lint.rules.base import Severity
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -379,3 +380,70 @@ def test_frozen_rules_quiet_when_trait_moves_to_yaml(tmp_path: Path) -> None:  #
         has_diff=True, baseline_project=old,
     )
     assert removed.violations  # the check itself still works
+
+
+# ---------------------------------------------------------------- Task 4
+
+CHOICES = "Change the tag in the code, change the entry in .cdec/rules.yaml, or delete one of them."
+
+
+def run_all(root: Path, rules: list[dict] | None = None, baseline=None):
+    from code_constraints.lint.config import build_rule
+    from code_constraints.lint.engine import SourceContext, run_checks
+
+    return run_checks(
+        parsed(root),
+        [build_rule(r) for r in rules or []],
+        has_diff=False,
+        baseline=baseline,
+        source_context=SourceContext(source=root, language="python", config_dir=root / ".cdec"),
+    )
+
+
+def test_conflict_is_a_t_violation(tmp_path: Path) -> None:
+    write(tmp_path, CONFLICTING)
+    report = run_all(tmp_path)
+    (v,) = report.violations
+    assert v.key().startswith("T-") and v.rule_id == "trait-conflict" and not v.waivable
+    assert v.signature == "stateless" and v.qualified_name == "app.A"
+    assert "in code (app/a.py:4) @stateless(mode='strict')" in v.message
+    assert "in .cdec/rules.yaml:3 (traits[0]) stateless: {mode: init}" in v.message
+    assert CHOICES in v.message
+    assert report.has_failures(Severity.ERROR)
+
+
+def test_conflict_cannot_be_waived(tmp_path: Path) -> None:
+    from code_constraints.lint.baseline import Baseline
+    from code_constraints.waivers.store import Waiver, WaiverStore
+
+    write(tmp_path, CONFLICTING)
+    v = run_all(tmp_path).violations[0]
+    key = v.key()
+    store = WaiverStore()
+    store.add(Waiver("traits", v.rule_id, v.qualified_name, v.signature or "", reason="accepted"))
+    assert store.has(key)  # what an exception in rules.yaml would record
+    report = run_all(tmp_path, baseline=Baseline(store=store))
+    assert [v.key() for v in report.violations] == [key] and report.has_failures(Severity.ERROR)
+
+
+def test_no_conflict_no_violation(tmp_path: Path) -> None:
+    write(tmp_path, {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    sealed: true\n'})
+    assert run_all(tmp_path).violations == []
+
+
+def test_cli_check_reports_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from typer.testing import CliRunner
+
+    from code_constraints.cli.__main__ import app
+
+    write(tmp_path, {
+        "src/app/a.py": CONFLICTING["app/a.py"],
+        ".cdec/rules.yaml": "language: python\nsource: src\nrules: []\ntraits:\n  - classes: [\"app.A\"]\n    stateless: {mode: init}\n",
+    })
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, ["check", "--format", "json"])
+    assert result.exit_code == 1, result.output
+    (issue,) = json.loads(result.output)["violations"]
+    assert issue["key"].startswith("T-") and issue["rule_id"] == "trait-conflict"
