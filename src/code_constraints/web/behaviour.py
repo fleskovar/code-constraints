@@ -74,6 +74,21 @@ def _stamp(source: Path, language: str) -> tuple[Any, ...]:
     return (str(source), language, n, newest)
 
 
+def _config_stamp(cfg: Path | None) -> tuple[Any, ...]:
+    """The modification times of the rules files: a `traits:` entry edited in
+    rules.yaml changes what the model carries, so the page must build again."""
+    if cfg is None:
+        return ()
+    files = [cfg / "rules.yaml", *sorted((cfg / "rules").glob("*.yaml"))]
+    out: list[Any] = []
+    for f in files:
+        try:
+            out.append((f.name, f.stat().st_mtime))
+        except OSError:
+            out.append((f.name, None))
+    return tuple(out)
+
+
 def _model(project_id: str) -> tuple[Any, Path, str, Path | None]:
     from code_constraints.effects import (
         EFFECT_LANGUAGES,
@@ -88,7 +103,7 @@ def _model(project_id: str) -> tuple[Any, Path, str, Path | None]:
             status_code=409,
             detail=f"behaviour views support {', '.join(EFFECT_LANGUAGES)}; "
                    f"this project is {language}")
-    stamp = _stamp(source, language) + (str(cfg),)
+    stamp = _stamp(source, language) + (str(cfg),) + _config_stamp(cfg)
     with _lock:
         hit = _models.get(project_id)
         if hit is not None and hit[0] == stamp:

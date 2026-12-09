@@ -929,3 +929,32 @@ def test_scaffold_traits_example_loads_when_uncommented(tmp_path: Path) -> None:
     write(tmp_path, {".cdec/rules.yaml": "traits:" + "\n".join(
         line[1:] if line.startswith("#") else line for line in block.splitlines())})
     assert [e.selector for e in load_traits(tmp_path / ".cdec")] == ["classes", "methods"]
+
+
+# ---------------------------------------------------------------- final review
+
+
+def test_behaviour_page_sees_an_edited_traits_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from fastapi.testclient import TestClient
+
+    from code_constraints.web.app import app
+
+    monkeypatch.setenv("CDEC_BEHAVIOUR_CACHE", "0")
+    rules = 'language: python\nrules: []\ntraits:\n  - methods: ["app.A.run"]\n    {trait}: true\n'
+    write(tmp_path, {"app/a.py": "class A:\n    def run(self) -> int:\n        return 1\n",
+                     ".cdec/rules.yaml": rules.format(trait="pure")})
+    client = TestClient(app)
+    pid = client.post("/api/projects", json={"path": str(tmp_path), "lang": "python"}).json()["id"]
+
+    def run_traits() -> list[str]:
+        fns = client.get(f"/api/projects/{pid}/behaviour").json()["functions"]
+        return [t["name"] for f in fns if f["qn"] == "app.A.run" for t in f["traits"]]
+
+    assert run_traits() == ["pure"]
+    path = tmp_path / ".cdec" / "rules.yaml"
+    path.write_text(rules.format(trait="locked"), encoding="utf-8")
+    later = path.stat().st_mtime + 5
+    os.utime(path, (later, later))
+    assert run_traits() == ["locked"]
