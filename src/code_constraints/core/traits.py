@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
-from code_constraints.core.model import DiffStatus, Project, RuleAnnotation
+from code_constraints.core.model import Class, DiffStatus, Project, RuleAnnotation
 from code_constraints.core.rules import RULE_CATALOG, RuleSpec
 
 if TYPE_CHECKING:
@@ -229,11 +229,15 @@ def render(value: Any) -> str:
 # ---------------------------------------------------------------- the overlay
 
 
-def overlay_source(project: Project, source: Path, language: str) -> Project:
-    """Add the traits of the `rules.yaml` that governs `source` to `project`."""
+def overlay_source(
+    project: Project, source: Path, language: str, config_dir: Path | None = None
+) -> Project:
+    """Add the traits of `config_dir`'s `rules.yaml` to `project`; without one,
+    of the `.cdec/` folder that governs `source`."""
     from code_constraints.lint.config import find_config_dir
 
-    return apply_traits(project, load_traits(find_config_dir(Path(source))), language)
+    cfg = config_dir if config_dir is not None else find_config_dir(Path(source))
+    return apply_traits(project, load_traits(cfg), language)
 
 
 def apply_traits(project: Project, entries: list[TraitEntry], language: str) -> Project:
@@ -243,8 +247,7 @@ def apply_traits(project: Project, entries: list[TraitEntry], language: str) -> 
     it, and the element is in conflict. Returns `project`, changed in place."""
     from code_constraints.lint.rules.base import match_any_glob
 
-    if not entries:
-        return project
+    project.trait_entries = list(entries)
     for entry in entries:
         for cls in project.iter_classes():
             if cls.status == DiffStatus.REMOVED:
@@ -544,3 +547,45 @@ def conflict_violations(project: Project, config_dir: Path | None) -> list[Viola
             )
         )
     return out
+
+
+# ---------------------------------------------------------------- for the checks
+
+
+def yaml_rules(rules: list[RuleAnnotation]) -> dict[str, RuleAnnotation]:
+    """The tags of a model element that the code does not declare, by tag id.
+    A check that reads tags from the source merges these over its own: the
+    trait from `rules.yaml` is checked as if the tag were written there."""
+    return {r.name: r for r in rules if not is_code(r)}
+
+
+def member_rules(cls: Class | None, name: str) -> dict[str, RuleAnnotation]:
+    """`yaml_rules` of the method `name` of a model class."""
+    if cls is None:
+        return {}
+    op = next((o for o in cls.operations if o.name == name), None)
+    return yaml_rules(op.rules) if op is not None else {}
+
+
+class TraitIndex:
+    """The `methods` traits of a project, for the free functions that the
+    model does not carry. Loaded once per check."""
+
+    def __init__(self, entries: list[TraitEntry], language: str) -> None:
+        self._entries = [e for e in entries if e.selector == "methods"]
+        self._language = language
+
+    @classmethod
+    def of(cls, project: Project) -> TraitIndex:
+        """The index of the traits that were applied to `project`."""
+        return cls(list(project.trait_entries), project.source_language)
+
+    def for_function(self, qn: str) -> list[RuleAnnotation]:
+        from code_constraints.lint.rules.base import match_any_glob
+
+        out: list[RuleAnnotation] = []
+        for entry in self._entries:
+            if _selected(qn, entry, match_any_glob):
+                for tag in entry.tags:
+                    _give(out, tag, entry.origin, self._language)
+        return out

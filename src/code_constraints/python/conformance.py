@@ -20,11 +20,12 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from code_constraints.core.model import Project, RuleAnnotation
+from code_constraints.core.model import Class, Project, RuleAnnotation
 from code_constraints.enforce.model import Finding
 from code_constraints.python.rules_extract import ImportMap, build_import_map, extract_rules
 
 if TYPE_CHECKING:
+    from code_constraints.core.traits import TraitIndex
     from code_constraints.enforce.stateless import StatelessSpec
 
 CTOR_RULE = "no-instantiation"
@@ -33,9 +34,15 @@ IMMUTABLE_RULE = "immutable"
 
 
 def analyze(root: Path, project: Project) -> list[Finding]:
+    from code_constraints.core.traits import TraitIndex
+
     qn_by_name = {cls.name: cls.qualified_name for cls in project.iter_classes()}
     project_classes = set(qn_by_name)
     factory_index = _factory_index(project)
+    # Traits from rules.yaml: the model's classes carry them; free functions
+    # are not in the model, so they come from the index.
+    classes = {cls.qualified_name: cls for cls in project.iter_classes()}
+    index = TraitIndex.of(project)
 
     findings: list[Finding] = []
     for py_file in sorted(root.rglob("*.py")):
@@ -47,7 +54,8 @@ def analyze(root: Path, project: Project) -> list[Finding]:
         rel = py_file.relative_to(root).as_posix()
         im = build_import_map(tree)
         _analyze_module(
-            tree, rel, im, qn_by_name, project_classes, factory_index, findings
+            tree, rel, im, qn_by_name, project_classes, factory_index, findings,
+            classes=classes, index=index,
         )
     return findings
 
@@ -60,14 +68,22 @@ def _analyze_module(
     project_classes: set[str],
     factory_index: dict[str, set[str]],
     out: list[Finding],
+    *,
+    classes: dict[str, Class] | None = None,
+    index: TraitIndex | None = None,
 ) -> None:
+    module = _module_qn(file)
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             _analyze_class(
-                node, file, im, qn_by_name, project_classes, factory_index, out
+                node, file, im, qn_by_name, project_classes, factory_index, out,
+                classes=classes or {},
             )
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             frules = _rule_map(node.decorator_list, im)
+            if index is not None:
+                fqn = f"{module}.{node.name}" if module else node.name
+                frules.update({r.name: r for r in index.for_function(fqn)})
             _analyze_function(
                 node,
                 file=file,
@@ -89,9 +105,16 @@ def _analyze_class(
     project_classes: set[str],
     factory_index: dict[str, set[str]],
     out: list[Finding],
+    *,
+    classes: dict[str, Class] | None = None,
 ) -> None:
+    from code_constraints.core.traits import member_rules, yaml_rules
+
     crules = _rule_map(cls.decorator_list, im)
     class_qn = qn_by_name.get(cls.name, cls.name)
+    model_cls = (classes or {}).get(class_qn)
+    if model_cls is not None:
+        crules.update(yaml_rules(model_cls.rules))
     class_noinst = _allow_set(crules[CTOR_RULE]) if CTOR_RULE in crules else None
     is_immutable = IMMUTABLE_RULE in crules
 
@@ -99,6 +122,7 @@ def _analyze_class(
         if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         frules = _rule_map(member.decorator_list, im)
+        frules.update(member_rules(model_cls, member.name))
         noinst_allow: set[str] | None
         if CTOR_RULE in frules:
             noinst_allow = _allow_set(frules[CTOR_RULE])
@@ -190,6 +214,15 @@ def _factory_index(project: Project) -> dict[str, set[str]]:
             for created in _str_list(rule.kwargs.get("creates", "")):
                 idx.setdefault(created, set()).add(cls.name)
     return idx
+
+
+def _module_qn(file: str) -> str:
+    """The dotted module of a file, as the effects engine names it:
+    `app/svc.py` -> `app.svc`, `app/__init__.py` -> `app`."""
+    parts = file.removesuffix(".py").split("/")
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
 
 
 def _rule_map(decorator_list: list[ast.expr], im: ImportMap) -> dict[str, RuleAnnotation]:

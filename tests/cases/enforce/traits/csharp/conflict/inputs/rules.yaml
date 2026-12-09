@@ -1,0 +1,4 @@
+language: csharp
+traits:
+  - classes: ["Pricing.Pricer"]
+    stateless: {mode: strict}

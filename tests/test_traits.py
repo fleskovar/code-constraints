@@ -447,3 +447,83 @@ def test_cli_check_reports_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert result.exit_code == 1, result.output
     (issue,) = json.loads(result.output)["violations"]
     assert issue["key"].startswith("T-") and issue["rule_id"] == "trait-conflict"
+
+
+# ---------------------------------------------------------------- Task 5
+
+PY_IMPORT = "from cdec_rules import factory, immutable, no_instantiation, stateless\n\n"
+
+#: (language, trait) -> (files with {TAG} where the tag goes, the tag in code, the traits entry)
+SAME = {
+    ("python", "immutable"): (
+        {"app/a.py": PY_IMPORT + "{TAG}class A:\n    def __init__(self) -> None:\n        self.x = 1\n\n    def set(self) -> None:\n        self.x = 2\n"},
+        "@immutable\n", '  - classes: ["app.A"]\n    immutable: true\n'),
+    ("python", "no-instantiation"): (
+        {"app/a.py": PY_IMPORT + "class B:\n    pass\n\n{TAG}class A:\n    def run(self) -> B:\n        return B()\n"},
+        "@no_instantiation\n", '  - classes: ["app.A"]\n    no-instantiation: true\n'),
+    ("python", "factory"): (
+        {"app/a.py": PY_IMPORT + "class B:\n    pass\n\n{TAG}class F:\n    def make(self) -> B:\n        return B()\n\nclass A:\n    def run(self) -> B:\n        return B()\n"},
+        '@factory(creates=["B"])\n', '  - classes: ["app.F"]\n    factory: {creates: [B]}\n'),
+    ("python", "stateless"): (
+        {"app/a.py": PY_IMPORT + "{TAG}class A:\n    def __init__(self) -> None:\n        self.x = 1\n"},
+        "@stateless\n", '  - classes: ["app.A"]\n    stateless: true\n'),
+    ("csharp", "immutable"): (
+        {"A.cs": "using CodeConstraints.Rules;\nnamespace App {\n    {TAG}public class A {\n        private int x;\n        public A() { x = 1; }\n        public void Set() { x = 2; }\n    }\n}\n"},
+        "[Immutable] ", '  - classes: ["App.A"]\n    immutable: true\n'),
+    ("csharp", "no-instantiation"): (
+        {"A.cs": "using CodeConstraints.Rules;\nnamespace App {\n    public class B { }\n    {TAG}public class A {\n        public B Run() { return new B(); }\n    }\n}\n"},
+        "[NoInstantiation] ", '  - classes: ["App.A"]\n    no-instantiation: true\n'),
+    ("csharp", "factory"): (
+        {"A.cs": "using CodeConstraints.Rules;\nnamespace App {\n    public class B { }\n    {TAG}public class F {\n        public B Make() { return new B(); }\n    }\n    public class A {\n        public B Run() { return new B(); }\n    }\n}\n"},
+        '[Factory(Creates = new[] { "B" })] ', '  - classes: ["App.F"]\n    factory: {creates: [B]}\n'),
+    ("csharp", "stateless"): (
+        {"A.cs": "using CodeConstraints.Rules;\nnamespace App {\n    {TAG}public class A {\n        private int x;\n    }\n}\n"},
+        "[Stateless] ", '  - classes: ["App.A"]\n    stateless: true\n'),
+}
+
+
+def enforce_rows(root: Path, lang: str) -> list[tuple[str, str, str]]:
+    from code_constraints.enforce.engine import enforce
+
+    return sorted((f.rule, f.detail, f.key()) for f in enforce(root, lang))
+
+
+def same_pair(tmp_path: Path, lang: str, trait: str) -> tuple[list, list]:
+    files, tag, entry = SAME[(lang, trait)]
+    code = write(tmp_path / "code", {k: v.replace("{TAG}", tag) for k, v in files.items()})
+    yaml_root = write(
+        tmp_path / "yaml",
+        {**{k: v.replace("{TAG}", "") for k, v in files.items()}, ".cdec/rules.yaml": "traits:\n" + entry},
+    )
+    return enforce_rows(code, lang), enforce_rows(yaml_root, lang)
+
+
+@pytest.mark.parametrize("lang, trait", [k for k in SAME if k[0] in ("python", "csharp")])
+def test_yaml_trait_gives_same_findings_as_code_tag(tmp_path: Path, lang: str, trait: str) -> None:
+    from_code, from_yaml = same_pair(tmp_path, lang, trait)
+    assert from_code, "the case must produce a finding"
+    assert from_yaml == from_code
+
+
+def test_both_sides_of_a_conflict_are_checked(tmp_path: Path) -> None:  # Review Focus 4
+    write(
+        tmp_path,
+        {
+            "app/a.py": PY_IMPORT + '@stateless(mode="init")\nclass A:\n    def __init__(self) -> None:\n        self.x = 1\n',
+            ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    stateless: {mode: strict}\n',
+        },
+    )
+    rows = enforce_rows(tmp_path, "python")
+    assert [(r, d) for r, d, _ in rows] == [("stateless", "attr:x")]  # the strict side, once
+
+
+def test_yaml_trait_on_free_function(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "app/b.py": "class B:\n    pass\n",
+            "app/svc.py": "from app.b import B\n\ndef build() -> B:\n    return B()\n",
+            ".cdec/rules.yaml": 'traits:\n  - methods: ["app.svc.build"]\n    no-instantiation: true\n',
+        },
+    )
+    assert [(r, d) for r, d, _ in enforce_rows(tmp_path, "python")] == [("no-instantiation", "build->B")]

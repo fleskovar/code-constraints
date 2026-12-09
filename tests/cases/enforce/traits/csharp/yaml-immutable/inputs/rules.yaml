@@ -1,0 +1,4 @@
+language: csharp
+traits:
+  - classes: ["Orders.Receipt"]
+    immutable: true

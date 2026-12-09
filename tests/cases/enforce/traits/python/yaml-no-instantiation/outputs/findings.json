@@ -1,0 +1,12 @@
+[
+  {
+    "detail": "build_receipt->Receipt",
+    "element": "build_receipt",
+    "rule": "no-instantiation"
+  },
+  {
+    "detail": "checkout->Receipt",
+    "element": "orders.OrderService",
+    "rule": "no-instantiation"
+  }
+]

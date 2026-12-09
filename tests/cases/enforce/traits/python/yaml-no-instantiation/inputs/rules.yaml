@@ -1,0 +1,6 @@
+language: python
+traits:
+  - classes: ["orders.OrderService"]
+    no-instantiation: {allow: [AuditEntry]}
+  - methods: ["orders.service.build_receipt"]
+    no-instantiation: true

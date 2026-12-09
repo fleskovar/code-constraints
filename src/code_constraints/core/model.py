@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 from hashlib import sha1
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 
 class DiffStatus(str, Enum):
@@ -314,6 +314,9 @@ class Project:
     # None for a model that no front end stamped: a model of an older cdec,
     # or the parse inside a `cdec check` run, which is not a document.
     info: ModelInfo | None = None
+    # The traits of rules.yaml applied to this model (`core.traits.TraitEntry`),
+    # kept for the free functions that the model does not carry. Not saved.
+    trait_entries: list[Any] = field(default_factory=list, compare=False, repr=False)
 
     def iter_classes(self) -> Iterator[Class]:
         for pkg in _walk_packages(self.packages):

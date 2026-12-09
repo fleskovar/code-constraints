@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 import tree_sitter_c_sharp
 from tree_sitter import Language, Node, Parser
 
-from code_constraints.core.model import Project, RuleAnnotation
+from code_constraints.core.model import Class, Project, RuleAnnotation
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
 from code_constraints.enforce.model import Finding
 
@@ -47,6 +47,7 @@ _SKIP_DIR_NAMES = {"bin", "obj", ".git", "packages", "TestResults"}
 def analyze(root: Path, project: Project) -> list[Finding]:
     project_classes = {cls.name for cls in project.iter_classes()}
     factory_index = _factory_index(project)
+    classes = {cls.qualified_name: cls for cls in project.iter_classes()}
 
     findings: list[Finding] = []
     for cs_file in sorted(root.rglob("*.cs")):
@@ -62,7 +63,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
         for cls_node, qn, short_name in _iter_classes(tree.root_node, source):
             _analyze_class(
                 cls_node, qn, short_name, rel, source, shim,
-                project_classes, factory_index, findings,
+                project_classes, factory_index, findings, model_cls=classes.get(qn),
             )
     return findings
 
@@ -77,8 +78,14 @@ def _analyze_class(
     project_classes: set[str],
     factory_index: dict[str, set[str]],
     out: list[Finding],
+    *,
+    model_cls: Class | None = None,
 ) -> None:
+    from code_constraints.core.traits import member_rules, yaml_rules
+
     crules = _rule_map(cls_node, source, shim)
+    if model_cls is not None:
+        crules.update(yaml_rules(model_cls.rules))
     class_noinst = _allow_set(crules[CTOR_RULE]) if CTOR_RULE in crules else None
     is_immutable = IMMUTABLE_RULE in crules
     field_names = _field_names(cls_node, source)
@@ -91,6 +98,7 @@ def _analyze_class(
             continue
         is_ctor = member.type == "constructor_declaration"
         mrules = _rule_map(member, source, shim)
+        mrules.update(member_rules(model_cls, _member_name(member, source)))
         noinst_allow: set[str] | None
         if CTOR_RULE in mrules:
             noinst_allow = _allow_set(mrules[CTOR_RULE])

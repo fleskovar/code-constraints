@@ -43,7 +43,37 @@ def enforce(
     """
     if analysis not in ANALYSES:
         raise ValueError(f"analysis must be one of {', '.join(ANALYSES)}; got {analysis!r}")
-    findings = _enforce_heuristic(root, lang)
+    from code_constraints import backend
+
+    if backend.uses_odin(root):
+        return _enforce_heuristic(root, lang)
+    from code_constraints.core.traits import views
+
+    root_path = Path(root).resolve()
+    project = _parse(root_path, lang, config_dir)
+    # A trait that the code and rules.yaml declare differently is checked both
+    # ways (one view each), so a conflict never lets anything through.
+    found: list[Finding] = []
+    for view in views(project):
+        found.extend(_enforce_project(root_path, lang, view, analysis, config_dir))
+    return _unique(found)
+
+
+def _unique(findings: list[Finding]) -> list[Finding]:
+    seen: set[tuple[str, str, str]] = set()
+    out: list[Finding] = []
+    for f in findings:
+        key = (f.rule, f.qualified_name, f.detail)
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out
+
+
+def _enforce_project(
+    root_path: Path, lang: str, project: Project, analysis: str, config_dir: Path | None
+) -> list[Finding]:
+    findings = _heuristic_findings(root_path, lang, project)
     from code_constraints.effects import EFFECT_LANGUAGES
 
     if lang not in EFFECT_LANGUAGES:
@@ -51,8 +81,6 @@ def enforce(
     from code_constraints.effects.conformance import DELEGATED, has_effect_tags, tag_findings
 
     delegated = analysis == "effects"
-    root_path = Path(root).resolve()
-    project = _parse(root_path, lang)
     if not delegated and not has_effect_tags(project) and not _free_function_tags(root_path, lang):
         return findings
     from code_constraints.effects import build_behaviour
@@ -97,7 +125,10 @@ def _enforce_heuristic(root: str | Path, lang: str) -> list[Finding]:
             raise ValueError(str(exc)) from exc
         return found
     root_path = Path(root).resolve()
-    project = _parse(root_path, lang)
+    return _heuristic_findings(root_path, lang, _parse(root_path, lang))
+
+
+def _heuristic_findings(root_path: Path, lang: str, project: Project) -> list[Finding]:
     findings: list[Finding] = []
     findings.extend(_check_sealed(project))
     findings.extend(_analyze_bodies(root_path, lang, project))
@@ -186,11 +217,11 @@ def _analyze_bodies(root: Path, lang: str, project: Project) -> list[Finding]:
     return []
 
 
-def _parse(root: Path, lang: str) -> Project:
+def _parse(root: Path, lang: str, config_dir: Path | None = None) -> Project:
     """The model of `root`, with the traits of its `rules.yaml` added."""
     from code_constraints.core.traits import overlay_source
 
-    return overlay_source(_parse_code(root, lang), root, lang)
+    return overlay_source(_parse_code(root, lang), root, lang, config_dir)
 
 
 def _parse_code(root: Path, lang: str) -> Project:

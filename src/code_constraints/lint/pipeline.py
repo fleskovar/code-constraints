@@ -31,14 +31,15 @@ class PipelineError(RuntimeError):
     """Raised when the source or the baseline can't be prepared."""
 
 
-def parse_source(path: Path, lang: str) -> Project:
+def parse_source(path: Path, lang: str, config_dir: Path | None = None) -> Project:
     """The model of the tree at `path`, with the traits that its `rules.yaml`
-    declares added (`core.traits`), so every consumer sees them as tags."""
+    declares added (`core.traits`), so every consumer sees them as tags.
+    `config_dir` names the `.cdec/` folder; by default it is found above `path`."""
     from code_constraints.core.traits import TraitsError, overlay_source
 
     project = _parse_code(path, lang)
     try:
-        return overlay_source(project, path, lang)
+        return overlay_source(project, path, lang, config_dir)
     except TraitsError as exc:
         raise PipelineError(str(exc)) from exc
 

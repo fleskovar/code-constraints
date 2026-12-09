@@ -158,7 +158,7 @@ def run_case(case: Case) -> list[dict[str, Any]]:
 def _parse(case: Case, path: Path):
     from code_constraints.lint.pipeline import parse_source
 
-    return parse_source(path, case.language)
+    return parse_source(path, case.language, config_dir=case.inputs)
 
 
 def _run_check(case: Case) -> list[dict[str, Any]]:

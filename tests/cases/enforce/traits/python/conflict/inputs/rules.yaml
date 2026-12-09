@@ -1,0 +1,4 @@
+language: python
+traits:
+  - classes: ["pricing.Pricer"]
+    stateless: {mode: strict}
