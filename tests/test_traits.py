@@ -70,3 +70,140 @@ def test_trait_conflict_key_has_t_prefix() -> None:
         signature="sealed", key_engine="traits", waivable=False,
     )
     assert v.key().startswith("T-") and KEY_RE.search(v.key())
+
+
+# ---------------------------------------------------------------- Task 2
+
+
+def cdec(root: Path, rules_yaml: str, extra: dict[str, str] | None = None) -> Path:
+    write(root, {".cdec/rules.yaml": rules_yaml, **(extra or {})})
+    return root / ".cdec"
+
+
+def test_load_reads_entries_with_origin_and_line(tmp_path: Path) -> None:
+    from code_constraints.core.traits import load_traits
+
+    cfg = cdec(
+        tmp_path,
+        """\
+        language: python
+        traits:
+          - classes: ["app.services.*"]
+            sealed: true
+          - methods: ["app.A.run"]
+            pure: true
+        """,
+    )
+    entries = load_traits(cfg)
+    assert [(e.origin, e.selector, e.globs, e.line) for e in entries] == [
+        ("rules.yaml#traits[0]", "classes", ("app.services.*",), 3),
+        ("rules.yaml#traits[1]", "methods", ("app.A.run",), 5),
+    ]
+    assert [t[0] for e in entries for t in e.tags] == ["sealed", "pure"]
+
+
+def test_true_scalar_and_mapping_values(tmp_path: Path) -> None:
+    from code_constraints.core.traits import load_traits
+
+    cfg = cdec(
+        tmp_path,
+        """\
+        traits:
+          - classes: ["a.*"]
+            sealed: true
+            layer: domain
+            stateless: {Mode: init, deep: true}
+            ignore: ["a.Legacy"]
+        """,
+    )
+    (entry,) = load_traits(cfg)
+    assert entry.tags == (
+        ("sealed", (), ()),
+        ("layer", ("domain",), ()),
+        ("stateless", (), (("mode", "init"), ("deep", True))),
+    )
+    assert entry.ignore == ("a.Legacy",)
+
+
+@pytest.mark.parametrize(
+    "body, needle",
+    [
+        ('  - classes: ["a.*"]\n    imutable: true\n', "unknown trait 'imutable'"),
+        ('  - methods: ["a.A.f"]\n    sealed: true\n', "'sealed' cannot be given to a method"),
+        ('  - classes: ["a.*"]\n    stateless: {depth: true}\n', "unknown option 'depth'"),
+        ("  - sealed: true\n", "exactly one of 'classes' or 'methods'"),
+        ('  - classes: ["a.*"]\n    methods: ["a.A.f"]\n    sealed: true\n', "exactly one of 'classes' or 'methods'"),
+        ('  - classes: ["a.*"]\n    sealed: false\n', "'sealed' must be true"),
+    ],
+)
+def test_invalid_entries_raise(tmp_path: Path, body: str, needle: str) -> None:
+    from code_constraints.core.traits import TraitsError, load_traits
+
+    write(tmp_path, {".cdec/rules.yaml": "traits:\n" + body})
+    with pytest.raises(TraitsError) as err:
+        load_traits(tmp_path / ".cdec")
+    assert "traits[0]" in str(err.value) and needle in str(err.value)
+
+
+def test_traits_must_be_a_list(tmp_path: Path) -> None:
+    from code_constraints.core.traits import TraitsError, load_traits
+
+    cfg = cdec(tmp_path, "traits:\n  sealed: true\n")
+    with pytest.raises(TraitsError, match="'traits' must be a list"):
+        load_traits(cfg)
+
+
+def test_traits_read_with_folder_layout(tmp_path: Path) -> None:  # Review Focus 3
+    from code_constraints.core.traits import load_traits
+
+    cfg = cdec(
+        tmp_path,
+        'language: python\ntraits:\n  - classes: ["a.*"]\n    sealed: true\n',
+        {".cdec/rules/a.yaml": 'rules:\n  - id: svc\n    type: stateless-classes\n    classes: ["a.svc.*"]\n    mode: init\n'},
+    )
+    assert [(e.origin, e.tags) for e in load_traits(cfg)] == [
+        ("rules.yaml#traits[0]", (("sealed", (), ()),)),
+        ("rule:svc", (("stateless", (), (("mode", "init"),)),)),
+    ]
+
+
+def test_rule_implied_entries(tmp_path: Path) -> None:
+    from code_constraints.core.traits import load_traits
+
+    cfg = cdec(
+        tmp_path,
+        """\
+        rules:
+          - id: svc
+            type: stateless-classes
+            classes: ["a.svc.*"]
+            ignore: ["a.svc.Old"]
+            deep: true
+          - id: locks
+            type: implementation-locks
+            targets: ["a.pricing.*"]
+          - id: other
+            type: no-new-classes
+        """,
+    )
+    got = [(e.origin, e.selector, e.globs, e.ignore, e.tags) for e in load_traits(cfg)]
+    assert got == [
+        ("rule:svc", "classes", ("a.svc.*",), ("a.svc.Old",), (("stateless", (), (("deep", True),)),)),
+        ("rule:locks", "classes", ("a.pricing.*",), (), (("locked", (), ()),)),
+        ("rule:locks", "methods", ("a.pricing.*",), (), (("locked", (), ()),)),
+    ]
+
+
+def test_missing_config_gives_no_traits(tmp_path: Path) -> None:
+    from code_constraints.core.traits import load_traits
+
+    assert load_traits(None) == []
+    assert load_traits(tmp_path / ".cdec") == []
+
+
+def test_render_gives_source_text() -> None:
+    from code_constraints.core.traits import render
+
+    assert [render(v) for v in ("init", True, False, 3, ["A", "B"])] == [
+        '"init"', "true", "false", "3", '["A", "B"]'
+    ]
