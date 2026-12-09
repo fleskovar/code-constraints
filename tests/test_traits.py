@@ -565,3 +565,52 @@ def test_yaml_trait_gives_same_findings_in_tree_sitter_languages(tmp_path: Path,
     from_code, from_yaml = same_pair(tmp_path, lang, trait)
     assert from_code, "the case must produce a finding"
     assert from_yaml == from_code
+
+
+# ---------------------------------------------------------------- Task 7
+
+SAME.update({
+    ("python", "pure"): (
+        {"app/counter.py": "from cdec_rules import pure\n\nclass Counter:\n    def __init__(self) -> None:\n        self.n = 0\n\n    {TAG}def bump(self) -> int:\n        self.n += 1\n        return self.n\n"},
+        "@pure\n    ", '  - methods: ["app.Counter.bump"]\n    pure: true\n'),
+    ("typescript", "pure"): (
+        {"counter.ts": 'import { pure } from "./cdec-rules";\n\nexport class Counter {\n  private n = 0;\n  {TAG}bump(): number { this.n++; return this.n; }\n}\n'},
+        "@pure\n  ", '  - methods: ["*Counter.bump"]\n    pure: true\n'),
+})
+
+
+@pytest.mark.parametrize("lang", ["python", "typescript"])
+def test_yaml_pure_matches_code_pure(tmp_path: Path, lang: str) -> None:
+    from_code, from_yaml = same_pair(tmp_path, lang, "pure")
+    assert from_code and from_yaml == from_code
+
+
+def test_yaml_spine_is_a_spine(tmp_path: Path) -> None:
+    from code_constraints.effects import build_behaviour
+    from code_constraints.effects.spine import tagged
+
+    write(
+        tmp_path,
+        {
+            "app/game.py": "class Game:\n    def tick(self) -> None:\n        pass\n",
+            "boot.ts": "export function main(): void {}\n",
+            ".cdec/rules.yaml": 'traits:\n  - methods: ["app.Game.tick"]\n    spine: {name: Loop, locked: true}\n',
+        },
+    )
+    tag = tagged(build_behaviour(tmp_path, "python", None, None, use_cache=False))["app.Game.tick"]
+    assert tag.name == "Loop" and tag.locked
+    ts = write(tmp_path / "ts", {"boot.ts": "export function main(): void {}\n",
+                                 ".cdec/rules.yaml": 'traits:\n  - methods: ["*main"]\n    spine: true\n'})
+    assert [qn.split(".")[-1] for qn in tagged(build_behaviour(ts, "typescript", None, None, use_cache=False))] == ["main"]
+
+
+def test_overlay_function_tags_returns_copies(tmp_path: Path) -> None:
+    from code_constraints.core.traits import overlay_function_tags
+    from code_constraints.effects.model import FunctionFacts
+
+    write(tmp_path, {"app/game.py": "class Game:\n    def tick(self) -> None:\n        pass\n",
+                     ".cdec/rules.yaml": 'traits:\n  - methods: ["app.Game.tick"]\n    pure: true\n'})
+    project = parsed(tmp_path)
+    facts = {"app.Game.tick": FunctionFacts("app.Game.tick", "tick", "app.Game", "app/game.py", 1, "python")}
+    out = overlay_function_tags(facts, project)
+    assert out["app.Game.tick"].tags == {"pure": {}} and facts["app.Game.tick"].tags == {}

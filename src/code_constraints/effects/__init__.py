@@ -160,7 +160,7 @@ def build_behaviour(
     if project is None:
         from code_constraints.lint.pipeline import parse_source
 
-        project = parse_source(source, language)
+        project = parse_source(source, language, config_dir)
     library = load_effects_config(config_dir, language)
     env = TypeEnv.build(project)
 
@@ -180,6 +180,11 @@ def build_behaviour(
         facts, unresolved = _collect(source, language, project, env, library)
         if use_cache and key:
             cache.store(config_dir, key, facts, unresolved, env.functions, env.field_hints)
+    # Traits from rules.yaml, merged over the tags the walkers read from the
+    # code. After the cache: a cached entry never holds them.
+    from code_constraints.core.traits import overlay_function_tags
+
+    facts = overlay_function_tags(facts, project)
     summaries = infer_summaries(facts)
     model = BehaviourModel(language, summaries, env, library, unresolved,
                            source=source, config_dir=config_dir)

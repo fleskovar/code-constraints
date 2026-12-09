@@ -607,3 +607,33 @@ def function_lookup(project: Project):  # -> Callable[[str, str], dict[str, Rule
         return {r.name: r for r in index.for_function(f"{owner_qn}.{name}")}
 
     return lookup
+
+
+def overlay_function_tags(facts: dict[str, Any], project: Project) -> dict[str, Any]:
+    """The effects engine's function facts with the traits from rules.yaml
+    merged into their tags. Returns new facts for the functions that change;
+    the facts passed in (which may be cached) are never modified."""
+    if not project.trait_entries:
+        return facts
+    lookup = function_lookup(project)
+    index = TraitIndex.of(project)
+    out = dict(facts)
+    for qn, f in facts.items():
+        extra = lookup(f.owner, f.name) if f.owner else {r.name: r for r in index.for_function(qn)}
+        if not extra:
+            continue
+        tags = dict(f.tags)
+        tag_args = dict(f.tag_args)
+        for name, rule in extra.items():
+            tags[name] = dict(rule.kwargs)
+            if rule.args:
+                tag_args[name] = list(rule.args)
+        out[qn] = replace(f, tags=tags, tag_args=tag_args)
+    return out
+
+
+def declares_function_traits(project: Project, tags: frozenset[str] | set[str]) -> bool:
+    """Whether rules.yaml gives any of `tags` to a method or function."""
+    return any(
+        e.selector == "methods" and any(t[0] in tags for t in e.tags) for e in project.trait_entries
+    )

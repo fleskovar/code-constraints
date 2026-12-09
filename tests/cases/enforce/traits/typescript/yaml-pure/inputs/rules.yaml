@@ -1,0 +1,4 @@
+language: typescript
+traits:
+  - methods: ["*Counter.bump"]
+    pure: true

@@ -81,7 +81,15 @@ def _enforce_project(
     from code_constraints.effects.conformance import DELEGATED, has_effect_tags, tag_findings
 
     delegated = analysis == "effects"
-    if not delegated and not has_effect_tags(project) and not _free_function_tags(root_path, lang):
+    from code_constraints.core.traits import declares_function_traits
+    from code_constraints.effects.conformance import EFFECT_TAGS
+
+    if (
+        not delegated
+        and not has_effect_tags(project)
+        and not _free_function_tags(root_path, lang)
+        and not declares_function_traits(project, set(EFFECT_TAGS))
+    ):
         return findings
     from code_constraints.effects import build_behaviour
 

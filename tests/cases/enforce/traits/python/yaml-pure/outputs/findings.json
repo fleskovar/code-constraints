@@ -1,0 +1,7 @@
+[
+  {
+    "detail": "bump:M:app.Counter.n",
+    "element": "app.Counter",
+    "rule": "pure"
+  }
+]
