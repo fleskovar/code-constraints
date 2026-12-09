@@ -632,6 +632,33 @@ def overlay_function_tags(facts: dict[str, Any], project: Project) -> dict[str, 
     return out
 
 
+def locked_targets(project: Project) -> list[str]:
+    """The classes and methods that rules.yaml locks and the code does not tag
+    `@locked`: the lock rule freezes them by exact name."""
+    out: list[str] = []
+    for cls in project.iter_classes():
+        if cls.status == DiffStatus.REMOVED:
+            continue
+        if any(_yaml_lock(r) for r in cls.rules):
+            out.append(cls.qualified_name)
+        out.extend(
+            f"{cls.qualified_name}.{op.name}"
+            for op in cls.operations
+            if any(_yaml_lock(r) for r in op.rules)
+        )
+    return sorted(set(out))
+
+
+def _yaml_lock(rule: RuleAnnotation) -> bool:
+    """A `locked` that a `traits:` entry gives (not the code, and not only a
+    lock rule's `targets`, which the rule already matches by glob)."""
+    return (
+        rule.name == "locked"
+        and not is_code(rule)
+        and not all(o.startswith("rule:") for o in rule.origins)
+    )
+
+
 def declares_function_traits(project: Project, tags: frozenset[str] | set[str]) -> bool:
     """Whether rules.yaml gives any of `tags` to a method or function."""
     return any(

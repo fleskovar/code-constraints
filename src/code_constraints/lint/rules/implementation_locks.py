@@ -31,10 +31,36 @@ from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Violation
 
 if TYPE_CHECKING:
+    from code_constraints.core.model import Project
     from code_constraints.lock import LockOptions
 
 #: Languages with an AST fingerprinter. Freezing a body needs one.
 LOCKABLE_LANGUAGES = ("python", "csharp", "odin", "lua", "julia")
+
+
+def yaml_locked(
+    source: Path, language: str, config_dir: Path | None, project: Project | None = None
+) -> list[str]:
+    """The classes and methods that a `locked:` trait in rules.yaml freezes.
+
+    `project` is used when it was parsed with the traits applied; callers that
+    baseline locks pass an empty one, so the source is parsed here, and only
+    when rules.yaml gives `locked` at all. A rule's own `targets` are not
+    counted: they are globs the rule already holds.
+    """
+    from code_constraints.core.traits import load_traits, locked_targets
+
+    if project is None or not project.trait_entries:
+        entries = load_traits(config_dir)
+        if not any(
+            not e.origin.startswith("rule:") and any(t[0] == "locked" for t in e.tags)
+            for e in entries
+        ):
+            return []
+        from code_constraints.lint.pipeline import parse_source
+
+        project = parse_source(source, language, config_dir)
+    return locked_targets(project)
 
 
 @register("implementation-locks")
@@ -49,7 +75,9 @@ class ImplementationLocks(Rule):
     supports_auto_accept = True
 
     # ---- configuration ----
-    def lock_options(self) -> LockOptions:
+    def lock_options(self, locked: Sequence[str] = ()) -> LockOptions:
+        """The lock options. `locked` names the elements that rules.yaml locks
+        (`locked:` traits, see `yaml_locked`): they are frozen by exact name."""
         from code_constraints.lock import LockOptions
 
         targets = self.options.get("targets") or []
@@ -57,7 +85,7 @@ class ImplementationLocks(Rule):
             raise RuleSkipped(f"{self.rule_id}: 'targets' must be a list of globs")
         return LockOptions(
             include_docstrings=bool(self.options.get("include_docstrings", False)),
-            patterns=[str(t) for t in targets],
+            patterns=[str(t) for t in targets] + list(locked),
         )
 
     def _resolve(self, ctx: RuleContext) -> tuple[Path, str, Path]:
@@ -82,7 +110,7 @@ class ImplementationLocks(Rule):
         source, language, config_dir = self._resolve(ctx)
         from code_constraints.lock import UnsupportedLockLanguage, check_locks, load_locks
 
-        options = self.lock_options()
+        options = self.lock_options(yaml_locked(source, language, config_dir, ctx.project))
         entries = load_locks(config_dir)
         try:
             report = check_locks(source, language, entries, options)
@@ -134,7 +162,7 @@ class ImplementationLocks(Rule):
             write_locks,
         )
 
-        options = self.lock_options()
+        options = self.lock_options(yaml_locked(source, language, config_dir, ctx.project))
         entries = load_locks(config_dir)
         try:
             updated, result = update_locks(

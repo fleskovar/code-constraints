@@ -2136,11 +2136,15 @@ def locks_overview(project_id: str) -> dict[str, Any]:
 
     cfg_dir = _configured_dir(_registry.project(project_id))
     cfg = _project_config(cfg_dir)
+    from code_constraints.lint.rules.implementation_locks import yaml_locked
+
     rule = _lock_rule(cfg_dir)
-    options = rule.lock_options() if rule else LockOptions()
     out: dict[str, Any] = {"rule": rule.rule_id if rule else "", "supported": True, "targets": []}
     try:
         source = cfg.source_for("check")
+        options = (
+            rule.lock_options(yaml_locked(source, cfg.language, cfg_dir)) if rule else LockOptions()
+        )
         found = collect_targets(source, cfg.language, options)
         entries = load_locks(cfg_dir)
         report = check_locks(source, cfg.language, entries, options)

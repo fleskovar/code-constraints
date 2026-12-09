@@ -150,7 +150,7 @@ def tagged_targets(project: Project) -> tuple[dict[str, StatelessSpec], list[Fin
     findings: list[Finding] = []
     for cls in project.iter_classes():
         rule = next((r for r in cls.rules if r.name == RULE), None)
-        if rule is None:
+        if rule is None or _rule_only(rule):
             continue
         spec, bad = parse_spec(rule)
         targets[cls.qualified_name] = spec
@@ -171,6 +171,12 @@ def tagged_targets(project: Project) -> tuple[dict[str, StatelessSpec], list[Fin
                 )
             )
     return targets, findings
+
+
+def _rule_only(rule: RuleAnnotation) -> bool:
+    """A trait that only a `stateless-classes` rule gives: that rule checks it,
+    under its own key, so the tag check leaves it alone."""
+    return bool(rule.origins) and all(o.startswith("rule:") for o in rule.origins)
 
 
 def _value(rule: RuleAnnotation, name: str) -> str:

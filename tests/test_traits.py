@@ -614,3 +614,111 @@ def test_overlay_function_tags_returns_copies(tmp_path: Path) -> None:
     facts = {"app.Game.tick": FunctionFacts("app.Game.tick", "tick", "app.Game", "app/game.py", 1, "python")}
     out = overlay_function_tags(facts, project)
     assert out["app.Game.tick"].tags == {"pure": {}} and facts["app.Game.tick"].tags == {}
+
+
+# ---------------------------------------------------------------- Task 8
+
+STATEFUL = """\
+class A:
+    def __init__(self) -> None:
+        self.count = 0
+"""
+
+
+def test_rule_implied_stateless_is_not_checked_twice(tmp_path: Path) -> None:  # Review Focus 5
+    write(tmp_path, {"app/a.py": STATEFUL, ".cdec/rules.yaml": "language: python\n"})
+    rules = [
+        {"id": "svc", "type": "stateless-classes", "classes": ["app.*"]},
+        {"id": "tags", "type": "tag-conformance"},
+    ]
+    write(tmp_path, {".cdec/rules.yaml": "language: python\nrules:\n  - id: svc\n    type: stateless-classes\n    classes: ['app.*']\n"})
+    (rule,) = klass(parsed(tmp_path), "A").rules
+    assert rule.name == "stateless" and rule.origins == ("rule:svc",)
+    keys = [v.key() for v in run_all(tmp_path, rules).violations]
+    assert keys and all(k.startswith("V-") for k in keys)
+    assert len(keys) == len(set(keys))
+
+
+def _lock_ctx(root: Path):
+    from code_constraints.lint.rules.base import RuleContext
+
+    return RuleContext(parsed(root), False, source=root, language="python", config_dir=root / ".cdec")
+
+
+LOCK_RULE = {"id": "locks", "type": "implementation-locks"}
+
+
+def test_yaml_locked_is_frozen(tmp_path: Path) -> None:
+    from code_constraints.lint.config import build_rule
+
+    body = "class A:\n    def run(self) -> int:\n        return 1\n"
+    write(tmp_path, {
+        "app/a.py": body,
+        ".cdec/rules.yaml": 'language: python\ntraits:\n  - methods: ["app.A.run"]\n    locked: true\n',
+    })
+    assert build_rule(LOCK_RULE).accept_current_state(_lock_ctx(tmp_path)), "nothing was baselined"
+    assert run_all(tmp_path, [LOCK_RULE]).violations == []
+    write(tmp_path, {"app/a.py": body.replace("return 1", "return 2")})
+    (v,) = run_all(tmp_path, [LOCK_RULE]).violations
+    assert v.key().startswith("L-") and v.qualified_name == "app.A.run"
+
+
+def test_rule_targets_locked_shows_as_trait(tmp_path: Path) -> None:
+    write(tmp_path, {
+        "app/a.py": PY_A,
+        ".cdec/rules.yaml": "language: python\nrules:\n  - id: locks\n    type: implementation-locks\n    targets: ['app.A']\n",
+    })
+    (rule,) = klass(parsed(tmp_path), "A").rules
+    assert rule.name == "locked" and rule.origins == ("rule:locks",)
+
+
+def test_locked_targets_are_the_non_code_locks(tmp_path: Path) -> None:
+    from code_constraints.core.traits import locked_targets
+
+    write(tmp_path, {
+        "app/a.py": "from cdec_rules import locked\n\nclass A:\n    def run(self) -> None: ...\n\n@locked\nclass B: ...\n",
+        ".cdec/rules.yaml": 'traits:\n  - methods: ["app.A.run"]\n    locked: true\n',
+    })
+    assert locked_targets(parsed(tmp_path)) == ["app.A.run"]
+
+
+def test_lock_page_lists_yaml_locked(tmp_path: Path) -> None:
+    import shutil
+
+    from fastapi.testclient import TestClient
+
+    from code_constraints.web.app import app
+
+    root = tmp_path / "demo"
+    shutil.copytree(Path(__file__).parent.parent / "examples" / "python_demo", root,
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    rules = root / ".cdec" / "rules.yaml"
+    rules.write_text(
+        rules.read_text(encoding="utf-8") + '\ntraits:\n  - methods: ["orders.CheckoutService.summarize"]\n    locked: true\n',
+        encoding="utf-8",
+    )
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    r = client.post("/api/projects", json={"path": str(root), "lang": "python"})
+    pid = r.json()["id"]
+    states = {t["target"]: t["state"] for t in client.get(f"/api/projects/{pid}/locks").json()["targets"]}
+    assert states.get("orders.CheckoutService.summarize") == "missing"  # as a new @locked tag
+    assert client.post(f"/api/projects/{pid}/locks", json={}).status_code == 200
+    states = {t["target"]: t["state"] for t in client.get(f"/api/projects/{pid}/locks").json()["targets"]}
+    assert states.get("orders.CheckoutService.summarize") == "ok"
+
+
+def test_baselining_with_unparsed_project_records_yaml_locks(tmp_path: Path) -> None:
+    from code_constraints.core.model import Project
+    from code_constraints.lint.config import build_rule
+    from code_constraints.lint.rules.base import RuleContext
+
+    write(tmp_path, {
+        "app/a.py": "class A:\n    def run(self) -> int:\n        return 1\n",
+        ".cdec/rules.yaml": 'language: python\ntraits:\n  - methods: ["app.A.run"]\n    locked: true\n',
+    })
+    ctx = RuleContext(Project(source_language="python"), False, source=tmp_path, language="python",
+                      config_dir=tmp_path / ".cdec")  # what `cdec check --automatic-exceptions locks` passes
+    from code_constraints.lock import load_locks
+
+    build_rule(LOCK_RULE).accept_current_state(ctx)
+    assert list(load_locks(tmp_path / ".cdec")) == ["app.A.run"]
