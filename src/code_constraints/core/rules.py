@@ -8,7 +8,9 @@ looks it up by id / python name / csharp name rather than hard-coding strings.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Literal
 
 Target = Literal["class", "operation"]
@@ -24,6 +26,9 @@ class RuleSpec:
     params: tuple[str, ...] = ()  # recognised keyword parameter names
     enforcement: Enforcement = "drift"
     summary: str = ""
+    # The value of each option left out, where the tag has one. Two
+    # declarations of a tag are compared with these filled in (`core.traits`).
+    defaults: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
     # Julia macro name without the leading `@`, e.g. "no_instantiation".
     julia_name: str = ""
     # Name used in the `---@cdec <name>(...)` / `//@cdec <name>(...)` annotation
@@ -89,6 +94,7 @@ _SPECS: tuple[RuleSpec, ...] = (
         csharp_name="Stateless",
         targets=frozenset({"class"}),
         params=("mode", "deep", "allow"),
+        defaults=MappingProxyType({"mode": "strict", "deep": False, "allow": []}),
         enforcement="implementation",
         summary=(
             "Holds no state: strict (no attributes), constants (constants only) or "

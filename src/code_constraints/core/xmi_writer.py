@@ -369,6 +369,8 @@ def _write_rules(parent: etree._Element, rules: list[RuleAnnotation]) -> None:
     for rule in rules:
         el = etree.SubElement(parent, f"{CDEC}rule")
         el.set("name", rule.name)
+        if rule.origins:
+            el.set("origins", " ".join(rule.origins))
         for value in rule.args:
             arg = etree.SubElement(el, f"{CDEC}arg")
             arg.set("value", value)

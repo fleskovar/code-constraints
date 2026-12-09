@@ -65,10 +65,17 @@ class RuleAnnotation:
 
     `name` is the canonical catalog id (e.g. "no-instantiation"). `args` and
     `kwargs` hold the decorator/attribute argument *source text* so the value
-    round-trips verbatim and dataclass equality gives exact diff comparison."""
+    round-trips verbatim and dataclass equality gives exact diff comparison.
+
+    `origins` records every place that declares the tag: `"code"`,
+    `"rules.yaml#traits[<i>]"` or `"rule:<id>"` (see `core.traits`). Empty means
+    the code only. It is not part of equality: a tag that moves between the
+    code and `rules.yaml` with the same options is the same tag to the diff,
+    `frozen-rules` and every finding key."""
     name: str
     args: list[str] = field(default_factory=list)
     kwargs: dict[str, str] = field(default_factory=dict)
+    origins: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass

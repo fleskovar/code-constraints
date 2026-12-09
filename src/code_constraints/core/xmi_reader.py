@@ -225,7 +225,8 @@ def _read_rules(el: etree._Element) -> list[RuleAnnotation]:
             for kw in rule_el.findall(f"{CDEC}kwarg")
             if kw.get("key")
         }
-        rules.append(RuleAnnotation(name=name, args=args, kwargs=kwargs))
+        origins = tuple((rule_el.get("origins") or "").split())
+        rules.append(RuleAnnotation(name=name, args=args, kwargs=kwargs, origins=origins))
     return rules
 
 
