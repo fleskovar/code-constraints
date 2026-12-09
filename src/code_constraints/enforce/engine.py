@@ -187,6 +187,13 @@ def _analyze_bodies(root: Path, lang: str, project: Project) -> list[Finding]:
 
 
 def _parse(root: Path, lang: str) -> Project:
+    """The model of `root`, with the traits of its `rules.yaml` added."""
+    from code_constraints.core.traits import overlay_source
+
+    return overlay_source(_parse_code(root, lang), root, lang)
+
+
+def _parse_code(root: Path, lang: str) -> Project:
     if lang == "python":
         from code_constraints.python import parse_project
 

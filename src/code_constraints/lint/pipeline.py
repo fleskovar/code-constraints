@@ -32,6 +32,18 @@ class PipelineError(RuntimeError):
 
 
 def parse_source(path: Path, lang: str) -> Project:
+    """The model of the tree at `path`, with the traits that its `rules.yaml`
+    declares added (`core.traits`), so every consumer sees them as tags."""
+    from code_constraints.core.traits import TraitsError, overlay_source
+
+    project = _parse_code(path, lang)
+    try:
+        return overlay_source(project, path, lang)
+    except TraitsError as exc:
+        raise PipelineError(str(exc)) from exc
+
+
+def _parse_code(path: Path, lang: str) -> Project:
     from code_constraints import backend
 
     if backend.uses_odin(path):

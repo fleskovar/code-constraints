@@ -207,3 +207,175 @@ def test_render_gives_source_text() -> None:
     assert [render(v) for v in ("init", True, False, 3, ["A", "B"])] == [
         '"init"', "true", "false", "3", '["A", "B"]'
     ]
+
+
+# ---------------------------------------------------------------- Task 3
+
+
+def parsed(root: Path, lang: str = "python"):
+    from code_constraints.lint.pipeline import parse_source
+
+    return parse_source(root, lang)
+
+
+def klass(project, name: str):
+    return next(c for c in project.iter_classes() if c.name == name)
+
+
+PY_A = """\
+from cdec_rules import stateless, sealed
+
+class A:
+    def run(self) -> None: ...
+"""
+
+
+def test_overlay_adds_trait_with_origin(tmp_path: Path) -> None:
+    write(tmp_path, {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - classes: ["app.*"]\n    immutable: true\n'})
+    (rule,) = klass(parsed(tmp_path), "A").rules
+    assert rule.name == "immutable" and rule.origins == ("rules.yaml#traits[0]",)
+
+
+def test_overlay_method_selector(tmp_path: Path) -> None:
+    write(tmp_path, {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - methods: ["app.A.run"]\n    pure: true\n'})
+    a = klass(parsed(tmp_path), "A")
+    assert a.rules == [] and [r.name for r in a.operations[0].rules] == ["pure"]
+
+
+def test_overlay_renders_options_as_source_text(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    stateless: {mode: init, allow: [Clock]}\n    layer: domain\n'},
+    )
+    rules = {r.name: r for r in klass(parsed(tmp_path), "A").rules}
+    assert rules["stateless"].kwargs == {"mode": '"init"', "allow": '["Clock"]'}
+    assert rules["layer"].args == ['"domain"']
+
+
+def test_agreeing_duplicate_is_one_annotation(tmp_path: Path) -> None:
+    from code_constraints.core.traits import conflicts
+
+    write(
+        tmp_path,
+        {"app/a.py": PY_A.replace("class A:", "@sealed\nclass A:"),
+         ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    sealed: true\n'},
+    )
+    project = parsed(tmp_path)
+    (rule,) = klass(project, "A").rules
+    assert rule.origins == ("code", "rules.yaml#traits[0]")
+    assert conflicts(project) == []
+
+
+def test_same_options_in_other_spelling_do_not_conflict(tmp_path: Path) -> None:  # Review Focus 1
+    from code_constraints.core.traits import conflicts
+
+    write(
+        tmp_path / "cs",
+        {
+            "Svc.cs": """\
+                using CodeConstraints.Rules;
+                namespace App {
+                    [Stateless(Mode = "init", Deep = true, Allow = new[] { "B", "A" })]
+                    public class Svc { }
+                }
+                """,
+            ".cdec/rules.yaml": 'traits:\n  - classes: ["*Svc"]\n    stateless: {mode: init, deep: true, allow: [A, B]}\n',
+        },
+    )
+    write(
+        tmp_path / "py",
+        {"app/a.py": PY_A.replace("class A:", "@stateless\nclass A:"),
+         ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    stateless: {mode: strict}\n'},
+    )
+    for root, lang in ((tmp_path / "cs", "csharp"), (tmp_path / "py", "python")):
+        project = parsed(root, lang)
+        assert conflicts(project) == [], lang
+        assert len([r for c in project.iter_classes() for r in c.rules]) == 1, lang
+
+
+CONFLICTING = {
+    "app/a.py": PY_A.replace("class A:", '@stateless(mode="strict")\nclass A:'),
+    ".cdec/rules.yaml": 'language: python\ntraits:\n  - classes: ["app.A"]\n    stateless: {mode: init}\n',
+}
+
+
+def test_code_and_yaml_conflict(tmp_path: Path) -> None:
+    from code_constraints.core.traits import conflicts, load_traits
+
+    write(tmp_path, CONFLICTING)
+    project = parsed(tmp_path)
+    (conflict,) = conflicts(project, load_traits(tmp_path / ".cdec"))
+    assert (conflict.qualified_name, conflict.tag) == ("app.A", "stateless")
+    code, yaml_side = conflict.declarations
+    assert (code.origin, code.file, code.line) == ("code", "app/a.py", 4)
+    assert code.text == "@stateless(mode='strict')"
+    assert (yaml_side.origin, yaml_side.file, yaml_side.line) == ("rules.yaml#traits[0]", ".cdec/rules.yaml", 3)
+    assert yaml_side.text == "stateless: {mode: init}"
+
+
+def test_yaml_and_yaml_conflict(tmp_path: Path) -> None:
+    from code_constraints.core.traits import conflicts
+
+    write(
+        tmp_path,
+        {"app/a.py": PY_A,
+         ".cdec/rules.yaml": 'traits:\n  - classes: ["app.*"]\n    layer: a\n  - classes: ["app.A"]\n    layer: b\n'},
+    )
+    (conflict,) = conflicts(parsed(tmp_path))
+    assert [d.origin for d in conflict.declarations] == ["rules.yaml#traits[0]", "rules.yaml#traits[1]"]
+
+
+def test_views_split_a_conflict(tmp_path: Path) -> None:
+    from code_constraints.core.traits import views
+
+    write(tmp_path, CONFLICTING)
+    project = parsed(tmp_path)
+    code_view, yaml_view = views(project)
+    assert [r.origins for r in klass(code_view, "A").rules] == [()]
+    assert [r.origins for r in klass(yaml_view, "A").rules] == [("rules.yaml#traits[0]",)]
+    assert len(klass(project, "A").rules) == 2
+    assert views(parsed(write(tmp_path / "plain", {"app/a.py": PY_A}))) != []
+
+
+def test_views_without_conflict_is_the_project(tmp_path: Path) -> None:
+    from code_constraints.core.traits import views
+
+    project = parsed(write(tmp_path, {"app/a.py": PY_A}))
+    assert views(project) == [project] and views(project)[0] is project
+
+
+def test_glob_matching_nothing_is_silent(tmp_path: Path) -> None:
+    write(tmp_path, {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - classes: ["nothing.*"]\n    sealed: true\n'})
+    assert klass(parsed(tmp_path), "A").rules == []
+
+
+def test_invalid_traits_stop_parse_source(tmp_path: Path) -> None:
+    from code_constraints.lint.pipeline import PipelineError
+
+    write(tmp_path, {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - classes: ["a.*"]\n    imutable: true\n'})
+    with pytest.raises(PipelineError, match=r"traits\[0\]"):
+        parsed(tmp_path)
+
+
+def test_enforce_parse_applies_traits(tmp_path: Path) -> None:
+    from code_constraints.enforce.engine import _parse
+
+    write(tmp_path, {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    sealed: true\n'})
+    assert [r.name for r in klass(_parse(tmp_path, "python"), "A").rules] == ["sealed"]
+
+
+def test_frozen_rules_quiet_when_trait_moves_to_yaml(tmp_path: Path) -> None:  # Review Focus 2
+    from code_constraints.core.diff import diff_projects
+    from code_constraints.lint.config import build_rule
+    from code_constraints.lint.engine import run_checks
+
+    old = parsed(write(tmp_path / "old", {"app/a.py": PY_A.replace("class A:", "@immutable\nclass A:").replace("stateless, sealed", "immutable")}))
+    new = parsed(write(tmp_path / "new", {"app/a.py": PY_A, ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    immutable: true\n'}))
+    rule = build_rule({"id": "frozen", "type": "frozen-rules"})
+    report = run_checks(diff_projects(old, new), [rule], has_diff=True, baseline_project=old)
+    assert report.violations == []
+    removed = run_checks(
+        diff_projects(old, parsed(write(tmp_path / "gone", {"app/a.py": PY_A}))), [rule],
+        has_diff=True, baseline_project=old,
+    )
+    assert removed.violations  # the check itself still works

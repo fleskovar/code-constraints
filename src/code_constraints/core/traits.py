@@ -26,13 +26,16 @@ Spec: docs/superpowers/specs/2026-12-09-rules-yaml-traits-design.md
 
 from __future__ import annotations
 
+import ast
+import copy
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 
+from code_constraints.core.model import DiffStatus, Project, RuleAnnotation
 from code_constraints.core.rules import RULE_CATALOG, RuleSpec
 
 RULES_FILENAME = "rules.yaml"
@@ -218,3 +221,269 @@ def render(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return json.dumps(list(value))
     return json.dumps(str(value))
+
+
+# ---------------------------------------------------------------- the overlay
+
+
+def overlay_source(project: Project, source: Path, language: str) -> Project:
+    """Add the traits of the `rules.yaml` that governs `source` to `project`."""
+    from code_constraints.lint.config import find_config_dir
+
+    return apply_traits(project, load_traits(find_config_dir(Path(source))), language)
+
+
+def apply_traits(project: Project, entries: list[TraitEntry], language: str) -> Project:
+    """Give every element an entry selects the entry's traits. A trait that the
+    element already has with the same options is not repeated: the existing
+    annotation records the new origin. One with other options is added beside
+    it, and the element is in conflict. Returns `project`, changed in place."""
+    from code_constraints.lint.rules.base import match_any_glob
+
+    if not entries:
+        return project
+    for entry in entries:
+        for cls in project.iter_classes():
+            if cls.status == DiffStatus.REMOVED:
+                continue
+            if entry.selector == "classes":
+                if _selected(cls.qualified_name, entry, match_any_glob):
+                    for tag in entry.tags:
+                        _give(cls.rules, tag, entry.origin, language)
+                continue
+            for op in cls.operations:
+                if _selected(f"{cls.qualified_name}.{op.name}", entry, match_any_glob):
+                    for tag in entry.tags:
+                        _give(op.rules, tag, entry.origin, language)
+    return project
+
+
+def _selected(qn: str, entry: TraitEntry, match: Any) -> bool:
+    return match(qn, list(entry.globs)) and not (entry.ignore and match(qn, list(entry.ignore)))
+
+
+def annotation(tag: TagValue, origin: str, language: str) -> RuleAnnotation:
+    """A trait as the model holds a tag: its options as source text."""
+    name, args, kwargs = tag
+    return RuleAnnotation(
+        name=name,
+        args=[render(a) for a in args],
+        kwargs={_key(k, language): render(v) for k, v in kwargs},
+        origins=(origin,),
+    )
+
+
+def _key(name: str, language: str) -> str:
+    # C# spells options as properties (`Mode`, `Allow`); the others as written.
+    return name[:1].upper() + name[1:] if language == "csharp" else name
+
+
+def _give(rules: list[RuleAnnotation], tag: TagValue, origin: str, language: str) -> None:
+    new = annotation(tag, origin, language)
+    for i, existing in enumerate(rules):
+        if existing.name == new.name and same_options(new.name, existing, new):
+            if origin not in existing.origins:
+                before = existing.origins or (CODE,)
+                rules[i] = replace(existing, origins=(*before, origin))
+            return
+    rules.append(new)
+
+
+# ---------------------------------------------------------------- comparing
+
+
+#: Pairs of different tags that contradict each other on one element. Empty in
+#: this version; a pair added here is reported as a conflict like any other.
+CONTRADICTIONS: frozenset[frozenset[str]] = frozenset()
+
+_BOOLS = {"true": True, "false": False}
+
+
+def same_options(tag: str, a: RuleAnnotation, b: RuleAnnotation) -> bool:
+    """Whether two declarations of `tag` ask for the same thing: values parsed
+    as literals in any language's spelling, names case-insensitive, lists as
+    sets, and an option left out equal to its default."""
+    spec = RULE_CATALOG.get(tag)
+    return _normal(a, spec) == _normal(b, spec)
+
+
+def _normal(rule: RuleAnnotation, spec: RuleSpec | None) -> dict[str, Any]:
+    params = [p.lower() for p in spec.params] if spec else []
+    out: dict[str, Any] = {k.lower(): _norm_value(v) for k, v in (spec.defaults.items() if spec else ())}
+    for i, text in enumerate(rule.args):
+        out[params[i] if i < len(params) else f"#{i}"] = _norm_text(text)
+    for key, text in rule.kwargs.items():
+        out[key.lower()] = _norm_text(text)
+    return out
+
+
+def _norm_value(value: Any) -> Any:
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return frozenset(_norm_value(v) for v in value)
+    return value
+
+
+def _norm_text(text: str) -> Any:
+    raw = text.strip()
+    if raw.lower() in _BOOLS:
+        return _BOOLS[raw.lower()]
+    if raw.startswith("new") and "{" in raw:  # C#: new[] { "A", "B" }
+        raw = "[" + raw[raw.find("{") + 1 : raw.rfind("}")] + "]"
+    elif raw.startswith("{") and raw.endswith("}"):  # Lua: { "A", "B" }
+        raw = "[" + raw[1:-1] + "]"
+    try:
+        value = ast.literal_eval(raw)
+    except (ValueError, SyntaxError):
+        return raw
+    return _norm_value(value)
+
+
+# ---------------------------------------------------------------- conflicts
+
+
+@dataclass(frozen=True)
+class Declaration:
+    origin: str  # "code", "rules.yaml#traits[i]" or "rule:<id>"
+    text: str
+    file: str
+    line: int
+
+
+@dataclass(frozen=True)
+class Conflict:
+    qualified_name: str  # a class, or `<class>.<method>`
+    tag: str
+    declarations: tuple[Declaration, ...]
+
+
+def is_code(rule: RuleAnnotation) -> bool:
+    """Whether the code declares this tag."""
+    return not rule.origins or CODE in rule.origins
+
+
+def conflicts(project: Project, entries: list[TraitEntry] | None = None) -> list[Conflict]:
+    """Every element that declares one tag more than once with different
+    options, or two tags that contradict each other."""
+    lines = {e.origin: e.line for e in entries or []}
+    language = project.source_language
+    out: list[Conflict] = []
+    for cls in project.iter_classes():
+        if cls.status == DiffStatus.REMOVED:
+            continue
+        loc = cls.location
+        file, line = (loc.file, loc.start_line) if loc else ("", 0)
+        elements = [(cls.qualified_name, cls.rules)] + [
+            (f"{cls.qualified_name}.{op.name}", op.rules)
+            for op in cls.operations
+            if op.status != DiffStatus.REMOVED
+        ]
+        for qn, rules in elements:
+            out.extend(_element_conflicts(qn, rules, language, file, line, lines))
+    return out
+
+
+def _element_conflicts(
+    qn: str,
+    rules: list[RuleAnnotation],
+    language: str,
+    file: str,
+    line: int,
+    lines: dict[str, int],
+) -> list[Conflict]:
+    out: list[Conflict] = []
+    by_name: dict[str, list[RuleAnnotation]] = {}
+    for rule in rules:
+        by_name.setdefault(rule.name, []).append(rule)
+    for name, group in by_name.items():
+        if len(group) < 2 or all(same_options(name, group[0], r) for r in group[1:]):
+            continue
+        out.append(Conflict(qn, name, _declarations(group, language, file, line, lines)))
+    for pair in CONTRADICTIONS:
+        if pair <= set(by_name):
+            group = [r for n in sorted(pair) for r in by_name[n]]
+            out.append(Conflict(qn, " + ".join(sorted(pair)), _declarations(group, language, file, line, lines)))
+    return out
+
+
+def _declarations(
+    group: list[RuleAnnotation], language: str, file: str, line: int, lines: dict[str, int]
+) -> tuple[Declaration, ...]:
+    out: list[Declaration] = []
+    for rule in group:
+        for origin in rule.origins or (CODE,):
+            if origin == CODE:
+                out.append(Declaration(CODE, code_text(rule, language), file, line))
+            elif origin.startswith("rule:"):
+                out.append(Declaration(origin, yaml_text(rule), ".cdec/rules.yaml", 0))
+            else:
+                out.append(Declaration(origin, yaml_text(rule), f".cdec/{RULES_FILENAME}", lines.get(origin, 0)))
+    return tuple(out)
+
+
+def code_text(rule: RuleAnnotation, language: str) -> str:
+    """The tag as the code of `language` writes it."""
+    spec = RULE_CATALOG.get(rule.name)
+    parts = [*rule.args, *(f"{k} = {v}" if language == "csharp" else f"{k}={v}" for k, v in rule.kwargs.items())]
+    inner = f"({', '.join(parts)})" if parts else ""
+    if language == "csharp":
+        return f"[{spec.csharp_name if spec else rule.name}{inner}]"
+    if language in ("lua", "odin"):
+        return f"@cdec {spec.annotation_name if spec else rule.name}{inner}"
+    name = (spec.julia_name if language == "julia" else spec.python_name) if spec else rule.name
+    return f"@{name}{inner}"
+
+
+def yaml_text(rule: RuleAnnotation) -> str:
+    """The trait as an entry of `traits:` writes it."""
+    if rule.args and not rule.kwargs:
+        return f"{rule.name}: {', '.join(_plain(a) for a in rule.args)}"
+    if not rule.kwargs:
+        return f"{rule.name}: true"
+    body = ", ".join(f"{k[:1].lower() + k[1:]}: {_plain(v)}" for k, v in rule.kwargs.items())
+    return f"{rule.name}: {{{body}}}"
+
+
+def _plain(text: str) -> str:
+    value = _norm_text(text)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, frozenset):
+        return "[" + ", ".join(sorted(str(v) for v in value)) + "]"
+    return str(value)
+
+
+# ---------------------------------------------------------------- views
+
+
+def views(project: Project) -> list[Project]:
+    """The projects to check. With no conflict, `[project]`. Otherwise two
+    copies, so that both sides of every conflict are checked: in the first the
+    code's declaration stands, in the second the other one."""
+    if not conflicts(project):
+        return [project]
+    return [_view(project, keep_code=True), _view(project, keep_code=False)]
+
+
+def _view(project: Project, *, keep_code: bool) -> Project:
+    view = copy.deepcopy(project)
+    for cls in view.iter_classes():
+        for holder in [cls, *cls.operations]:
+            holder.rules = _resolved(holder.rules, keep_code)
+    return view
+
+
+def _resolved(rules: list[RuleAnnotation], keep_code: bool) -> list[RuleAnnotation]:
+    by_name: dict[str, list[RuleAnnotation]] = {}
+    for rule in rules:
+        by_name.setdefault(rule.name, []).append(rule)
+    out: list[RuleAnnotation] = []
+    for rule in rules:
+        group = by_name[rule.name]
+        if len(group) > 1 and not all(same_options(rule.name, group[0], r) for r in group[1:]):
+            code_only = not rule.origins or rule.origins == (CODE,)
+            if keep_code and not is_code(rule):
+                continue
+            if not keep_code and code_only:
+                continue
+        out.append(rule)
+    return out
