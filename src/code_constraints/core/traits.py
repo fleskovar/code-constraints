@@ -664,3 +664,70 @@ def declares_function_traits(project: Project, tags: frozenset[str] | set[str]) 
     return any(
         e.selector == "methods" and any(t[0] in tags for t in e.tags) for e in project.trait_entries
     )
+
+
+# ---------------------------------------------------------------- the views
+
+#: The choices a conflict offers, as the views list them. cdec takes none.
+CHOICE_LABELS = tuple(c.removeprefix("or ")[0].upper() + c.removeprefix("or ")[1:] for c in CHOICES)
+
+
+def trait_source(rule: RuleAnnotation) -> Literal["code", "yaml", "both"]:
+    """Where a trait is declared: in the code, in rules.yaml (a `traits:`
+    entry or a rule), or in both."""
+    if not is_code(rule):
+        return "yaml"
+    return "both" if any(o != CODE for o in rule.origins) else "code"
+
+
+def trait_payload(rule: RuleAnnotation, conflict: bool = False) -> dict[str, Any]:
+    """One trait as the views draw it."""
+    return {
+        "name": rule.name,
+        "args": list(rule.args),
+        "kwargs": dict(rule.kwargs),
+        "origins": list(rule.origins) or [CODE],
+        "source": trait_source(rule),
+        "conflict": conflict,
+    }
+
+
+def conflict_payload(conflict: Conflict) -> dict[str, Any]:
+    """A conflict as the views show it: what disagrees, and the choices."""
+    return {
+        "element": conflict.qualified_name,
+        "tag": conflict.tag,
+        "declarations": [
+            {"origin": d.origin, "text": d.text, "file": d.file, "line": d.line}
+            for d in conflict.declarations
+        ],
+        "choices": list(CHOICE_LABELS),
+    }
+
+
+def trait_lookup(project: Project):  # -> Callable[[str], list[dict[str, Any]]]
+    """`traits_for`, with the work shared: for a page that asks for many
+    elements of one project."""
+    conflicted = {(c.qualified_name, c.tag) for c in conflicts(project, project.trait_entries)}
+    classes = {c.qualified_name: c for c in project.iter_classes()}
+    index = TraitIndex.of(project)
+
+    def lookup(qn: str) -> list[dict[str, Any]]:
+        cls = classes.get(qn)
+        if cls is not None:
+            rules = cls.rules
+        else:
+            owner = classes.get(qn.rpartition(".")[0])
+            name = qn.rpartition(".")[2]
+            op = next((o for o in owner.operations if o.name == name), None) if owner else None
+            rules = op.rules if op is not None else index.for_function(qn)
+        return [trait_payload(r, (qn, r.name) in conflicted) for r in rules]
+
+    return lookup
+
+
+def traits_for(project: Project, qn: str) -> list[dict[str, Any]]:
+    """The traits of a class, method or free function, as the views draw them.
+    A free function's tags in the code are not in the model: the behaviour
+    views add them from the effects facts."""
+    return trait_lookup(project)(qn)

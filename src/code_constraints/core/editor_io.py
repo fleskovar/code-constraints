@@ -140,6 +140,7 @@ def _read_rules(raw: Any) -> list[RuleAnnotation]:
                 name=str(r["name"]),
                 args=[str(a) for a in r.get("args", []) or []],
                 kwargs={str(k): str(v) for k, v in (r.get("kwargs", {}) or {}).items()},
+                origins=tuple(str(o) for o in r.get("origins", []) or []),
             )
         )
     return out

@@ -722,3 +722,141 @@ def test_baselining_with_unparsed_project_records_yaml_locks(tmp_path: Path) -> 
 
     build_rule(LOCK_RULE).accept_current_state(ctx)
     assert list(load_locks(tmp_path / ".cdec")) == ["app.A.run"]
+
+
+# ---------------------------------------------------------------- Task 9
+
+CHOICE_LABELS = ["Change the tag in the code", "Change the entry in .cdec/rules.yaml", "Delete one of them"]
+
+
+def _node(graph: dict, name: str) -> dict:
+    return next(n for n in graph["nodes"] if n.get("name") == name)
+
+
+def test_class_graph_rule_has_origin_and_conflict(tmp_path: Path) -> None:
+    from code_constraints.core.graph_model import build_class_graph
+
+    write(tmp_path, {
+        "app/a.py": "from cdec_rules import sealed\n\n@sealed\nclass A:\n    def run(self) -> None: ...\n\nclass B: ...\n",
+        ".cdec/rules.yaml": 'traits:\n  - classes: ["app.A"]\n    sealed: true\n  - classes: ["app.B"]\n    immutable: true\n'
+                           '  - methods: ["app.A.run"]\n    pure: true\n',
+    })
+    graph = build_class_graph(parsed(tmp_path))
+    (sealed,) = _node(graph, "A")["rules"]
+    assert sealed == {"name": "sealed", "args": [], "kwargs": {}, "origins": ["code", "rules.yaml#traits[0]"],
+                      "source": "both", "conflict": False}
+    (immutable,) = _node(graph, "B")["rules"]
+    assert (immutable["source"], immutable["origins"]) == ("yaml", ["rules.yaml#traits[1]"])
+    (pure,) = _node(graph, "A")["operations"][0]["rules"]
+    assert (pure["name"], pure["source"]) == ("pure", "yaml")
+    assert _node(graph, "A")["conflicts"] == []
+
+    write(tmp_path, CONFLICTING)
+    rules = _node(build_class_graph(parsed(tmp_path)), "A")["rules"]
+    assert [(r["name"], r["source"], r["conflict"]) for r in rules] == [
+        ("stateless", "code", True), ("stateless", "yaml", True)
+    ]
+
+
+def test_class_graph_lists_conflicts_with_choices(tmp_path: Path) -> None:
+    from code_constraints.core.graph_model import build_class_graph
+
+    write(tmp_path, CONFLICTING)
+    (conflict,) = _node(build_class_graph(parsed(tmp_path)), "A")["conflicts"]
+    assert conflict == {
+        "element": "app.A",
+        "tag": "stateless",
+        "declarations": [
+            {"origin": "code", "text": "@stateless(mode='strict')", "file": "app/a.py", "line": 4},
+            {"origin": "rules.yaml#traits[0]", "text": "stateless: {mode: init}", "file": ".cdec/rules.yaml", "line": 3},
+        ],
+        "choices": CHOICE_LABELS,
+    }
+
+
+def test_sequence_lifeline_carries_traits() -> None:
+    from code_constraints.core.graph_model import build_sequence_graph
+    from code_constraints.core.model import Class, Lifeline, Package, Project, Sequence
+
+    a = Class(name="A", qualified_name="app.A",
+              rules=[RuleAnnotation("immutable", origins=("rules.yaml#traits[0]",))])
+    seq = Sequence(name="s", lifelines=[Lifeline("a", represents="A"), Lifeline("x", represents="Other")])
+    project = Project(source_language="python", sequences=[seq],
+                      packages=[Package(name="app", qualified_name="app", classes=[a])])
+    a_line, x_line = build_sequence_graph(project, "s")["lifelines"]
+    assert [(t["name"], t["source"]) for t in a_line["traits"]] == [("immutable", "yaml")]
+    assert x_line["traits"] == []
+
+
+def test_behaviour_payloads_carry_traits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from code_constraints.web.app import app
+
+    monkeypatch.setenv("CDEC_BEHAVIOUR_CACHE", "0")
+    write(tmp_path, {
+        "app/a.py": """\
+            class Store:
+                def __init__(self) -> None:
+                    self.items: list[int] = []
+
+            class A:
+                def __init__(self, store: Store) -> None:
+                    self.store = store
+
+                def run(self) -> None:
+                    self.store.items.append(1)
+            """,
+        ".cdec/rules.yaml": 'language: python\nrules: []\ntraits:\n  - classes: ["app.A"]\n    sealed: true\n'
+                            '  - methods: ["app.A.run"]\n    locked: true\n',
+    })
+    client = TestClient(app)
+    pid = client.post("/api/projects", json={"path": str(tmp_path), "lang": "python"}).json()["id"]
+
+    index = client.get(f"/api/projects/{pid}/behaviour").json()
+    run = next(f for f in index["functions"] if f["qn"] == "app.A.run")
+    assert [(t["name"], t["source"]) for t in run["traits"]] == [("locked", "yaml")]
+
+    comps = client.get(f"/api/projects/{pid}/behaviour/components").json()["doc"]["components"]
+    owner = next(c for c in comps if (c.get("type") or {}).get("symbol") == "app.A")
+    assert [(t["name"], t["source"]) for t in owner["traits"]] == [("sealed", "yaml")]
+
+
+def test_architecture_evidence_carries_traits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import shutil
+
+    from fastapi.testclient import TestClient
+
+    from code_constraints.web.app import app
+
+    monkeypatch.setenv("CDEC_BEHAVIOUR_CACHE", "0")
+    cases = Path(__file__).parent / "cases" / "architecture" / "architecture" / "polyglot" / "order-platform" / "inputs"
+    root = tmp_path / "platform"
+    shutil.copytree(cases / "src", root)
+    cfg = root / ".cdec"
+    cfg.mkdir()
+    shutil.copy(cases / "effects.yaml", cfg / "effects.yaml")
+    (cfg / "rules.yaml").write_text(
+        (cases / "rules.yaml").read_text(encoding="utf-8")
+        + 'traits:\n  - methods: ["app.OrderService.place"]\n    locked: true\n',
+        encoding="utf-8",
+    )
+    text = (cases / "architecture.yaml").read_text(encoding="utf-8")
+    (cfg / "architecture.yaml").write_text(
+        "\n".join("root: ." if line.startswith("root:") else line for line in text.splitlines()), encoding="utf-8"
+    )
+    client = TestClient(app)
+    pid = client.post("/api/projects", json={"path": str(root), "lang": "python"}).json()["id"]
+    evidence = [e for r in client.get(f"/api/projects/{pid}/architecture").json()["doc"]["relations"]
+                for e in r["evidence"]]
+    place = [e for e in evidence if e["esd"] == "app.OrderService.place"]
+    assert place and all([(t["name"], t["source"]) for t in e["traits"]] == [("locked", "yaml")] for e in place)
+    assert all(e["traits"] == [] for e in evidence if e["esd"] != "app.OrderService.place")
+
+
+def test_editor_json_keeps_origins() -> None:
+    from code_constraints.core.editor_io import project_from_json, project_to_json
+
+    project = _project_with(RuleAnnotation("immutable", origins=("rules.yaml#traits[0]",)))
+    (rule,) = next(project_from_json(project_to_json(project)).iter_classes()).rules
+    assert rule.origins == ("rules.yaml#traits[0]",)

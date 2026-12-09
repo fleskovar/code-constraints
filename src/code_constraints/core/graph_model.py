@@ -8,7 +8,7 @@ inheritance + association edge logic via `code_constraints.core.associations`.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from code_constraints.core.associations import resolve_association
 from code_constraints.core.model import (
@@ -20,6 +20,9 @@ from code_constraints.core.model import (
     Project,
     RuleAnnotation,
 )
+
+if TYPE_CHECKING:
+    from code_constraints.core.traits import Conflict
 
 # C# enum backing types (and the like) land in the base list (`enum X : byte`)
 # but are not supertypes — don't render them as external base nodes.
@@ -61,7 +64,10 @@ def build_class_graph(project: Project) -> dict[str, Any]:
     }
 
     notes = project.info.notes if project.info else {}
-    nodes: list[dict[str, Any]] = [_class_to_node(cls, notes) for cls in classes]
+    from code_constraints.core.traits import conflicts
+
+    found = conflicts(project, project.trait_entries)
+    nodes: list[dict[str, Any]] = [_class_to_node(cls, notes, found) for cls in classes]
 
     edges: list[dict[str, Any]] = []
     inheritance_pairs: set[tuple[str, str]] = set()
@@ -233,7 +239,17 @@ def build_class_graph(project: Project) -> dict[str, Any]:
     }
 
 
-def _class_to_node(cls: Class, notes: dict[str, str] | None = None) -> dict[str, Any]:
+def _class_to_node(
+    cls: Class, notes: dict[str, str] | None = None, found: list[Conflict] | None = None
+) -> dict[str, Any]:
+    """One class node. `found` are the trait conflicts of the project: those
+    of the class and its methods are listed on the node, and their traits are
+    marked, so the diagram shows the disagreement and the choices."""
+    from code_constraints.core.traits import conflict_payload
+
+    qn = cls.qualified_name
+    mine = [c for c in found or [] if c.qualified_name == qn or c.qualified_name.rpartition(".")[0] == qn]
+    marked = {(c.qualified_name, c.tag) for c in mine}
     package = cls.qualified_name.rsplit(".", 1)[0] if "." in cls.qualified_name else ""
     return {
         "id": cls.stable_id(),
@@ -246,14 +262,17 @@ def _class_to_node(cls: Class, notes: dict[str, str] | None = None) -> dict[str,
         # The reason of a design for this class (`ModelInfo.notes`).
         "note": (notes or {}).get(cls.qualified_name),
         "attributes": [_attr(a) for a in cls.attributes],
-        "operations": [_op(o) for o in cls.operations],
-        "rules": [_rule(r) for r in cls.rules],
+        "operations": [_op(o, (f"{qn}.{o.name}", marked)) for o in cls.operations],
+        "rules": [_rule(r, (qn, r.name) in marked) for r in cls.rules],
+        "conflicts": [conflict_payload(c) for c in mine],
         "location": _location(cls),
     }
 
 
-def _rule(r: RuleAnnotation) -> dict[str, Any]:
-    return {"name": r.name, "args": list(r.args), "kwargs": dict(r.kwargs)}
+def _rule(r: RuleAnnotation, conflict: bool = False) -> dict[str, Any]:
+    from code_constraints.core.traits import trait_payload
+
+    return trait_payload(r, conflict)
 
 
 def _attr(a: Attribute) -> dict[str, Any]:
@@ -268,7 +287,8 @@ def _attr(a: Attribute) -> dict[str, Any]:
     }
 
 
-def _op(o: Operation) -> dict[str, Any]:
+def _op(o: Operation, marks: tuple[str, set[tuple[str, str]]] = ("", set())) -> dict[str, Any]:
+    qn, marked = marks
     return {
         "name": o.name,
         "signature": o.signature(),
@@ -278,7 +298,7 @@ def _op(o: Operation) -> dict[str, Any]:
         "isAbstract": o.is_abstract,
         "status": o.status.value,
         "description": o.description,
-        "rules": [_rule(r) for r in o.rules],
+        "rules": [_rule(r, (qn, r.name) in marked) for r in o.rules],
     }
 
 
@@ -512,9 +532,14 @@ def build_sequence_graph(project: Project, name: str) -> dict[str, Any]:
     if seq is None:
         raise KeyError(f"sequence {name!r} not found")
 
+    from code_constraints.core.traits import trait_lookup
+
+    traits = trait_lookup(project)
+    by_name = _class_names(project)
     lifelines: list[dict[str, Any]] = []
     lifeline_id_by_name: dict[str, str] = {}
     for col, ll in enumerate(seq.lifelines):
+        cls_qn = by_name.get(ll.represents, "")
         lid = f"ll-{_seq_safe(ll.name)}"
         lifeline_id_by_name[ll.name] = lid
         lifelines.append({
@@ -523,6 +548,8 @@ def build_sequence_graph(project: Project, name: str) -> dict[str, Any]:
             "represents": ll.represents,
             "column": col,
             "status": ll.status.value,
+            # The traits of the class the lifeline stands for.
+            "traits": traits(cls_qn) if cls_qn else [],
         })
 
     messages: list[dict[str, Any]] = []
@@ -561,6 +588,18 @@ def build_sequence_graph(project: Project, name: str) -> dict[str, Any]:
             "fragmentCount": len(fragments),
         },
     }
+
+
+def _class_names(project: Project) -> dict[str, str]:
+    """Qualified class names by qualified name and by short name (when the
+    short name is unique), for the lifelines that name a type."""
+    out: dict[str, str] = {}
+    short: dict[str, list[str]] = {}
+    for c in project.iter_classes():
+        out[c.qualified_name] = c.qualified_name
+        short.setdefault(c.name, []).append(c.qualified_name)
+    out.update({n: qns[0] for n, qns in short.items() if len(qns) == 1 and n not in out})
+    return out
 
 
 def build_activity_change_list(project: Project) -> list[dict[str, Any]]:

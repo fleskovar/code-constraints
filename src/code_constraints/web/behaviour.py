@@ -113,6 +113,7 @@ def _traces_dir(cfg: Path | None) -> Path | None:
 def behaviour_index(project_id: str) -> dict[str, Any]:
     """Every function of the behaviour model, for the function list."""
     model, source, language, cfg = _model(project_id)
+    traits = _function_traits(model)
     functions = []
     for qn in model.functions():
         f = model.summaries[qn].facts
@@ -122,6 +123,7 @@ def behaviour_index(project_id: str) -> dict[str, Any]:
             "flavor": f.flavor, "effects": model.signature_text(qn),
             "writes": any(k in ("W", "M", "E") for kinds in sig.values() for k in kinds),
             "unknown": any("?" in kinds for kinds in sig.values()),
+            "traits": traits(qn),
         })
     return {
         "language": language,
@@ -179,6 +181,12 @@ def behaviour_components(project_id: str, scope: str = "all") -> dict[str, Any]:
         doc = component_graph(model, cmap, scope).to_json()
     except ScopeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    traits = _function_traits(model)
+    # The graph is cached on the model: give the page copies.
+    doc = {**doc, "components": [
+        {**c, "traits": traits(str((c.get("type") or {}).get("symbol") or c["id"]))}
+        for c in doc["components"]
+    ]}
     return {"doc": doc, "svg": render_svg(doc)}
 
 
@@ -212,7 +220,7 @@ def architecture_view(project_id: str, traces: bool = False, focus: str = "") ->
         model, declared = derive_architecture(cfg, Path(info.path), spans=spans)
     except ArchitectureFileError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    doc = model.to_json()
+    doc = _with_evidence_traits(model.to_json(), model.models)
     findings = compare(model, declared, load_baseline(baseline_path(cfg)) if cfg else None)
     return {
         "doc": doc,
@@ -223,6 +231,50 @@ def architecture_view(project_id: str, traces: bool = False, focus: str = "") ->
                       "message": f.message} for f in findings],
         "focus": _container_of(doc, cfg, Path(info.path), focus) if focus else "",
     }
+
+
+# ------------------------------------------------------------------ traits
+
+
+def _function_traits(model: Any):  # -> Callable[[str], list[dict[str, Any]]]
+    """The traits of a class or function of a behaviour model, as the views
+    draw them: from the model's project (code and rules.yaml), plus the code
+    tags of a free function, which the project does not carry."""
+    from code_constraints.core.traits import trait_lookup
+
+    project = getattr(model.env, "project", None)
+    lookup = trait_lookup(project) if project is not None else (lambda _qn: [])
+
+    def traits(qn: str) -> list[dict[str, Any]]:
+        out = lookup(qn)
+        summary = model.summaries.get(qn)
+        if summary is None or summary.facts.owner:
+            return out
+        have = {t["name"] for t in out}
+        f = summary.facts
+        for name, kwargs in sorted(f.tags.items()):
+            if name in have:
+                continue
+            out.append({
+                "name": name, "args": [str(a) for a in f.tag_args.get(name, [])],
+                "kwargs": {str(k): str(v) for k, v in (kwargs or {}).items()},
+                "origins": ["code"], "source": "code", "conflict": False,
+            })
+        return out
+
+    return traits
+
+
+def _with_evidence_traits(doc: dict[str, Any], models: dict[str, Any]) -> dict[str, Any]:
+    """The architecture with the traits of the function behind each piece of
+    evidence, so a relation shows the constraints of the code it comes from."""
+    lookups = {cid: _function_traits(m) for cid, m in models.items()}
+    for rel in doc["relations"]:
+        rel["evidence"] = [
+            {**e, "traits": lookups[e["container"]](e["esd"]) if e.get("container") in lookups else []}
+            for e in rel["evidence"]
+        ]
+    return doc
 
 
 # ------------------------------------------------------------------ watched spines
