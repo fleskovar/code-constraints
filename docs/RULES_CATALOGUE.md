@@ -20,6 +20,7 @@ failing code look like.
 | [1.2](#12-dependency--layering) | Dependency & layering — `forbidden-references`, `forbidden-package-references`, `no-cyclic-package-dependencies`, `layer-dependencies` | |
 | [1.3](#13-shape--complexity) | Shape & complexity — `dangling-classes`, `subclass-naming`, `max-class-fanout` | |
 | [2](#2--source-level-constraint-tags) | **Constraint tags** — decorators/attributes written in the code | source |
+| [2.T](#traits-in-rulesyaml) | **Traits in rules.yaml** — the same tags given by glob, their origins, and conflicts (`T-`) | `.cdec/rules.yaml` |
 | [3](#3--the-reference-gate) | **The reference gate** — `reference-architecture`: freeze the whole public shape | `.cdec/rules.yaml` + `reference.xmi` |
 | [4](#4--implementation-locks) | **Implementation locks** — `implementation-locks`: freeze a body byte-for-meaning | `.cdec/rules.yaml` |
 | [5](#5--escape-hatches--suppression) | Escape hatches & suppression | |
@@ -50,6 +51,10 @@ them, so one command gives one report without coupling four different analyses.
 `architecture` (§9) gates the solution architecture the way D gates the public shape: it
 derives the view through E's effect summaries, pins it in `architecture.json`, and keys
 its issues as `R-`.
+
+A trait that the code and `.cdec/rules.yaml` declare with different options is reported
+under its own prefix, `T-`, and cannot be excepted: see
+[Traits in rules.yaml](#traits-in-rulesyaml).
 
 A fifth engine is advisory: `abstraction-candidates` (§7) reads the bodies and reports code
 that does the same job. Its issues key as `V-`, from the two qualified names.
@@ -1250,7 +1255,8 @@ every `rules.yaml` rule, but has no tags. The `implementation-locks` rule refuse
 > **[per-language guides](languages/README.md)**.
 
 Freeze the *presence* of these tags over time with [`frozen-rules`](#frozen-rules) —
-otherwise a failing constraint can be silenced by deleting its tag.
+otherwise a failing constraint can be silenced by deleting its tag. Or give them in
+`.cdec/rules.yaml` instead: see [Traits in rules.yaml](#traits-in-rulesyaml).
 
 ---
 
@@ -1590,6 +1596,10 @@ classes. Violations are keyed under the entry (`V-` keys). When a class is cover
 rule and by a tag, each reports on its own: the rule is the guarantee outside the code, and
 it holds even if the tag is looser or missing. Svelte is skipped by name.
 
+The matching classes carry the `stateless` trait with the origin `rule:<id>`, so the diagrams
+draw the badge (with the `⚙` mark). `tag-conformance` leaves a trait that only the rule gives
+to the rule. See [Traits in rules.yaml](#traits-in-rulesyaml).
+
 **Placeholders:** `{qualified_name}`, `{detail}`, `{message}`
 
 ```yaml
@@ -1854,6 +1864,69 @@ A locked implementation may only change with a lead's approval:
 To ship without re-baselining (audited, discouraged):
   cdec check --bypass-locks --bypass-reason "<why>"
 ```
+
+---
+
+## Traits in rules.yaml
+
+Every tag above can also be given in `.cdec/rules.yaml`, without touching the code. A
+`traits:` entry picks classes or methods by glob and names the traits they carry:
+
+```yaml
+traits:
+  - classes: ["orders.domain.*"]        # qualified class names
+    ignore: ["orders.domain.Legacy*"]   # optional
+    immutable: true                     # a trait with no options
+    layer: domain                       # a trait with one value
+    stateless: {mode: init, deep: true} # a trait with options
+  - methods: ["orders.Pricer.price"]    # <class>.<method>, or <package>.<module>.<function>
+    pure: true
+    locked: true
+```
+
+- Give exactly one of `classes` or `methods`. A class-only trait (`sealed`, `immutable`,
+  `stateless`, `owns`, `invariant`, `layer`) cannot be given to a method.
+- The option names and values are those of the tag; an unknown trait, an unknown option or
+  `false` stops the run with the entry's index (`traits[2]`) in the message.
+- A glob that matches nothing is not an error: a class added later is covered from day one.
+- In Python, a free function is named `<package>.<module>.<function>`, as the effects engine
+  names it.
+
+**A trait from rules.yaml is the same trait as the tag.** It is added to the model after the
+code is parsed, so every consumer sees it: `tag-conformance` checks it (`F-` keys), the
+effects engine checks `pure`, `effects` and `spine`, `implementation-locks` freezes a
+`locked` element, `frozen-rules` and the diff see it, and the diagrams draw it.
+
+Two rules give traits too:
+
+- [`stateless-classes`](#stateless-classes) gives `stateless` to its classes. The rule checks
+  them, under its own `V-` keys; `tag-conformance` does not check them a second time.
+- [`implementation-locks`](#4--implementation-locks) `targets:` gives `locked` to what they match.
+
+**Where each trait comes from.** Every trait remembers its origins: `code`,
+`rules.yaml#traits[i]` or `rule:<id>`. In the web app, a badge from rules.yaml has a `⚙` mark,
+a badge declared in both places `⚙+`, and the tooltip names each origin. The same badges are
+on the class diagram, the editor, sequence lifelines, the Behaviour page's function lists, and
+the components and architecture details.
+
+**Conflicts (`T-` keys).** The code and rules.yaml may agree (the same trait with the same
+options, in any spelling: `@stateless(mode="init")` and `stateless: {mode: init}`); then the
+element has the trait once, with both origins. When they disagree — the same trait with
+different options, from the code and rules.yaml or from two entries — `cdec check` reports
+an error under the `traits` engine:
+
+```
+[T-3F09A1C2] [error] [trait-conflict] pricing.Pricer: 'pricing.Pricer' declares trait 'stateless'
+2 times with different options: in code (pricing/pricer.py:5) @stateless(mode='init') and in
+.cdec/rules.yaml:6 (traits[0]) stateless: {mode: strict}. cdec will not choose. Change the tag
+in the code, change the entry in .cdec/rules.yaml, or delete one of them.
+```
+
+- A conflict **cannot be excepted**: `cdec exceptions allow` refuses a `T-` key. Fix one side.
+- cdec does not choose. Until it is fixed, the checks run once with each declaration, so
+  neither side's violations are hidden.
+- In the class diagram the conflicting badges are red; a click lists the declarations side
+  by side, with file and line, and the three choices. Nothing on that page changes the code.
 
 ---
 

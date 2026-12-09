@@ -447,6 +447,7 @@ The prefix names which kind of rule reported it:
 | `F-` | `tag-conformance` (Part 5) |
 | `L-` | `implementation-locks` (Part 6) |
 | `R-` | `reference-architecture` (Part 7) |
+| `T-` | a trait declared in the code and in `.cdec/rules.yaml` with different options ([Traits in rules.yaml](RULES_CATALOGUE.md#traits-in-rulesyaml)) |
 
 The key hashes *what* the issue is — rule kind, element, discriminator — and never where
 it sits, nor which `rules.yaml` entry surfaced it, so:

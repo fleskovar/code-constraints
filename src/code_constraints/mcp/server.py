@@ -736,11 +736,21 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 out["not_grandfathered"] = [
                     {"key": v.key(), "qualified_name": v.qualified_name} for v in refused
                 ]
-                out["hint"] = (
-                    "Lock violations are never grandfathered as exceptions. Accept one "
-                    "with cdec_accept(what=['locks'], force=True, target=[...]), naming "
-                    "the approved element, and only with the user's approval."
-                )
+                hints = []
+                if any(v.key_engine != "traits" for v in refused):
+                    hints.append(
+                        "Lock violations are never grandfathered as exceptions. Accept one "
+                        "with cdec_accept(what=['locks'], force=True, target=[...]), naming "
+                        "the approved element, and only with the user's approval."
+                    )
+                if any(v.key_engine == "traits" for v in refused):
+                    hints.append(
+                        "Trait conflicts (T- keys) are never grandfathered: the code and "
+                        ".cdec/rules.yaml declare a trait with different options, and cdec "
+                        "will not choose. Ask the user which side to change, or whether to "
+                        "delete one of them."
+                    )
+                out["hint"] = " ".join(hints)
         out["rules_file"] = _rel(roots, cfg_dir / RULES_FILENAME)
         return out
 

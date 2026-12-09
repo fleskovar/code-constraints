@@ -432,6 +432,9 @@ Placeholders: `{qualified_name}`, `{rule}`, `{detail}`, `{message}`
       collaborator. Do not delete the tag.
 ```
 
+A tag can also be given in `.cdec/rules.yaml` under `traits:` (see `./tags.md`). These rules
+check it the same way.
+
 ### `stateless-classes`
 
 Fails when a class chosen by glob holds state. It runs the checks of the `stateless` tag

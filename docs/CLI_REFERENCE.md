@@ -578,6 +578,7 @@ committed, reviewable diff — and it can be withdrawn later.
 | `F-` | `tag-conformance` | yes |
 | `L-` | `implementation-locks` | **no** — see below |
 | `R-` | `reference-architecture` | yes |
+| `T-` | a trait declared in the code and in `.cdec/rules.yaml` with different options (`traits:`) | **no** — fix one side; cdec does not choose |
 
 The key is a hash of *what* the issue is (which kind of rule, the element, a
 discriminator), never of *where* it is, and never of which `rules.yaml` entry surfaced it.

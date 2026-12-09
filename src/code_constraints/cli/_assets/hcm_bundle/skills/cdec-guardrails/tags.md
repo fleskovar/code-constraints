@@ -19,6 +19,27 @@ each tag in the model, shows it as a badge on the diagram, and includes it in th
 A tag enforces nothing until its rule is in `.cdec/rules.yaml`. Add a `frozen-rules` rule
 too, or a developer can delete the tag to make a check pass.
 
+## Traits in `.cdec/rules.yaml`
+
+Every tag can also be given in `.cdec/rules.yaml`, by glob, without changing the code:
+
+```yaml
+traits:
+  - classes: ["app.domain.*"]          # or methods: ["app.Pricer.price"]
+    ignore: ["app.domain.Legacy"]
+    immutable: true
+    stateless: {mode: init}
+```
+
+A trait from the file is the same trait as the tag: the same rules check it, and the diagrams
+draw it with a `⚙` mark (`⚙+` when the code and the file both declare it). A
+`stateless-classes` rule and the `targets` of `implementation-locks` give traits too.
+
+When the code and the file declare one trait with different options, `cdec check` reports a
+`T-` conflict. It cannot be accepted as an exception, and cdec does not choose. Do not pick a
+side yourself: tell the user what each side says, and ask whether to change the tag in the
+code, change the entry in `.cdec/rules.yaml`, or delete one of them.
+
 ## The watched function: `spine`
 
 `spine` marks a function the team follows from one version to the next: the main loop of a

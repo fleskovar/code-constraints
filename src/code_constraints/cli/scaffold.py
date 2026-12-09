@@ -546,6 +546,19 @@ rules: []
 #   type: abstraction-candidates
 #   severity: warning
 #   verdicts: [equivalent, guard-extension, parameterizable]
+
+# ---------------------------------------------------------------------------
+# Traits: the constraint tags, given here instead of in the code. Classes or
+# methods by glob; the same options as the tag. The diagrams draw them with a
+# ⚙ mark. When the code and this file give one trait different options,
+# `cdec check` reports a T- conflict that cannot be excepted: fix one side.
+#
+# traits:
+#   - classes: ["myapp.domain.*"]
+#     immutable: true
+#     stateless: {{mode: init}}
+#   - methods: ["myapp.pricing.Pricer.price"]
+#     pure: true
 """
 
 _README_TEMPLATE = """\

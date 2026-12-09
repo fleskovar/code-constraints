@@ -874,3 +874,58 @@ def test_class_diagram_from_xmi_names_the_yaml_line(tmp_path: Path) -> None:
     graph = client.get(f"/api/xmi/{xmi}/model", params={"diagram": "class"}).json()
     (conflict,) = _node(graph, "A")["conflicts"]
     assert [(d["file"], d["line"]) for d in conflict["declarations"]] == [("app/a.py", 4), (".cdec/rules.yaml", 3)]
+
+
+# ---------------------------------------------------------------- Task 11
+
+
+def test_refusing_a_conflict_says_what_to_do() -> None:
+    from code_constraints.waivers.model import Issue, NotWaivable
+
+    issue = Issue(engine="traits", rule="trait-conflict", qualified_name="app.A", detail="stateless",
+                  waivable=False)
+    with pytest.raises(NotWaivable) as err:
+        issue.to_waiver()
+    text = str(err.value)
+    assert "trait conflict" in text and "cdec will not choose" in text and CHOICES in text
+
+
+def test_automatic_exceptions_names_trait_conflicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from code_constraints.cli.__main__ import app
+
+    write(tmp_path, {**CONFLICTING, ".cdec/rules.yaml": CONFLICTING[".cdec/rules.yaml"] + "source: .\nrules: []\n"})
+    monkeypatch.chdir(tmp_path)
+    out = CliRunner().invoke(app, ["check", "--automatic-exceptions", "rules"]).output
+    assert "1 trait conflict(s) were NOT grandfathered" in out, out
+    assert "lock violation" not in out, out
+
+
+def test_mcp_accept_names_trait_conflicts(tmp_path: Path) -> None:
+    import anyio
+
+    from code_constraints.mcp.server import build_server
+
+    write(tmp_path, {**CONFLICTING, ".cdec/rules.yaml": CONFLICTING[".cdec/rules.yaml"] + "source: .\nrules: []\n"})
+
+    async def go():
+        return await build_server(tmp_path).call_tool("cdec_accept", {"what": ["rules"]})
+
+    out = anyio.run(go).structured_content
+    assert [c["key"][:2] for c in out["not_grandfathered"]] == ["T-"]
+    assert "cdec will not choose" in out["hint"] and "Lock violations" not in out["hint"], out["hint"]
+
+
+def test_scaffold_traits_example_loads_when_uncommented(tmp_path: Path) -> None:
+    import yaml
+
+    from code_constraints.cli.scaffold import _RULES_TEMPLATE
+    from code_constraints.core.traits import load_traits
+
+    text = _RULES_TEMPLATE.format(lang="python", source="src")
+    yaml.safe_load(text)
+    block = text.split("# traits:")[1]
+    write(tmp_path, {".cdec/rules.yaml": "traits:" + "\n".join(
+        line[1:] if line.startswith("#") else line for line in block.splitlines())})
+    assert [e.selector for e in load_traits(tmp_path / ".cdec")] == ["classes", "methods"]

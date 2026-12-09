@@ -146,7 +146,9 @@ stdout (stdout is the protocol stream).
 Each violation carries a key whose prefix names the engine that produced it — `V-` a model
 rule, `F-` `tag-conformance`, `L-` `implementation-locks`, `R-` `reference-architecture` and `architecture`,
 `E-` a behaviour rule (`forbidden-effects`, `effect-signature-lock`, `forbidden-hazards`,
-`forbidden-interactions`, `context-boundaries`, `writers-only`, …).
+`forbidden-interactions`, `context-boundaries`, `writers-only`, …), `T-` a trait that the code
+and `.cdec/rules.yaml` declare with different options (never acceptable; ask the user which
+side to change).
 
 ### The behaviour model (Python, C# and TypeScript)
 

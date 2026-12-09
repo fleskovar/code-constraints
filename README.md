@@ -49,6 +49,7 @@ writes a lot of code that compiles and passes the tests, but it does not know yo
 | Agree on a target before anybody writes code | A model of the target that you draw or edit as JSON, shown as a diff against the code. Green is still to build. |
 | Stop the design from drifting | Rules in one YAML file: layers, forbidden dependencies, cycles, naming, fan-out, new or removed classes, a frozen reference. |
 | Put a constraint on one class or one method | Tags in the code (`@sealed`, `@immutable`, `@stateless`, `@factory`, `@layer`, …) that the gate checks against the method bodies. |
+| Put the same constraints on many classes, without touching the code | `traits:` in `.cdec/rules.yaml`: classes or methods by glob. The diagrams mark them with `⚙`. When the code and the file disagree, the check fails until you fix one side; cdec does not choose. |
 | Freeze code that nobody may change | `@locked`: a digest of the syntax tree. Reformatting passes. A changed operator fails. |
 | Adopt rules on a codebase that already breaks them | Accept today's violations once. After that, only new violations fail. |
 | Make each exception a reviewed decision | Each issue has a stable key. An exception is a line in `.cdec/rules.yaml`, with a reason, in the pull request diff. |

@@ -772,7 +772,7 @@ def _apply_automatic_exceptions(
             f"--automatic-exceptions rules: recorded {len(grandfathered)} exception(s) "
             f"in {path}"
         )
-        refused = [v for v in report.violations if not v.waivable]
+        refused = [v for v in report.violations if not v.waivable and v.key_engine != "traits"]
         if refused:
             typer.echo(
                 f"  {len(refused)} lock violation(s) were NOT grandfathered — a frozen "
@@ -782,6 +782,14 @@ def _apply_automatic_exceptions(
             )
             for v in refused:
                 typer.echo(f"    - [{v.key()}] {v.qualified_name}")
+        conflicted = [v for v in report.violations if not v.waivable and v.key_engine == "traits"]
+        if conflicted:
+            typer.echo(
+                f"  {len(conflicted)} trait conflict(s) were NOT grandfathered — the code "
+                f"and .cdec/rules.yaml disagree, and cdec will not choose. Fix one side:"
+            )
+            for v in conflicted:
+                typer.echo(f"    - [{v.key()}] {v.qualified_name} ({v.signature})")
 
 
 def _snapshot_project_reference(

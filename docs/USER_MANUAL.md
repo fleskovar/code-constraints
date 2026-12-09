@@ -214,6 +214,24 @@ With two models, three buttons change the canvas at once:
 | Red | Removed from the original model. |
 | Yellow | Both have it, with different members. |
 
+**Traits.** A class or a method can carry traits: `sealed`, `immutable`, `stateless`, `pure`,
+`locked` and the other constraint tags. Each one is a coloured badge. A trait can come from a
+tag in the code or from a `traits:` entry or a rule in `.cdec/rules.yaml`:
+
+| Badge | Meaning |
+|---|---|
+| `immut` | The code declares it. |
+| `immut ⚙` | `.cdec/rules.yaml` declares it. |
+| `immut ⚙+` | The code and `.cdec/rules.yaml` both declare it, the same way. |
+| Red badge | The code and `.cdec/rules.yaml` declare it with different options. |
+
+Hold the pointer over a badge to see its options and where each declaration is. Select a red
+badge to see the declarations side by side, with the file and the line, and the three choices:
+change the tag in the code, change the entry in `.cdec/rules.yaml`, or delete one of them.
+cdec does not choose for you, and `cdec check` fails with a `T-` issue until you fix it. The
+**Legend** explains the marks. Sequence lifelines, the function list of the Behaviour page and
+the details of the components and the architecture show the same badges.
+
 **Add a model file…** adds a file to both lists.
 
 The class diagram has the same controls in **View** and in **Edit**: the side panel with the
@@ -687,6 +705,11 @@ Two limits:
 7. If the rule that checks the tag is not on, turn it on in the last step.
 
 The tab **Constraints in the code** of the Rules page lists every tag in the project.
+
+To give a constraint without changing the code, add a `traits:` entry to `.cdec/rules.yaml`
+instead, for example `- classes: ["app.domain.*"]` and `immutable: true`. One entry can cover
+a whole package. The diagram marks those badges with `⚙`. See
+[Traits in rules.yaml](RULES_CATALOGUE.md#traits-in-rulesyaml).
 
 ### 7.4 Accept an issue
 

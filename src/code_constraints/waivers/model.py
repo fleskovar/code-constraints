@@ -75,7 +75,7 @@ class Issue:
 
 
 def _not_waivable_message(issue: Issue) -> str:
-    """Locks are the only non-exceptable engine, and the message has to say what
+    """Locks and trait conflicts cannot be excepted, and the message has to say what
     to do instead — a dead end here is a dead end for the whole workflow."""
     if issue.engine == "lock":
         return (
@@ -104,5 +104,14 @@ def _not_waivable_message(issue: Issue) -> str:
             f"`effect_locks:` section of .cdec/rules.yaml:\n"
             f"    cdec check --automatic-exceptions effects --target "
             f"{issue.qualified_name} --force"
+        )
+    if issue.engine == "traits":
+        from code_constraints.core.traits import CHOICES
+
+        return (
+            f"{issue.key} is a trait conflict on '{issue.qualified_name}': the code and "
+            f".cdec/rules.yaml declare '{issue.detail}' with different options. A conflict "
+            f"cannot be accepted as an exception, and cdec will not choose. "
+            f"{', '.join(CHOICES)}."
         )
     return f"{issue.key}: issues from engine {issue.engine!r} cannot be accepted."

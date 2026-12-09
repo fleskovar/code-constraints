@@ -78,6 +78,7 @@ Summary: 2 error(s), 0 warning(s).
   | `L-` | `implementation-locks` | Did a frozen implementation change? |
   | `R-` | `reference-architecture`, `architecture` | Is the public shape different from the reference? Do the services talk as declared? |
   | `E-` | Behaviour rules | Does the code do only what it may: effects, writers, hazards, contexts, locked behaviour? |
+  | `T-` | Trait conflicts | Do the code and `.cdec/rules.yaml` declare a trait the same way? |
 
 - A key comes from what the issue is, not from where it is. It stays the same when the
   code moves or when the format changes.
@@ -211,6 +212,13 @@ skill, file `reading.md`, tells what each hazard and overlay means.
   `ownership` means a container writes a table or topic of another. `stale` means a
   declared relation that no code does. `new-relation` and `new-container` compare with the
   pinned baseline: a decision for a person.
+
+**`T-` — the code and `.cdec/rules.yaml` disagree about a trait.**
+
+- The message names both declarations, with file and line. It cannot be accepted as an
+  exception, and cdec does not choose.
+- Do not pick a side. Tell the user what each side says and ask: change the tag in the code,
+  change the entry in `.cdec/rules.yaml`, or delete one of them. Then make that change.
 
 ## Record an exception
 
