@@ -6,10 +6,28 @@ a rule that the team agreed on. Junior developers, external contributors and cod
 then work inside the agreed boundaries, not around them.
 
 ```bash
+# Install
 pip install code-constraints
-cdec ui                      # open the web app on the folder of your project
-cdec check                   # the gate: one command, one exit code
+
+# Add the agent files (skills, subagents, commands, context) to a project, or remove them.
+# Run this in the root of the project. It needs apm: https://github.com/microsoft/apm
+cdec apm install -t claude
+cdec apm uninstall
+
+# Update cdec, then the agent files of the project
+pip install -U code-constraints          # standalone install: cdec update
+cdec apm install
+
+# Start the web app on the folder of your project
+cdec ui
+
+# Create the .cdec/ files, then run the gate: one command, one exit code
+cdec init --lang python --source src
+cdec check
 ```
+
+`cdec apm install` takes the agent files from the installed `cdec`, not from the network.
+Thus the files always match the version of `cdec`. See [Agent skills](#agent-skills).
 
 It supports Python, C#, Odin, Lua, Julia, TypeScript and Svelte 5. It needs Python only:
 there is no Graphviz, no Java and no other external program to install.
@@ -120,12 +138,12 @@ Node 20+. To update it, run `cdec update`.
 
 ```bash
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/fleskovar/code_constraints/main/install/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/fleskovar/code-constraints/main/install/install.sh | bash
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/fleskovar/code_constraints/main/install/install.ps1 | iex
+irm https://raw.githubusercontent.com/fleskovar/code-constraints/main/install/install.ps1 | iex
 ```
 
 See [install/README.md](install/README.md) for the configuration and the uninstall steps.
@@ -341,9 +359,9 @@ Three integrations work together:
   runs `cdec-mcp` as a stdio server. The agent calls the gate, the review loop, the model
   pipeline and the Timeline as tools, and reads structured JSON. See
   [the MCP guide](docs/MCP.md).
-- **The hcm bundle.** Skills, a subagent and a command that teach the agent the workflow:
-  plan the architecture first, propose it, wait for approval, then implement. See
-  [Agent skills](#agent-skills-hcm-bundle).
+- **The agent files.** Skills, subagents and commands that teach the agent the workflow:
+  plan the architecture first, propose it, wait for approval, then implement. Install them
+  with `cdec apm install` or `cdec hcm install`. See [Agent skills](#agent-skills).
 - **A locked plan with the Stop hook.** `cdec plan lock PLAN` makes the plan the goal and
   adds the rule `locked-plan`. It also adds a Stop hook to `.claude/settings.local.json`.
   Claude Code then runs `cdec check` before it ends a turn. While the check fails, the agent
@@ -619,11 +637,12 @@ the Odin port and `py-ast/1` in Python. After a change of backend, a Python lock
 
 ---
 
-## Agent skills (hcm bundle)
+## Agent skills
 
-`cdec` ships a bundle for [hcm](https://github.com/fleskovar/harness_config_manager), the
-harness config manager. hcm installs it into Claude Code, GitHub Copilot, OpenCode,
-Reasonix and Pi. With the bundle, the agent plans the architecture first, proposes it as a
+`cdec` ships the agent files for coding agents: skills, subagents, commands and a context
+section. [APM](https://github.com/microsoft/apm) or
+[hcm](https://github.com/fleskovar/harness_config_manager) installs them into Claude Code,
+GitHub Copilot, Cursor, OpenCode and other harnesses. With these files, the agent plans the architecture first, proposes it as a
 model with `cdec propose`, and writes the implementation only after a person approves it.
 It also reads what the code does with the behaviour diagrams, explains a codebase, plans
 refactors that keep the behaviour, and reports how a change made the code evolve.
@@ -652,8 +671,23 @@ refactors that keep the behaviour, and reports how a change made the code evolve
 | Command | `/cdec-plan-simplify` | Plans the simplification of an area, and stops for the review. |
 | Command | `/cdec-review-change` | Reviews the current work against a base, and writes the change report. |
 
-**Install it.** This needs Node.js for hcm. Run the `cdec` of the project environment in
-the root of the project:
+**Install it with APM.** Run the `cdec` of the project environment in the root of the
+project:
+
+```bash
+cdec apm install -t claude                         # more harnesses: -t claude -t copilot
+cdec apm uninstall                                 # remove every file that it installed
+```
+
+`cdec apm install` writes an APM package to `.cdec_cache/apm/code-constraints/`, from the
+files of the installed `cdec`. Then it runs `apm install` on that folder. Nothing comes from
+the network, so the files match the version of `cdec`. Commit `apm.yml` and `apm.lock.yaml`
+with the installed files. After an upgrade of `code-constraints`, run `cdec apm install`
+again. Git does not track the package folder, so on a new clone run `cdec apm install`, not
+`apm install`.
+
+**Install it with hcm.** This needs Node.js for hcm. Run the `cdec` of the project
+environment in the root of the project:
 
 ```bash
 npm install -g harness-config-manager
@@ -719,7 +753,8 @@ starts an interactive session.
 | `cdec plan …` | `set`, `accept`, `dismiss`, `lock`, `unlock`, `delete` a plan. |
 | `cdec agent-hook [on\|off]` | Add or remove the Claude Code Stop hook that runs `cdec check`. |
 | `cdec update-assets` | Copy the language shim (and older Claude agents) into a project. |
-| `cdec hcm install\|uninstall\|init\|update` | Manage the agent bundle. |
+| `cdec apm install\|uninstall` | Install or remove the agent files with APM. |
+| `cdec hcm install\|uninstall\|init\|update` | Manage the agent bundle with hcm. |
 | `cdec update` | Update a standalone install. |
 | `cdec-mcp` | The MCP server (needs the `[mcp]` extra). |
 

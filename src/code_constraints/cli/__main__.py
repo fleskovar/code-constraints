@@ -2660,6 +2660,50 @@ def hcm_uninstall() -> None:
 app.add_typer(hcm_app, name="hcm")
 
 
+apm_app = typer.Typer(
+    help=(
+        "Deploy the bundled agent configuration (skills, subagents, commands, "
+        "context) with APM, the Agent Package Manager. The files come from this "
+        "installation, so they match its version."
+    )
+)
+
+
+@apm_app.command("install")
+def apm_install(
+    target: list[str] = typer.Option(
+        [], "-t", "--target",
+        help="An APM target (claude, copilot, cursor, …). Repeat for more. "
+             "Optional when apm.yml or the project folders name the targets.",
+    ),
+) -> None:
+    """Install the agent files of this code-constraints into the current project.
+
+    It writes an APM package to .cdec_cache/apm/, then runs `apm install` on it.
+    Run it again after each upgrade of code-constraints.
+    """
+    from code_constraints.cli import apm as bridge
+
+    try:
+        bridge.install_here(target, echo=typer.echo)
+    except bridge.ApmError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=exc.code) from exc
+
+
+@apm_app.command("uninstall")
+def apm_uninstall() -> None:
+    """Remove the agent files and the APM dependency from the current project."""
+    from code_constraints.cli import apm as bridge
+
+    try:
+        bridge.uninstall_here()
+    except bridge.ApmError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=exc.code) from exc
+app.add_typer(apm_app, name="apm")
+
+
 @hcm_app.command("init")
 def hcm_init(
     dev: bool = typer.Option(

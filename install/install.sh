@@ -18,12 +18,12 @@
 #   CDEC_BRANCH  branch to track      (default: main)
 #
 # One-liner:
-#   curl -fsSL https://raw.githubusercontent.com/fleskovar/code_constraints/main/install/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/fleskovar/code-constraints/main/install/install.sh | bash
 
 set -euo pipefail
 
 INSTALL_DIR="${CDEC_HOME:-$HOME/.code-constraints}"
-REPO_URL="${CDEC_REPO:-https://github.com/fleskovar/code_constraints.git}"
+REPO_URL="${CDEC_REPO:-https://github.com/fleskovar/code-constraints.git}"
 BRANCH="${CDEC_BRANCH:-main}"
 
 # --- pretty output ---------------------------------------------------------

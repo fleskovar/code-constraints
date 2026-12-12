@@ -1259,12 +1259,15 @@ no way to satisfy the gate by running only three quarters of it.
 
 ### 10.2 Bundled agent assets
 
-The agent configuration ships as an
-[hcm](https://github.com/fleskovar/harness_config_manager) bundle, which installs into
-Claude Code, GitHub Copilot, OpenCode, Reasonix and Pi:
+The agent configuration ships with the package. [APM](https://github.com/microsoft/apm) or
+[hcm](https://github.com/fleskovar/harness_config_manager) installs it into Claude Code,
+GitHub Copilot, Cursor, OpenCode and other harnesses:
 
 ```bash
-.venv/Scripts/cdec hcm install -t claude-code  # the bundle of this .venv, into this project
+.venv/Scripts/cdec apm install -t claude       # with APM: the files of this .venv, into this project
+.venv/Scripts/cdec apm install                 # again, after an upgrade of code-constraints
+
+.venv/Scripts/cdec hcm install -t claude-code  # or with hcm: the bundle of this .venv
 hcm update                                     # after an upgrade of code-constraints
 ```
 

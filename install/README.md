@@ -21,7 +21,7 @@ needing the installer script.
 ### Linux / macOS
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/fleskovar/code_constraints/main/install/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/fleskovar/code-constraints/main/install/install.sh | bash
 ```
 
 Or from a checkout: `./install/install.sh`
@@ -29,7 +29,7 @@ Or from a checkout: `./install/install.sh`
 ### Windows (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/fleskovar/code_constraints/main/install/install.ps1 | iex
+irm https://raw.githubusercontent.com/fleskovar/code-constraints/main/install/install.ps1 | iex
 ```
 
 Or from a checkout: `.\install\install.ps1`
@@ -48,7 +48,7 @@ All optional, set as environment variables before running:
 | Variable             | Default                                              | Purpose            |
 | -------------------- | ---------------------------------------------------- | ------------------ |
 | `CDEC_HOME`   | `~/.code-constraints` / `%LOCALAPPDATA%\code-constraints`      | install location   |
-| `CDEC_REPO`   | `https://github.com/fleskovar/code_constraints.git`       | git clone URL      |
+| `CDEC_REPO`   | `https://github.com/fleskovar/code-constraints.git`       | git clone URL      |
 | `CDEC_BRANCH` | `main`                                               | branch to track    |
 
 Example (Linux):

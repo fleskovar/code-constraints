@@ -24,7 +24,7 @@
 
 .EXAMPLE
     # One-liner (download + run):
-    irm https://raw.githubusercontent.com/fleskovar/code_constraints/main/install/install.ps1 | iex
+    irm https://raw.githubusercontent.com/fleskovar/code-constraints/main/install/install.ps1 | iex
 
 .EXAMPLE
     # From a checkout:
@@ -34,7 +34,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallDir = $(if ($env:CDEC_HOME) { $env:CDEC_HOME } else { Join-Path $env:LOCALAPPDATA "code-constraints" }),
-    [string]$Repo       = $(if ($env:CDEC_REPO) { $env:CDEC_REPO } else { "https://github.com/fleskovar/code_constraints.git" }),
+    [string]$Repo       = $(if ($env:CDEC_REPO) { $env:CDEC_REPO } else { "https://github.com/fleskovar/code-constraints.git" }),
     [string]$Branch     = $(if ($env:CDEC_BRANCH) { $env:CDEC_BRANCH } else { "main" }),
     [switch]$Force
 )

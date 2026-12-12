@@ -264,6 +264,26 @@ If an hcm command fails, they exit with the exit code of hcm.
 The bundle does not copy the language shim. Use `cdec update-assets --lang L --no-agents`
 for that.
 
+#### `cdec apm`
+
+These commands install the same agent files (skills, subagents, commands and the context
+section) with [APM](https://github.com/microsoft/apm), the Agent Package Manager. The files
+come from this installation, not from the network.
+
+```
+cdec apm install [-t TARGET]...
+cdec apm uninstall
+```
+
+| Command | What it does |
+|---------|--------------|
+| `cdec apm install -t claude` | Writes an APM package to `.cdec_cache/apm/code-constraints/`, from the bundle of this installation. Then it runs `apm install ./.cdec_cache/apm/code-constraints` in the current folder. Run it with the `cdec` of the project `.venv`. With no `-t`, APM uses the targets of `apm.yml`. Run it again after an upgrade of code-constraints. |
+| `cdec apm uninstall` | Runs `apm uninstall` on the package, then deletes the package folder. |
+
+Both commands need the `apm` command on `PATH`. If an apm command fails, they exit with the
+exit code of apm. Git does not track `.cdec_cache/`. Thus on a new clone, run
+`cdec apm install`, not `apm install`.
+
 ### 2.2 Parsing, rendering & diffing
 
 #### `cdec parse`
