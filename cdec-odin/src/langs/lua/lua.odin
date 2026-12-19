@@ -33,7 +33,7 @@ read_files :: proc(root: string) -> [dynamic]File {
 		data, ok := core.read_bytes(f.abs)
 		if !ok do continue
 		p := core.parse_with(ts_lua.tree_sitter_lua(), string(data))
-		append(&out, File{rel = f.rel, parsed = p, pkg = core.package_from_rel(f.rel)})
+		append(&out, File{rel = f.rel, parsed = p, pkg = core.package_from_rel(f.mod)})
 	}
 	return out
 }

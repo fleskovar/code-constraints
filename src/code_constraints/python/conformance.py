@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from code_constraints.core.model import Class, Project, RuleAnnotation
+from code_constraints.core.sources import SourceTree
 from code_constraints.enforce.model import Finding
 from code_constraints.python.rules_extract import ImportMap, build_import_map, extract_rules
 
@@ -33,7 +34,7 @@ FACTORY_RULE = "factory"
 IMMUTABLE_RULE = "immutable"
 
 
-def analyze(root: Path, project: Project) -> list[Finding]:
+def analyze(root: Path | SourceTree, project: Project) -> list[Finding]:
     from code_constraints.core.traits import TraitIndex
 
     qn_by_name = {cls.name: cls.qualified_name for cls in project.iter_classes()}
@@ -45,16 +46,15 @@ def analyze(root: Path, project: Project) -> list[Finding]:
     index = TraitIndex.of(project)
 
     findings: list[Finding] = []
-    for py_file in sorted(root.rglob("*.py")):
+    for py_file, rel, module in SourceTree.of(root).files(".py"):
         try:
             source = py_file.read_text(encoding="utf-8")
             tree = ast.parse(source)
         except (OSError, SyntaxError):
             continue
-        rel = py_file.relative_to(root).as_posix()
         im = build_import_map(tree)
         _analyze_module(
-            tree, rel, im, qn_by_name, project_classes, factory_index, findings,
+            tree, rel.as_posix(), _module_qn(module.as_posix()), im, qn_by_name, project_classes, factory_index, findings,
             classes=classes, index=index,
         )
     return findings
@@ -63,6 +63,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
 def _analyze_module(
     tree: ast.Module,
     file: str,
+    module: str,
     im: ImportMap,
     qn_by_name: dict[str, str],
     project_classes: set[str],
@@ -72,7 +73,6 @@ def _analyze_module(
     classes: dict[str, Class] | None = None,
     index: TraitIndex | None = None,
 ) -> None:
-    module = _module_qn(file)
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             _analyze_class(
@@ -301,7 +301,7 @@ _CACHE_DECORATORS = frozenset(
 _DATACLASS = frozenset({"dataclasses.dataclass"})
 
 
-def _class_nodes(root: Path, project: Project) -> dict[str, tuple[ast.ClassDef, str, dict[str, str]]]:
+def _class_nodes(root: Path | SourceTree, project: Project) -> dict[str, tuple[ast.ClassDef, str, dict[str, str]]]:
     """Every top-level class of the project: qn -> (node, file, import origins)."""
     by_place = {
         (c.location.file, c.name): c.qualified_name
@@ -309,18 +309,17 @@ def _class_nodes(root: Path, project: Project) -> dict[str, tuple[ast.ClassDef, 
         if c.location is not None
     }
     out: dict[str, tuple[ast.ClassDef, str, dict[str, str]]] = {}
-    for py_file in sorted(root.rglob("*.py")):
+    for py_file, rel, module in SourceTree.of(root).files(".py"):
         try:
             tree = ast.parse(py_file.read_text(encoding="utf-8"))
         except (OSError, SyntaxError, ValueError):
             continue
-        rel = py_file.relative_to(root).as_posix()
         origins = _import_origins(tree)
         for node in tree.body:
             if isinstance(node, ast.ClassDef):
-                qn = by_place.get((rel, node.name))
+                qn = by_place.get((rel.as_posix(), node.name))
                 if qn is not None:
-                    out[qn] = (node, rel, origins)
+                    out[qn] = (node, rel.as_posix(), origins)
     return out
 
 
@@ -355,7 +354,7 @@ def _dotted(expr: ast.expr, origins: dict[str, str]) -> str:
     return ".".join([origins[expr.id], *reversed(parts)])
 
 
-def member_kinds(root: Path, project: Project) -> dict[tuple[str, str], str]:
+def member_kinds(root: Path | SourceTree, project: Project) -> dict[tuple[str, str], str]:
     """What the model cannot tell about a Python member, keyed by (class qn, name):
     `instance` for an annotation in the class body that declares a field of each
     instance, which the model shows as static: any annotation without a value
@@ -375,7 +374,7 @@ def member_kinds(root: Path, project: Project) -> dict[tuple[str, str], str]:
     return kinds
 
 
-def stateless_body(root: Path, project: Project, targets: dict[str, StatelessSpec]) -> list[Finding]:
+def stateless_body(root: Path | SourceTree, project: Project, targets: dict[str, StatelessSpec]) -> list[Finding]:
     """The state a `@stateless` class's methods create or change: writes to the
     receiver outside construction, in-place changes of its fields, writes to
     class-level values anywhere, and cache decorators. The methods of project
@@ -503,7 +502,7 @@ def _dedupe_state(rows: list[tuple[str, int, str]]) -> list[tuple[str, int, str]
     return out
 
 
-def field_types(root: Path, project: Project, qns: Iterable[str]) -> dict[str, dict[str, str]]:
+def field_types(root: Path | SourceTree, project: Project, qns: Iterable[str]) -> dict[str, dict[str, str]]:
     """qn -> the declared type of each instance field of that class, where the
     model has none: the annotation of the constructor parameter assigned to it
     directly (`self.repo = repo` with `repo: Repo`). The tree is read once for

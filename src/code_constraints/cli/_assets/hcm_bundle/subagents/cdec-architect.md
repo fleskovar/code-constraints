@@ -29,8 +29,9 @@ Load the skill that fits the step before you do the step.
 
 1. **Understand the request.** List the entities, the operations, the external systems
    and the non-functional constraints. If the request is not clear, ask before you design.
-2. **Analyse the current state.** Run `cdec check`. Read `.cdec/rules.yaml`. Export the
-   model with `cdec parse`. Find each class that the change touches and each constraint
+2. **Analyse the current state.** Run `cdec codebase list`. With several codebases, work on
+   the one that the request names, with `--codebase <name>`. Run `cdec check`. Read
+   `.cdec/rules.yaml`. Export the model with `cdec design <file> --from code`. Find each class that the change touches and each constraint
    on it. In Python, C# and TypeScript, draw the behaviour that the change touches:
    `cdec esd` on its entry points and on the functions it changes, `cdec components
    --scope component:<Class>` on its classes, and `cdec architecture` if it crosses

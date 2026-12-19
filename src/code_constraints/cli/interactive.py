@@ -15,7 +15,6 @@ import subprocess
 import sys
 from pathlib import Path
 from shutil import which
-from urllib.parse import quote
 
 import questionary
 from rich.console import Console
@@ -28,10 +27,11 @@ from code_constraints.cli.scaffold import (
     ScaffoldError,
     copy_agents,
     copy_shims,
+    create_codebase,
     has_shim,
-    init_cdec_config,
     write_ci_scripts,
 )
+from code_constraints.core.codebases import DEFAULT_NAME, listing
 
 console = Console()
 
@@ -104,7 +104,7 @@ def _onboard(path: Path) -> bool:
 
     # 1. Scaffold .cdec/
     try:
-        written = init_cdec_config(path / ".cdec", lang, Path("."), force=False)
+        written = create_codebase(path / ".cdec", DEFAULT_NAME, lang, [path])
     except ScaffoldError as exc:
         console.print(f"[red]Could not scaffold .cdec/:[/] {exc}")
         return False
@@ -176,7 +176,7 @@ def _resolve_language(path: Path) -> str:
     try:
         from code_constraints.lint.config import load_project_config
 
-        return load_project_config(path / ".cdec").language
+        return load_project_config(listing(path / ".cdec")[0].config_dir).language
     except Exception:  # noqa: BLE001 - any config fault falls back to detection
         return detect_language(path) or "python"
 
@@ -185,7 +185,7 @@ def _resolve_language(path: Path) -> str:
 
 def _launch_web(path: Path, lang: str) -> None:
     host, port = "127.0.0.1", 8765
-    url = f"http://{host}:{port}/?path={quote(str(path.resolve()))}&lang={lang}"
+    url = f"http://{host}:{port}/"  # It opens on the project of the working folder.
     console.print(
         f"[green]Starting the web app[/] at [bold]{url}[/]\n"
         "[dim]Press Ctrl+C to stop and return to the menu.[/]"
@@ -202,7 +202,7 @@ def _run_checks(path: Path, lang: str) -> None:
     """One command, every rule. `cdec check` is the whole gate."""
     console.print("[bold]Running the architectural checks…[/]")
     _run(
-        [sys.executable, "-m", "code_constraints.cli", "check", "--config", ".cdec", "--source", "."],
+        [sys.executable, "-m", "code_constraints.cli", "check", "--config", ".cdec"],
         path,
     )
     console.print(
@@ -211,7 +211,8 @@ def _run_checks(path: Path, lang: str) -> None:
         "For a batch: [bold]cdec check --log-out check.log[/], mark lines [ALLOW], "
         "[bold]cdec exceptions patch --file check.log[/].\n"
         "To grandfather everything on an existing codebase: "
-        "[bold]cdec check --automatic-exceptions rules[/].[/]"
+        "[bold]cdec check --automatic-exceptions rules[/].\n"
+        "With several codebases, add [bold]--codebase NAME[/] to the first three.[/]"
     )
 
 
@@ -238,7 +239,7 @@ def _run_tests(path: Path, lang: str) -> None:
 
 
 def _generate_ci(path: Path, lang: str) -> None:
-    written = write_ci_scripts(path, lang, Path("."))
+    written = write_ci_scripts(path)
     for p in written:
         console.print(f"[green]✓[/] wrote [bold]{p.name}[/]")
     console.print(

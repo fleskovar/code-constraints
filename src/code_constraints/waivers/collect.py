@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from code_constraints.core.model import Project
+from code_constraints.core.sources import Source
 from code_constraints.lint.config import (
     LoadedRules,
     ProjectConfig,
@@ -36,7 +37,7 @@ class CollectOptions:
     options one for one, because the keys have to line up with the report the
     reviewer is holding."""
 
-    source: Path | None = None
+    source: Source | None = None
     reference: Path | None = None
     base_ref: str | None = None
     repo: Path = Path(".")
@@ -81,7 +82,7 @@ def collect_issues(config_dir: Path, options: CollectOptions | None = None) -> C
     """
     opts = options or CollectOptions()
     cfg = load_project_config(config_dir)
-    source_path = opts.source.resolve() if opts.source else cfg.source_for("check")
+    source_path = cfg.source_for("check", opts.source)
     rules_file, _ = ledger_paths(config_dir)
     store = load_waivers(config_dir)
 
@@ -96,6 +97,7 @@ def collect_issues(config_dir: Path, options: CollectOptions | None = None) -> C
         explicit_base_ref=opts.base_ref,
         repo_path=opts.repo,
         default_reference=cfg.reference,
+        source=source_path,
     )
 
     # Imported here, not at module scope: `lint.engine` pulls in `lint.baseline`,

@@ -37,6 +37,7 @@ import yaml
 
 from code_constraints.core.model import Class, DiffStatus, Project, RuleAnnotation
 from code_constraints.core.rules import RULE_CATALOG, RuleSpec
+from code_constraints.core.sources import Source, SourceTree
 
 if TYPE_CHECKING:
     from code_constraints.lint.rules.base import Violation
@@ -230,13 +231,14 @@ def render(value: Any) -> str:
 
 
 def overlay_source(
-    project: Project, source: Path, language: str, config_dir: Path | None = None
+    project: Project, source: Source, language: str, config_dir: Path | None = None
 ) -> Project:
     """Add the traits of `config_dir`'s `rules.yaml` to `project`; without one,
     of the `.cdec/` folder that governs `source`."""
     from code_constraints.lint.config import find_config_dir
 
-    cfg = config_dir if config_dir is not None else find_config_dir(Path(source))
+    tree = SourceTree.of(source)
+    cfg = config_dir or tree.config_dir or find_config_dir(tree.root)
     return apply_traits(project, load_traits(cfg), language)
 
 

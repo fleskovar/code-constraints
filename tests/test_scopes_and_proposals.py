@@ -78,8 +78,8 @@ def _target(repo, name="target.json", title="Split the core"):
 def test_a_step_reads_its_own_folder_and_the_others_read_source(repo) -> None:
     set_setting(repo / ".cdec" / "rules.yaml", "scopes", {"snapshots": "src/app"})
     cfg = load_project_config(repo / ".cdec")
-    assert cfg.source_for("snapshots") == repo / "src" / "app"
-    assert cfg.source_for("check") == repo / "src"
+    assert cfg.source_for("snapshots").root == repo / "src" / "app"
+    assert cfg.source_for("check").root == repo / "src"
 
 
 def test_an_unknown_step_is_an_error_and_not_a_silent_default(repo) -> None:
@@ -107,24 +107,32 @@ def test_the_project_root_shows_the_source_folder_and_not_the_whole_repo(repo, c
 def test_the_page_sets_the_folder_of_the_diagrams(repo, client) -> None:
     pid = _open(client, repo)
     status = client.put(
-        f"/api/projects/{pid}/scope", json={"step": "diagrams", "folder": "src/app"}
+        f"/api/projects/{pid}/scope", json={"step": "diagrams", "folders": ["src/app"]}
     ).json()
-    assert status["diagrams_folder"] == "src/app"
+    assert status["diagrams_folders"] == ["src/app"]
     assert {r["step"]: r["own"] for r in status["scopes"]}["diagrams"] is True
     assert _parsed(client, pid) == {"Core"}
-    # An empty folder gives the step back to `source`.
-    client.put(f"/api/projects/{pid}/scope", json={"step": "diagrams", "folder": ""})
+    # No folder gives the step back to `source`.
+    client.put(f"/api/projects/{pid}/scope", json={"step": "diagrams", "folders": []})
     assert _parsed(client, pid) == {"Top", "Core"}
 
 
-def test_a_scope_outside_the_project_is_refused(repo, client, tmp_path_factory) -> None:
+def test_the_code_can_be_in_several_folders_and_outside_the_project(
+    repo, client, tmp_path_factory
+) -> None:
     other = tmp_path_factory.mktemp("other")
+    (other / "shared.py").write_text("class Shared: ...\n", encoding="utf-8")
+    pid = _open(client, repo)
     r = client.put(
-        f"/api/projects/{_open(client, repo)}/scope",
-        json={"step": "check", "folder": str(other)},
+        f"/api/projects/{pid}/scope", json={"step": "source", "folders": ["src/app", str(other)]}
     )
-    assert r.status_code == 400
-    assert "outside the project" in r.text
+    assert r.status_code == 200, r.text
+    folders = r.json()["scopes"][0]["folders"]
+    assert folders[0] == "src/app" and folders[1].startswith("..")
+    assert yaml.safe_load((repo / ".cdec/rules.yaml").read_text(encoding="utf-8"))["source"] == folders
+    assert _parsed(client, pid) == {"Core", "Shared"}
+    gone = client.put(f"/api/projects/{pid}/scope", json={"step": "source", "folders": ["nope"]})
+    assert gone.status_code == 400
 
 
 def test_a_folder_opened_inside_the_tree_stays_the_choice_of_the_user(repo, client) -> None:
@@ -147,11 +155,9 @@ def test_setup_records_the_chosen_source_folder(tmp_path, client, monkeypatch) -
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib" / "a.py").write_text("class A:\n    pass\n", encoding="utf-8")
     (tmp_path / "other.py").write_text("class Other:\n    pass\n", encoding="utf-8")
-    pid = _open(client, tmp_path)
-    status = client.post(
-        f"/api/projects/{pid}/journey/init", json={"journey": "brownfield", "source": "lib"}
-    ).json()
-    assert status["scopes"][0] == {"step": "source", "folder": "lib", "own": True}
+    pid = client.post("/api/codebases", json={"lang": "python", "sources": ["lib"]}).json()["id"]
+    status = client.get(f"/api/projects/{pid}/journey").json()
+    assert status["scopes"][0] == {"step": "source", "folders": ["lib"], "own": True}
     assert _parsed(client, pid) == {"A"}
 
 

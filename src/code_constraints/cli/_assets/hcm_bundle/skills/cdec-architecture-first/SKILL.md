@@ -44,6 +44,9 @@ Phases 1 to 3 change no production code. Phase 3 has a hard stop.
 ### Phase 1 — Analyse the hierarchy and its constraints
 
 1. Run `cdec check`. Record the result. You must know which issues exist before your change.
+   Run `cdec codebase list`. With several codebases, find the one that the change touches and
+   add `--codebase <name>` to the commands below. If the change touches two, make one model for
+   each one.
 2. Read `.cdec/rules.yaml`: the rules, the `exceptions:` section and the `locks:` section.
 3. Export the current architecture as a model:
 
@@ -52,7 +55,8 @@ Phases 1 to 3 change no production code. Phase 3 has a hard stop.
    ```
 
    Take `<source>` and `<language>` from the `source:` and `language:` settings in
-   `.cdec/rules.yaml`. If the reference is ahead of the code, start from the reference:
+   `.cdec/rules.yaml`. If `source:` is a list of folders, run
+   `cdec design .cdec/proposals/<change>.json --from code` instead. If the reference is ahead of the code, start from the reference:
    `cdec convert .cdec/reference.xmi .cdec/proposals/<change>.json`.
 4. Find the classes that the change touches. For each class, read its bases, its
    subclasses, the classes that it refers to, and the classes that refer to it.

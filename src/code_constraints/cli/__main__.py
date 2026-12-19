@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import tempfile
 from pathlib import Path
@@ -10,11 +11,15 @@ from urllib.parse import quote
 
 import typer
 from git import Repo
+from typer.core import TyperGroup
 
 from code_constraints.cli.detect import detect_language
+from code_constraints.core import codebases
+from code_constraints.core.codebases import project_root
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.model import SUPPORTED_LANGUAGES, SourceLanguage
 from code_constraints.core.model_io import UnsupportedModelFormat, load_model, save_model
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.core.xmi_writer import write_project
 from code_constraints.lint.baseline import write_baseline
 from code_constraints.lint.config import (
@@ -38,10 +43,50 @@ if TYPE_CHECKING:
     from code_constraints.lint.report import Report
     from code_constraints.lint.rules.base import RuleContext
     from code_constraints.waivers import ApplyResult, Collected, Issue, WaiverStore
+    from code_constraints.web.app import ProjectRegistration
 
 _LANG_HELP = "python | csharp | typescript | svelte | odin | lua | julia"
+_CODEBASE = "cdec.codebase"
+
+
+class _CodebaseGroup(TyperGroup):
+    """Takes `--codebase NAME` at each place of the command line, so each command
+    has the option and no command declares it."""
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        end = args.index("--") if "--" in args else len(args)
+        moved: list[str] = []
+        rest: list[str] = []
+        i = 0
+        while i < end:
+            if args[i] == "--codebase":
+                moved += args[i : min(i + 2, end)]
+                i += 2
+                continue
+            (moved if args[i].startswith("--codebase=") else rest).append(args[i])
+            i += 1
+        if moved[-1:] == ["--codebase"]:
+            rest = []  # no name: let the parser report it
+        return super().parse_args(ctx, [*moved, *rest, *args[end:]])
+
+
+def _one_codebase(ctx: typer.Context, value: Path) -> Path:
+    """The `--config` value as the folder of one codebase (`core.codebases`)."""
+    if ctx.resilient_parsing:
+        return value
+    try:
+        return codebases.resolve(value, ctx.meta.get(_CODEBASE))
+    except codebases.CodebaseError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+_CONFIG_HELP = "`.cdec/` folder. With several codebases, name one with --codebase."
+_CONFIG_OPTION = typer.Option(
+    Path(".cdec"), "--config", help=_CONFIG_HELP, callback=_one_codebase
+)
 
 app = typer.Typer(
+    cls=_CodebaseGroup,
     help=(
         "code-constraints (cdec) — enforce architectural and implementation "
         "constraints on a codebase. "
@@ -55,8 +100,16 @@ app = typer.Typer(
 
 
 @app.callback(invoke_without_command=True)
-def _default(ctx: typer.Context) -> None:
+def _default(
+    ctx: typer.Context,
+    codebase: str | None = typer.Option(
+        None, "--codebase", metavar="NAME",
+        help="The codebase that the command is about, for a project with several "
+             "(.cdec/project.yaml). It can go after the command too.",
+    ),
+) -> None:
     """Launch the interactive session when `cdec` is run with no subcommand."""
+    ctx.meta[_CODEBASE] = codebase
     if ctx.invoked_subcommand is not None:
         return
     from code_constraints.cli.interactive import run_interactive
@@ -70,7 +123,7 @@ def set_settings(
     backend: str | None = typer.Option(
         None, "--backend", help="python | odin: the engine that parses and analyzes the code."
     ),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Choose the analysis backend of the project, or show it.
 
@@ -156,7 +209,7 @@ def design(
     message: str = typer.Option("", "--message", "-m", help="Why the change is wanted."),
     source: Path | None = typer.Option(None, "--source", help="Override the source tree."),
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Start a design: a copy of a model that records where it starts from.
 
@@ -182,7 +235,7 @@ def info(
     fmt: str = typer.Option("text", "--format", help="text | json"),
     source: Path | None = typer.Option(None, "--source", help="Override the source tree."),
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Show what a model is: a snapshot or a design, its starting point, why.
 
@@ -356,9 +409,10 @@ def init(
         Path(".cdec"), "--config", help="Directory to create (default: .cdec at cwd)."
     ),
     lang: str = typer.Option("python", "--lang", help="python | csharp | typescript | svelte | odin | lua | julia"),
-    source: Path = typer.Option(
-        Path("."), "--source", help="Source tree parsed by `cdec check`."
+    source: list[Path] = typer.Option(
+        [Path(".")], "--source", help="Folder with the code. Repeat it for several folders."
     ),
+    name: str = typer.Option(codebases.DEFAULT_NAME, "--name", help="Name of the codebase."),
     force: bool = typer.Option(False, "--force", help="Overwrite existing files."),
     migrate: bool = typer.Option(
         False, "--migrate",
@@ -366,16 +420,18 @@ def init(
              "rules.yaml and delete them, instead of scaffolding.",
     ),
 ) -> None:
-    """Scaffold `.cdec/rules.yaml` and a reference snapshot.
+    """Set up a project: `.cdec/project.yaml`, and `.cdec/<name>/` with the
+    rules.yaml and a reference snapshot of its first codebase.
 
-    One file holds the project settings, the rules, the exceptions granted and
-    the digests of frozen implementations, so there is one thing to commit and
-    one diff to review. `--migrate` converts a project that still has the old
+    rules.yaml holds the settings, the rules, the exceptions granted and the
+    digests of frozen implementations, so there is one thing to commit and
+    one diff to review. `cdec codebase add` adds the next codebase. `--migrate` converts a project that still has the old
     per-concern files.
     """
     from code_constraints.cli.scaffold import (
         SUPPORTED_LANGS,
         ScaffoldError,
+        create_codebase,
         init_cdec_config,
         migrate_cdec_config,
     )
@@ -398,15 +454,92 @@ def init(
 
     if lang not in SUPPORTED_LANGS:
         raise typer.BadParameter(f"unsupported language: {lang}")
-    if not source.exists():
-        typer.echo(f"source {source} does not exist; skipping reference snapshot.", err=True)
+    for folder in source:
+        if not folder.exists():
+            typer.echo(f"source {folder} does not exist; skipping reference snapshot.", err=True)
     try:
-        written = init_cdec_config(config_dir, lang, source, force=force)
+        if (config_dir / RULES_FILENAME).is_file():
+            # The layout with one codebase and no project.yaml: it stays.
+            written = init_cdec_config(config_dir, lang, source, force=force)
+        else:
+            written = create_codebase(config_dir, name, lang, source, force=force)
     except ScaffoldError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
     for path in written:
         typer.echo(f"wrote {path}")
+
+
+codebase_app = typer.Typer(
+    help="The codebases of the project: .cdec/project.yaml, and one folder for each."
+)
+app.add_typer(codebase_app, name="codebase")
+
+
+@codebase_app.command("list")
+def codebase_list(
+    cdec_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+) -> None:
+    """Show each codebase with its language and its source folders."""
+    found = _codebases(cdec_dir)
+    for codebase in found:
+        cfg = _load_config_cli(codebase.config_dir)
+        folders = ", ".join(codebases.source_folders(codebase.config_dir))
+        typer.echo(f"{codebase.name or '(no name)'}  {cfg.language}  {folders}")
+    if not found:
+        typer.echo("no codebase. Run `cdec init`, or `cdec ui`.")
+
+
+@codebase_app.command("add")
+def codebase_add(
+    name: str = typer.Argument(..., help="Name of the new codebase, for example `frontend`."),
+    lang: str = typer.Option(..., "--lang", help=_LANG_HELP),
+    source: list[Path] = typer.Option(
+        ..., "--source", help="Folder with the code. Repeat it for several folders."
+    ),
+    cdec_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    first: str = typer.Option(
+        codebases.DEFAULT_NAME, "--first",
+        help="Name for the codebase that the project has now, when it has no name yet.",
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask before files move."),
+) -> None:
+    """Add a codebase with its own language, folders, rules and reference.
+
+    A project with `.cdec/rules.yaml` has one codebase with no name. It gets the
+    name of `--first`, and its files move to `.cdec/<first>/`.
+    """
+    from code_constraints.cli.scaffold import SUPPORTED_LANGS, ScaffoldError, create_codebase
+
+    if lang not in SUPPORTED_LANGS:
+        raise typer.BadParameter(f"unsupported language: {lang}")
+    for folder in source:
+        if not folder.is_dir():
+            raise typer.BadParameter(f"not a folder: {folder}", param_hint="--source")
+    found = _codebases(cdec_dir)
+    try:
+        codebases.check_name(name)
+        if [c.name for c in found] == [""]:
+            if first.lower() == name.lower():
+                raise codebases.CodebaseError("--first and the new name must differ")
+            if not yes:
+                typer.confirm(
+                    f"The files in {cdec_dir} move to {cdec_dir / first}. Continue?", abort=True
+                )
+            typer.echo(f"moved {cdec_dir} to {codebases.name_the_first(cdec_dir, first)}")
+        for path in create_codebase(cdec_dir, name, lang, source):
+            typer.echo(f"wrote {path}")
+    except (codebases.CodebaseError, ScaffoldError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+
+
+def _codebases(cdec_dir: Path) -> list[codebases.Codebase]:
+    try:
+        return codebases.listing(cdec_dir)
+    except codebases.CodebaseError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
 
 
 @app.command(name="update-assets")
@@ -438,17 +571,20 @@ def update_assets(
             raise typer.Exit(code=1) from exc
 
     if not no_shims:
-        resolved_lang = lang
-        if resolved_lang is None:
+        languages = [lang] if lang else []
+        if not lang:
             # The same loader `cdec check` uses: rules.yaml first, with the
             # legacy config.yaml filling gaps.
             try:
-                resolved_lang = load_project_config(project_root / ".cdec").language
-            except ConfigError:
-                resolved_lang = None
-        if resolved_lang and has_shim(resolved_lang):
+                languages = [
+                    load_project_config(c.config_dir).language
+                    for c in codebases.listing(project_root / ".cdec")
+                ]
+            except (ConfigError, codebases.CodebaseError):
+                languages = []
+        for language in dict.fromkeys(x for x in languages if has_shim(x)):
             try:
-                dests = copy_shims(project_root, resolved_lang, force=True)
+                dests = copy_shims(project_root, language, force=True)
                 for dest in dests:
                     typer.echo(f"updated {dest}")
                 updated_any = True
@@ -498,8 +634,10 @@ AUTO_ACCEPT_CHOICES = ("rules", "locks", "effects", "spines", "reference", "all"
 
 @app.command()
 def check(
+    ctx: typer.Context,
     config_dir: Path = typer.Option(
-        Path(".cdec"), "--config", help="`.cdec/` folder holding rules.yaml."
+        Path(".cdec"), "--config",
+        help="`.cdec/` folder. With several codebases, all of them run; --codebase runs one.",
     ),
     source: Path | None = typer.Option(
         None, "--source", help="Override the source tree from rules.yaml."
@@ -575,9 +713,86 @@ def check(
     conformance, implementation locks and the reference-architecture gate are
     all rule types in that one file, so there is one command to run, one report
     to read, one exit code for CI, and one place to record an exception.
+
+    With several codebases (`.cdec/project.yaml`), each one is checked against
+    its own rules, and the exit code is the worst one.
     """
     if format not in ("human", "json"):
         raise typer.BadParameter(f"unknown format: {format}")
+    name = ctx.meta.get(_CODEBASE)
+    run_one = functools.partial(
+        _check_codebase, source=source, lang=lang, rules_file=rules_file, base_ref=base_ref,
+        reference=reference, repo=repo, format=format, json_out=json_out, log_out=log_out,
+        fail_on=fail_on, automatic_exceptions=automatic_exceptions, force=force, target=target,
+        bypass_locks=bypass_locks, bypass_reason=bypass_reason, message=message,
+    )
+    try:
+        found = [] if name else codebases.listing(config_dir)
+    except codebases.CodebaseError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if len(found) < 2:
+        code, _ = run_one(_one_codebase(ctx, config_dir))
+        if code:
+            raise typer.Exit(code=code)
+        return
+    for option, given in (("--source", source), ("--lang", lang), ("--rules-file", rules_file),
+                          ("--reference", reference), ("--json-out", json_out), ("--log-out", log_out)):
+        if given:
+            raise typer.BadParameter(
+                f"{option} is for one codebase. Add --codebase NAME "
+                f"({codebases.names(found)}).", param_hint=option
+            )
+    worst = 0
+    reports: dict[str, Any] = {}
+    for codebase in found:
+        if format == "human":
+            typer.echo(f"== {codebase.name} ==")
+        try:
+            code, report = run_one(codebase.config_dir, part=True)
+        except typer.Exit as exc:  # the fault is on stderr; check the others too
+            typer.echo(f"the check of the codebase {codebase.name!r} did not run", err=True)
+            code, report = exc.exit_code, None
+        worst = max(worst, code)
+        if report is not None:
+            reports[codebase.name] = report.to_json()
+        if format == "human":
+            typer.echo("")
+    if format == "json" and (reports or not automatic_exceptions):
+        _echo_json({"codebases": reports})
+    if worst:
+        raise typer.Exit(code=worst)
+
+
+def _echo_json(payload: dict[str, Any]) -> None:
+    import json
+
+    typer.echo(json.dumps(payload, indent=2, sort_keys=True))
+
+
+def _check_codebase(
+    config_dir: Path,
+    *,
+    source: Path | None,
+    lang: str | None,
+    rules_file: list[str],
+    base_ref: str | None,
+    reference: Path | None,
+    repo: Path,
+    format: str,
+    json_out: Path | None,
+    log_out: Path | None,
+    fail_on: str,
+    automatic_exceptions: list[str],
+    force: bool,
+    target: list[str],
+    bypass_locks: bool,
+    bypass_reason: str,
+    message: str,
+    part: bool = False,
+) -> tuple[int, Report | None]:
+    """`cdec check` for one codebase: its exit code and its report. The report is
+    None with `--automatic-exceptions`. With `part`, the caller prints the JSON
+    report, so this function writes nothing else to stdout."""
     try:
         fail_on_sev = Severity(fail_on)
     except ValueError as exc:
@@ -590,8 +805,8 @@ def check(
         )
 
     cfg = _load_config_cli(config_dir)
-    source_path = source.resolve() if source else cfg.source_for("check")
-    snapshot_source = source.resolve() if source else cfg.source_for("snapshots")
+    source_path = cfg.source_for("check", source)
+    snapshot_source = cfg.source_for("snapshots", source)
     language = lang or cfg.language
     if language not in SUPPORTED_LANGUAGES:
         raise typer.BadParameter(f"unsupported language: {language}")
@@ -637,22 +852,21 @@ def check(
             accept, loaded, ctx_info, config_dir, run,
             force=force, only=only, note=message, snapshot_source=snapshot_source,
         )
-        return
+        return 0, None
 
     report = run(filtered=True)
 
     human_text = report.to_human()
     if format == "human":
         typer.echo(human_text, nl=False)
-    else:
-        import json as _json
-
-        typer.echo(_json.dumps(report.to_json(), indent=2, sort_keys=True))
+    elif not part:
+        _echo_json(report.to_json())
+    to_stderr = part and format == "json"
 
     json_target = json_out or cfg.json_out
     if json_target is not None:
         report.write_json(json_target)
-        typer.echo(f"wrote {json_target}")
+        typer.echo(f"wrote {json_target}", err=to_stderr)
 
     # The human report is what `cdec exceptions patch` expects to be handed
     # back, marked up — so the log is that text verbatim, whatever --format said.
@@ -660,10 +874,9 @@ def check(
     if log_target is not None:
         log_target.parent.mkdir(parents=True, exist_ok=True)
         log_target.write_text(human_text, encoding="utf-8")
-        typer.echo(f"wrote {log_target}")
+        typer.echo(f"wrote {log_target}", err=to_stderr)
 
-    if report.has_failures(fail_on_sev):
-        raise typer.Exit(code=1)
+    return (1 if report.has_failures(fail_on_sev) else 0), report
 
 
 def _parse_auto_accept(values: list[str]) -> set[str]:
@@ -695,7 +908,7 @@ def _apply_automatic_exceptions(
     force: bool,
     only: list[str],
     note: str = "",
-    snapshot_source: Path | None = None,
+    snapshot_source: Source | None = None,
 ) -> None:
     """Record the current state as approved, instead of failing on it.
 
@@ -911,6 +1124,62 @@ def lock(ctx: typer.Context) -> None:
     _retired("lock")
 
 
+# The text of each `state` of `lock_overview`.
+_LOCK_STATES = {
+    "ok": "locked",
+    "missing": "TAGGED, NOT RECORDED",
+    "changed": "CHANGED",
+    "unlocked": "recorded, tag gone",
+    "algo-mismatch": "recorded with another digest algorithm",
+}
+
+
+@app.command()
+def locks(
+    source: Path | None = typer.Argument(
+        None, exists=True, file_okay=False, dir_okay=True,
+        help="Source tree to scan (default: `source:` of .cdec/rules.yaml).",
+    ),
+    lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
+    show_all: bool = typer.Option(False, "--all", help="Also list every element that you can lock."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """Show what is frozen, and whether each lock still matches the code.
+
+    Read-only, and the exit code is 0 also for a changed lock. `cdec check` is the
+    gate, and `cdec check --automatic-exceptions locks` records the new locks.
+    """
+    from code_constraints.lint.rules.base import RuleSkipped
+    from code_constraints.lint.rules.implementation_locks import lock_overview
+    from code_constraints.lock import LockfileError, UnsupportedLockLanguage
+
+    source_path, chosen_lang, _ = _resolve_reference_inputs(source, lang, None, config_dir)
+    try:
+        overview = lock_overview(source_path, chosen_lang, config_dir)
+    except (ConfigError, LockfileError, RuleSkipped, UnsupportedLockLanguage) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    if not show_all:
+        overview["targets"] = [r for r in overview["targets"] if r["state"] != "lockable"]
+    if as_json:
+        import json
+
+        typer.echo(json.dumps(overview, indent=2))
+        return
+    for row in overview["targets"]:
+        state = _LOCK_STATES.get(row["state"], row["state"])
+        digest = f"  {row['digest'][:12]}" if row["digest"] else ""
+        typer.echo(f"  {row['kind']:<8} {row['target']} — {row['file']}:{row['line']}  [{state}]{digest}")
+    for name in overview["stale_entries"]:
+        typer.echo(f"  STALE    {name} — in the ledger, no longer in the source")
+    counts = overview["summary"]
+    typer.echo(
+        f"{counts['lockable']} lockable, {counts['tagged']} tagged, "
+        f"{counts['baselined']} recorded, {counts['stale']} stale."
+    )
+
+
 @app.command()
 def abstractions(
     source: Path | None = typer.Argument(
@@ -923,7 +1192,7 @@ def abstractions(
     kind: list[str] = typer.Option([], "--kind", help="Report only function | method | class pairs."),
     verdict: list[str] = typer.Option([], "--verdict", help="Report only these verdicts."),
     fmt: str = typer.Option("text", "--format", help="text | json"),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Report the functions, methods and classes that are candidates for one shared
     abstraction. Read-only: to gate on them, add an `abstraction-candidates` rule.
@@ -1020,7 +1289,7 @@ def spines(
     ),
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
     fmt: str = typer.Option("text", "--format", help="text | json"),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     against: str | None = typer.Option(
         None, "--against",
         help="Compare every watched spine with an older version: rev:<git ref>, "
@@ -1085,7 +1354,7 @@ def esd(
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
     fmt: str | None = typer.Option(None, "--format", help="text | json | svg (default: from -o, else text)."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Write to this file instead of stdout."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     traces: list[str] | None = typer.Option(
         None, "--traces",
         help="OpenTelemetry traces (OTLP/JSON files, globs or folders) to lay over the "
@@ -1175,7 +1444,7 @@ def traces_cmd(
     fmt: str = typer.Option("text", "--format", help="text | json"),
     coverage: bool = typer.Option(
         False, "--coverage", help="Also list predicted effects no trace shows."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Compare what the code can do with what traces show it did (spec 14.4).
 
@@ -1251,7 +1520,7 @@ def effects_of_cmd(
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
     direct: bool = typer.Option(False, "--direct", help="Only the function's own effects."),
     fmt: str = typer.Option("text", "--format", help="text | json"),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """The effect signature of one function, with the evidence chain per effect."""
     import json
@@ -1281,7 +1550,7 @@ def effects_who_writes(
     source: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
     fmt: str = typer.Option("text", "--format", help="text | json"),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Every function that writes, mutates or emits on a lane, at the direct site."""
     import json
@@ -1302,7 +1571,7 @@ def effects_who_holds(
     type_glob: str = typer.Argument(..., help="Type glob, e.g. 'shop.Planner' or '*Session'."),
     source: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Functions that keep a handle of a type beyond the call (retained escapes)."""
     model = _behaviour_cli(source, lang, config_dir)
@@ -1316,7 +1585,7 @@ def effects_who_holds(
 def effects_unresolved(
     source: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """Calls the analysis could not resolve, most frequent first. Each is a `?`
     in some function's summary; a rule in .cdec/effects.yaml resolves it."""
@@ -1343,7 +1612,7 @@ def components(
     lang: str | None = typer.Option(None, "--lang", help=_LANG_HELP),
     fmt: str | None = typer.Option(None, "--format", help="text | json | svg (default: from -o, else text)."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Write to this file instead of stdout."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     against: str | None = typer.Option(
         None, "--against",
         help="Compare with an older version and print what changed: rev:<git ref>, "
@@ -1408,7 +1677,7 @@ def architecture(
     force: bool = typer.Option(False, "--force", help="With --derive, overwrite the file."),
     fmt: str | None = typer.Option(None, "--format", help="text | json | svg (default: from -o, else text)."),
     out: Path | None = typer.Option(None, "--out", "-o", help="Write to this file instead of stdout."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     traces: list[str] | None = typer.Option(
         None, "--traces",
         help="OpenTelemetry traces (OTLP/JSON files, globs or folders): mark the relations "
@@ -1474,9 +1743,9 @@ def architecture(
         if target.exists() and not force:
             typer.echo(f"{target} exists; pass --force to overwrite it.", err=True)
             raise typer.Exit(code=1)
-        project_root = config_dir.resolve().parent
+        base = project_root(config_dir.resolve())
         try:
-            rel_root = model.root.relative_to(project_root).as_posix()
+            rel_root = model.root.relative_to(base).as_posix()
         except ValueError:
             rel_root = model.root.as_posix()
         config_dir.mkdir(parents=True, exist_ok=True)
@@ -1505,7 +1774,7 @@ def architecture(
 @app.command()
 def explain(
     key: str = typer.Argument(..., help="An issue key from `cdec check`, e.g. E-2417CABA."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     source: Path | None = typer.Option(None, "--source", help="Override source tree."),
     diagram: bool = typer.Option(False, "--diagram", help="Also print the function's spine."),
 ) -> None:
@@ -1551,7 +1820,7 @@ app.add_typer(exceptions_app, name="baseline", hidden=True)
 
 @exceptions_app.command("review")
 def exceptions_review(
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     out: Path | None = typer.Option(
         None, "--out", "-o", help="Write the review file here (default: stdout)."
     ),
@@ -1603,7 +1872,7 @@ def exceptions_patch(
         ..., "--file", "-f",
         help="Reviewed report. Use '-' to read from stdin.",
     ),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     reason: str = typer.Option(
         "", "--reason", help="Reason applied to lines that don't carry [ALLOW: …]."
     ),
@@ -1650,7 +1919,7 @@ def exceptions_patch(
 @exceptions_app.command("allow")
 def exceptions_allow(
     keys: list[str] = typer.Argument(..., help="Issue keys, e.g. V-1A2B3C4D."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     reason: str = typer.Option("", "--reason", help="Why this issue is acceptable."),
     source: Path | None = typer.Option(None, "--source", help="Override source tree."),
     reference: Path | None = typer.Option(None, "--reference", help="Override the reference model."),
@@ -1679,7 +1948,7 @@ def exceptions_allow(
 @exceptions_app.command("remove")
 def exceptions_remove(
     keys: list[str] = typer.Argument(..., help="Issue keys to stop allowing."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     dry_run: bool = typer.Option(False, "--dry-run", help="Report what would change; write nothing."),
 ) -> None:
     """Withdraw exceptions by key, so the issue blocks again.
@@ -1700,7 +1969,7 @@ def exceptions_remove(
 
 @exceptions_app.command("list")
 def exceptions_list(
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     engine: str | None = typer.Option(
         None, "--engine", help="Only show one engine's exceptions: check | enforce | reference."
     ),
@@ -1757,7 +2026,7 @@ def exceptions_list(
 
 @exceptions_app.command("prune")
 def exceptions_prune(
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     source: Path | None = typer.Option(None, "--source", help="Override source tree."),
     reference: Path | None = typer.Option(None, "--reference", help="Override the reference model."),
     base_ref: str | None = typer.Option(None, "--base-ref", help="Git ref to use as baseline."),
@@ -1821,6 +2090,7 @@ def _ui_default(
 
 @ui_app.command("parse")
 def ui_parse(
+    ctx: typer.Context,
     path: Path = typer.Argument(
         Path("."),
         exists=True,
@@ -1853,6 +2123,8 @@ def ui_parse(
         raise typer.BadParameter(f"unsupported language: {chosen}")
 
     url = f"{_viewer_url(host, port)}?path={quote(str(root))}&lang={chosen}"
+    if name := ctx.meta.get(_CODEBASE):
+        url += f"&codebase={quote(name)}"
     typer.echo(f"serving {root} as {chosen}; opening the class diagram at {url}")
     _run_server(host, port, open_url=url)
 
@@ -1870,9 +2142,7 @@ def propose(
     lang: str | None = typer.Option(
         None, "--lang", help="python | csharp | typescript | svelte | odin | lua | julia (auto-detected if omitted)."
     ),
-    config_dir: Path = typer.Option(
-        Path(".cdec"), "--config", help="`.cdec/` folder used to resolve omitted args."
-    ),
+    config_dir: Path = _CONFIG_OPTION,
     against: str = typer.Option(
         "source", "--against",
         help=(
@@ -1925,12 +2195,13 @@ def propose(
     from code_constraints.core.editor_io import project_to_json
 
     saved = proposals.save(
-        proposals.home(config_dir, source_path), model, proposal_proj,
+        proposals.home(config_dir, source_path.root), model, proposal_proj,
         against=against, focus=focus_list,
     )
     typer.echo(f"saved for review: {saved.path}")
 
     base_url = f"http://{host}:{port}"
+    opened = _opened_as(config_dir, source, source_path, chosen_lang)
 
     # --- fast path: a server is already running; push over HTTP and let any
     # open viewer tab hot-swap via its proposal polling.
@@ -1939,7 +2210,7 @@ def propose(
         try:
             proj_info = _http_json(
                 "POST", f"{base_url}/api/projects",
-                {"path": str(source_path), "lang": chosen_lang},
+                opened.model_dump(),
             )
             push_url = (
                 f"{base_url}/api/projects/{proj_info['id']}/proposal"
@@ -1973,7 +2244,6 @@ def propose(
 
     # --- no server yet: compute the diff in-process, pre-register it, and
     # start the server with the browser deep-linked to the proposal.
-    import hashlib
     import uuid
 
     from code_constraints.core.provenance import as_design, stamp_snapshot
@@ -1998,16 +2268,11 @@ def propose(
     else:
         annotated = proposal_proj
 
-    from code_constraints.web.app import ProjectInfo, XmiInfo, _project_cache, _registry
+    from code_constraints.web.app import XmiInfo, _project_cache, _registry, register_project
 
-    project_id = hashlib.sha1(
-        f"{source_path}|{chosen_lang}".encode()
-    ).hexdigest()[:12]
+    project_id = register_project(opened).id
     xmi_id = uuid.uuid4().hex[:12]
     write_project(annotated, _project_cache(project_id) / f"{xmi_id}.xmi")
-    _registry.register(
-        ProjectInfo(id=project_id, path=str(source_path), lang=chosen_lang)
-    )
     _registry.register_xmi(XmiInfo(id=xmi_id, project_id=project_id))
     _registry.record_proposal(project_id, xmi_id, focus_list)
 
@@ -2041,9 +2306,7 @@ def reference_set(
     reference: Path | None = typer.Option(
         None, "--reference", help="Destination reference file (default: .cdec/reference.xmi)."
     ),
-    config_dir: Path = typer.Option(
-        Path(".cdec"), "--config", help="`.cdec/` folder used to resolve the destination."
-    ),
+    config_dir: Path = _CONFIG_OPTION,
     title: str = typer.Option(
         "", "--title", help="Name of this goal in the project history (default: the file name)."
     ),
@@ -2106,9 +2369,7 @@ def reference_show(
     lang: str | None = typer.Option(
         None, "--lang", help="python | csharp | typescript | svelte | odin | lua | julia (auto-detected if omitted)."
     ),
-    config_dir: Path = typer.Option(
-        Path(".cdec"), "--config", help="`.cdec/` folder used to resolve omitted args."
-    ),
+    config_dir: Path = _CONFIG_OPTION,
     host: str = typer.Option("127.0.0.1", "--host"),
     port: int = typer.Option(8765, "--port"),
 ) -> None:
@@ -2154,9 +2415,10 @@ def reference_show(
     label = f"reference diff: {source_path} -> {ref_path.name}"
     write_project(annotated, _project_cache(project_id) / f"{xmi_id}.xmi")
     # Register the *real* source directory as the project path so the views /
-    # git / layer endpoints (which resolve `.cdec/` via `_find_cdec_dir(info.path)`)
+    # git / layer endpoints (which resolve `.cdec/` via `_cdec_dir(info)`)
     # work. The human-readable `label` is only for display and rides the URL.
-    _registry.register(ProjectInfo(id=project_id, path=str(source_path), lang=chosen_lang))
+    opened = _opened_as(config_dir, source, source_path, chosen_lang)
+    _registry.register(ProjectInfo(id=project_id, **opened.model_dump()))
     _registry.register_xmi(XmiInfo(id=xmi_id, project_id=project_id))
 
     url = (
@@ -2218,7 +2480,7 @@ app.add_typer(history_app, name="history")
 @history_app.callback()
 def history_list(
     ctx: typer.Context,
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
 ) -> None:
     """List the entries, oldest first."""
     if ctx.invoked_subcommand is not None:
@@ -2253,7 +2515,7 @@ def _distance_text(d: dict[str, int]) -> str:
 def history_add(
     title: str = typer.Argument(..., help="A short name for this checkpoint."),
     message: str = typer.Option("", "--message", "-m", help="What changed, and why."),
-    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
+    config_dir: Path = _CONFIG_OPTION,
     source: Path | None = typer.Option(
         None, "--source", help="Override the source tree from rules.yaml."
     ),
@@ -2267,7 +2529,7 @@ def history_add(
 
     cfg = _load_config_cli(config_dir)
     project = _parse_project(
-        source.resolve() if source else cfg.source_for("snapshots"), cfg.language
+        cfg.source_for("snapshots", source), cfg.language
     )
     entry = journal.record(config_dir, "checkpoint", title, project, note=message)
     if entry is None:
@@ -2284,7 +2546,6 @@ def history_add(
 # of the web app.
 # ---------------------------------------------------------------------------
 
-_CONFIG_OPTION = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder.")
 
 
 _T = TypeVar("_T")
@@ -2304,7 +2565,7 @@ def _timeline_cli(fn: Callable[[], _T]) -> _T:
     raise typer.Exit(code=2)
 
 
-def _goal_source(config_dir: Path) -> Path | None:
+def _goal_source(config_dir: Path) -> Source | None:
     """The folder that a goal starts from: `scopes.proposals`, then `source`."""
     try:
         return load_project_config(config_dir).source_for("proposals")
@@ -2595,12 +2856,12 @@ def plan_delete(
 @app.command("agent-hook")
 def agent_hook_cmd(
     state: str | None = typer.Argument(None, help="on | off. Omit it to show the state."),
-    config_dir: Path = _CONFIG_OPTION,
+    config_dir: Path = typer.Option(Path(".cdec"), "--config", help="`.cdec/` folder."),
 ) -> None:
     """Show, add or remove the Stop hook that runs `cdec check` before Claude Code ends a turn.
 
     The hook is in `.claude/settings.local.json`, next to the `.cdec/` folder.
-    Do not commit that file: the command names the Python of this install.
+    The project has one hook, and it checks every codebase. Do not commit that file: the command names the Python of this install.
     """
     from code_constraints import agent_hook, timeline
 
@@ -2609,7 +2870,7 @@ def agent_hook_cmd(
     if state is not None:
         _timeline_cli(lambda: timeline.set_hook(config_dir, state == "on"))
     on = timeline.state(config_dir).hook
-    typer.echo(f"agent hook: {'on' if on else 'off'} ({(config_dir.parent / agent_hook.SETTINGS).as_posix()})")
+    typer.echo(f"agent hook: {'on' if on else 'off'} ({(project_root(config_dir) / agent_hook.SETTINGS).as_posix()})")
 
 
 hcm_app = typer.Typer(
@@ -2964,7 +3225,7 @@ def _resolve_reference_inputs(
     reference: Path | None,
     config_dir: Path,
     step: str = "check",
-) -> tuple[Path, str, Path]:
+) -> tuple[SourceTree, str, Path]:
     """Resolve (source_path, language, reference_path) from explicit args with a
     `.cdec/` fallback. Explicit args always win; `.cdec/rules.yaml` fills the gaps
     (`step` picks the folder of `scopes:`) and `.cdec/reference.xmi` is the
@@ -2976,14 +3237,17 @@ def _resolve_reference_inputs(
         except ConfigError:
             cfg = None
 
-    source_path = source.resolve() if source else (cfg.source_for(step) if cfg else None)
-    if source_path is None:
+    if cfg is not None:
+        source_path = cfg.source_for(step, source)
+    elif source is not None:
+        source_path = SourceTree.of(source)
+    else:
         raise typer.BadParameter(
             "no source given and none found in .cdec/rules.yaml; pass a SOURCE "
             "argument or run from a scaffolded project (cdec init)."
         )
 
-    chosen_lang = lang or (cfg.language if cfg else None) or detect_language(source_path)
+    chosen_lang = lang or (cfg.language if cfg else None) or detect_language(source_path.root)
     if chosen_lang is None:
         raise typer.BadParameter(
             f"could not determine a language for {source_path}; pass --lang explicitly."
@@ -3011,6 +3275,20 @@ def _viewer_url(host: str, port: int) -> str:
     return f"http://{browser_host}:{port}/"
 
 
+def _opened_as(
+    config_dir: Path, override: Path | None, source: SourceTree, lang: str
+) -> ProjectRegistration:
+    """The project as the web app opens it, so a push reaches the open tab."""
+    from code_constraints.web.app import ProjectRegistration
+
+    if override is not None or not (config_dir / RULES_FILENAME).is_file():
+        return ProjectRegistration(path=str(source), lang=lang)
+    name = config_dir.name if codebases.home(config_dir) != config_dir else ""
+    return ProjectRegistration(
+        path=codebases.opened_path(config_dir, source), lang=lang, codebase=name
+    )
+
+
 def _run_server(host: str, port: int, open_url: str | None = None) -> None:
     """Run uvicorn (blocking). If `open_url` is set, pop the browser once the
     server has had a moment to bind."""
@@ -3035,7 +3313,7 @@ def _run_server(host: str, port: int, open_url: str | None = None) -> None:
 
     uvicorn.run("code_constraints.web.app:app", host=host, port=port, reload=False)
 
-def _parse_project(path: Path, lang: str) -> Project:
+def _parse_project(path: Source, lang: str) -> Project:
     from code_constraints.lint.pipeline import PipelineError, parse_source
 
     try:

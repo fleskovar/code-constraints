@@ -31,7 +31,9 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from code_constraints import proposals, timeline
+from code_constraints.core import codebases
 from code_constraints.core.rulesdoc import RULES_FILENAME
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.lint.config import (
     REFERENCE_FILENAME,
     ConfigError,
@@ -94,6 +96,10 @@ Typical flows:
                         Lock and unlock (cdec_plan_lock / cdec_plan_unlock)
                         only when the user asks.
 
+A project can have several codebases, each with its own language, rules and
+reference (`cdec_status` lists them). Then name one in `config_dir`, for example
+cdec_issues(config_dir="frontend"). cdec_check with no `config_dir` runs all.
+
 Every issue carries a stable key derived from its identity, never from a file
 offset: re-running over unchanged code returns the same keys, and inserting
 lines above an element does not move them.
@@ -118,9 +124,17 @@ class _Roots:
         return (p if p.is_absolute() else self.project_root / p).resolve()
 
     def config_dir(self, value: str | None) -> Path:
-        resolved = self.path(value, self.project_root / ".cdec")
-        assert resolved is not None  # default is non-None
-        return resolved
+        """The folder of one codebase. `value` is the name of a codebase, or a
+        path: `.cdec/` (the default) or the folder of a codebase in it."""
+        cdec_dir = self.project_root / ".cdec"
+        try:
+            if value and value in (c.name for c in codebases.listing(cdec_dir)):
+                return codebases.resolve(cdec_dir, value)
+            resolved = self.path(value, cdec_dir)
+            assert resolved is not None  # default is non-None
+            return codebases.resolve(resolved)
+        except codebases.CodebaseError as exc:
+            raise ToolError(str(exc).replace("with --codebase", "in `config_dir`")) from exc
 
     def require_dir(self, value: str | None, *, what: str) -> Path:
         p = self.path(value)
@@ -139,9 +153,22 @@ class _Roots:
         return p
 
 
-def _rel(roots: _Roots, path: Path) -> str:
+def _several(roots: _Roots, config_dir: str | None) -> list[codebases.Codebase]:
+    """The codebases of the project when it has several and the caller named none."""
+    if config_dir is not None:
+        return []
+    try:
+        found = codebases.listing(roots.project_root / ".cdec")
+    except codebases.CodebaseError as exc:
+        raise ToolError(str(exc)) from exc
+    return found if len(found) > 1 else []
+
+
+def _rel(roots: _Roots, path: Source) -> str:
     """Render a path relative to the project root when it lives inside it, so
     tool output reads like the repo the agent is working in."""
+    if isinstance(path, SourceTree):
+        return ", ".join(_rel(roots, folder) for folder in path.folders)
     try:
         return str(path.relative_to(roots.project_root)).replace("\\", "/")
     except ValueError:
@@ -155,7 +182,7 @@ def _resolve_inputs(
     reference: str | None,
     config_dir: str | None,
     step: str = "check",
-) -> tuple[Path, str, Path, Path]:
+) -> tuple[SourceTree, str, Path, Path]:
     """(source, language, reference_path, config_dir), with `.cdec/` filling gaps.
 
     Mirrors the CLI's `_resolve_reference_inputs` so a tool call and the
@@ -170,17 +197,23 @@ def _resolve_inputs(
     except ConfigError:
         cfg = None
 
-    source_path = roots.path(source) or (cfg.source_for(step) if cfg else None)
-    if source_path is None:
+    given = roots.path(source)
+    if cfg is not None:
+        source_path = cfg.source_for(step, given)
+    elif given is not None:
+        source_path = SourceTree.of(given)
+    else:
         raise ToolError(
             f"no source given and none found in "
             f"{_rel(roots, cfg_dir / RULES_FILENAME)}; pass `source`, or scaffold "
             f"the project with `cdec init`."
         )
-    if not source_path.is_dir():
-        raise ToolError(f"source is not a directory: {source_path}")
+    try:
+        source_path.require()
+    except ValueError as exc:
+        raise ToolError(f"source is {exc}") from exc
 
-    chosen = lang or (cfg.language if cfg else None) or detect_language(source_path)
+    chosen = lang or (cfg.language if cfg else None) or detect_language(source_path.root)
     if chosen is None:
         raise ToolError(
             f"could not determine a language for {_rel(roots, source_path)}; pass `lang`."
@@ -194,7 +227,7 @@ def _resolve_inputs(
     return source_path, chosen, ref, cfg_dir
 
 
-def _parse(source: Path, lang: str) -> Project:
+def _parse(source: Source, lang: str) -> Project:
     from code_constraints.lint.pipeline import PipelineError, parse_source
 
     try:
@@ -243,7 +276,7 @@ def _project(roots: _Roots, config_dir: str | None) -> tuple[Path, ProjectConfig
         raise ToolError(str(exc)) from exc
 
 
-def _source_context(roots: _Roots, cfg_dir: Path, cfg: ProjectConfig, source: Path,
+def _source_context(roots: _Roots, cfg_dir: Path, cfg: ProjectConfig, source: Source,
                     reference: Path | None) -> Any:
     from code_constraints.lint.engine import SourceContext
 
@@ -371,8 +404,16 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         """Show how code-constraints is configured for this project.
 
         Start here when you don't know whether a repo uses cdec, which rules are
-        active, or where its reference model lives.
+        active, or where its reference model lives. A project can have several
+        codebases: then this lists them, and `config_dir="<name>"` shows one.
         """
+        found = _several(roots, config_dir)
+        if found:
+            return {
+                "project_root": str(roots.project_root),
+                "configured": True,
+                "codebases": [{"name": c.name, **cdec_status(c.name)} for c in found],
+            }
         cfg_dir = roots.config_dir(config_dir)
         rules_file = cfg_dir / RULES_FILENAME
         out: dict[str, Any] = {
@@ -533,14 +574,34 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         `ok` is the pass/fail verdict. Every violation carries a `key` that
         `cdec_allow` accepts — except lock violations, which are not acceptable
         that way.
+
+        With several codebases and no `config_dir`, all of them run: the reports
+        are in `codebases`, by name, and `ok` is true when each one passes.
+        `source` and `reference` then need a `config_dir`.
         """
+        found = _several(roots, config_dir)
+        if found:
+            if source or reference:
+                raise ToolError(
+                    f"`source` and `reference` are for one codebase. Name it in `config_dir`: "
+                    f"{codebases.names(found)}"
+                )
+            reports: dict[str, Any] = {}
+            for c in found:
+                try:
+                    reports[c.name] = cdec_check(
+                        c.name, None, None, base_ref, repo, fail_on, bypass_locks, bypass_reason
+                    )
+                except ToolError as exc:  # check the others too
+                    reports[c.name] = {"ok": False, "error": str(exc)}
+            return {"ok": all(r["ok"] for r in reports.values()), "codebases": reports}
         from code_constraints.lint.baseline import load_baseline
         from code_constraints.lint.engine import run_checks
         from code_constraints.lint.pipeline import PipelineError, resolve_baseline
         from code_constraints.lint.rules.base import Severity
 
         cfg_dir, cfg, loaded = _project(roots, config_dir)
-        source_path = roots.path(source) or cfg.source_for("check")
+        source_path = cfg.source_for("check", roots.path(source))
         ref_path = roots.path(reference)
         head = _parse(source_path, cfg.language)
         try:
@@ -552,6 +613,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 explicit_base_ref=base_ref,
                 repo_path=roots.path(repo) or roots.project_root,
                 default_reference=cfg.reference,
+                source=source_path,
             )
         except PipelineError as exc:
             raise ToolError(str(exc)) from exc
@@ -637,9 +699,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         if only and not accept & {"locks", "effects", "spines"}:
             raise ToolError("`target` applies to what=[\"locks\"], [\"effects\"] or [\"spines\"]")
         cfg_dir, cfg, loaded = _project(roots, config_dir)
-        source_path = roots.path(source) or cfg.source_for("check")
+        source_path = cfg.source_for("check", roots.path(source))
         # A reference is a snapshot, so it reads the folder of the snapshots.
-        snapshot_source = roots.path(source) or cfg.source_for("snapshots")
+        snapshot_source = cfg.source_for("snapshots", roots.path(source))
         ref_path = roots.path(reference)
         ctx_info = _source_context(roots, cfg_dir, cfg, source_path, ref_path)
 
@@ -714,6 +776,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                     explicit_base_ref=base_ref,
                     repo_path=roots.path(repo) or roots.project_root,
                     default_reference=cfg.reference,
+                    source=source_path,
                 )
             except PipelineError as exc:
                 raise ToolError(str(exc)) from exc
@@ -767,64 +830,18 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         Verifying the locks is `cdec_check`; recording them is
         `cdec_accept(what=["locks"])`.
         """
-        from code_constraints.lock import (
-            LockOptions,
-            UnsupportedLockLanguage,
-            collect_targets,
-            is_locked_target,
-            load_locks,
-        )
+        from code_constraints.lint.rules.base import RuleSkipped
+        from code_constraints.lint.rules.implementation_locks import lock_overview
+        from code_constraints.lock import LockfileError, UnsupportedLockLanguage
 
         source_path, chosen, _ref, cfg_dir = _resolve_inputs(
             roots, source, lang, None, config_dir
         )
-        from code_constraints.lint.rules.implementation_locks import ImplementationLocks
-
-        options = LockOptions()
         try:
-            loaded = load_rules(cfg_dir)
-        except ConfigError:
-            loaded = None
-        if loaded is not None:
-            for rule in loaded.of_type("implementation-locks"):
-                # `of_type` matches on the registered name, so this always holds;
-                # the isinstance is what tells the type checker so.
-                if isinstance(rule, ImplementationLocks):
-                    options = rule.lock_options()
-                    break
-        entries = load_locks(cfg_dir)
-        try:
-            targets = collect_targets(source_path, chosen, options)
-        except UnsupportedLockLanguage as exc:
+            overview = lock_overview(source_path, chosen, cfg_dir)
+        except (ConfigError, LockfileError, RuleSkipped, UnsupportedLockLanguage) as exc:
             raise ToolError(str(exc)) from exc
-
-        rows = []
-        for t in targets:
-            entry = entries.get(t.target)
-            rows.append(
-                {
-                    "target": t.target,
-                    "kind": t.kind,
-                    "file": t.file,
-                    "line": t.line,
-                    "tagged": is_locked_target(t, options.patterns),
-                    "baselined": entry is not None,
-                    "digest": entry.digest if entry else None,
-                }
-            )
-        stale = [name for name in entries if name not in {t.target for t in targets}]
-        return {
-            "rules_file": _rel(roots, cfg_dir / RULES_FILENAME),
-            "rule_configured": bool(loaded and loaded.of_type("implementation-locks")),
-            "targets": rows,
-            "stale_entries": stale,
-            "summary": {
-                "lockable": len(rows),
-                "tagged": sum(1 for r in rows if r["tagged"]),
-                "baselined": sum(1 for r in rows if r["baselined"]),
-                "stale": len(stale),
-            },
-        }
+        return {"rules_file": _rel(roots, cfg_dir / RULES_FILENAME), **overview}
 
     # ------------------------------------------------------- the review loop
 
@@ -1538,7 +1555,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
         project = _load_model(model_path)
         try:
-            code: Path | None = load_project_config(cfg_dir).source_for("proposals")
+            code: Source | None = load_project_config(cfg_dir).source_for("proposals")
         except ConfigError:
             code = None
         project.info = declare_goal(project.info, code, title, note)
@@ -1601,7 +1618,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         focus_list = [f.strip() for f in (focus or []) if f.strip()]
         focus_q = quote(",".join(focus_list)) if focus_list else ""
         saved = proposals.save(
-            proposals.home(cfg_dir, source_path), model_path, proposal,
+            proposals.home(cfg_dir, source_path.root), model_path, proposal,
             against=against, focus=focus_list,
         )
 
@@ -1628,8 +1645,17 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 )
 
         try:
+            # The project as the web app opens it, so the push reaches the open tab.
+            known = source is None and (cfg_dir / RULES_FILENAME).is_file()
+            named = codebases.home(cfg_dir) != cfg_dir
             info = _http_json(
-                "POST", f"{base_url}/api/projects", {"path": str(source_path), "lang": chosen}
+                "POST",
+                f"{base_url}/api/projects",
+                {
+                    "path": codebases.opened_path(cfg_dir, source_path) if known else str(source_path),
+                    "lang": chosen,
+                    "codebase": cfg_dir.name if known and named else "",
+                },
             )
             result = _http_json(
                 "POST",
@@ -1664,7 +1690,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
     # ----------------------------------------------------------- the timeline
 
-    def _goal_source(cfg_dir: Path) -> Path | None:
+    def _goal_source(cfg_dir: Path) -> Source | None:
         try:
             return load_project_config(cfg_dir).source_for("proposals")
         except ConfigError:
@@ -1865,10 +1891,11 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         """
         from code_constraints import agent_hook
 
-        cfg_dir = roots.config_dir(config_dir)
+        # One hook for the project: it checks every codebase.
+        cfg_dir = roots.config_dir(config_dir) if config_dir else roots.project_root / ".cdec"
         _timeline_call(lambda: timeline.set_hook(cfg_dir, on))
         return {"ok": True, "hook": timeline.state(cfg_dir).hook,
-                "settings": _rel(roots, cfg_dir.parent / agent_hook.SETTINGS)}
+                "settings": _rel(roots, codebases.project_root(cfg_dir) / agent_hook.SETTINGS)}
 
     return mcp
 

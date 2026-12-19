@@ -155,7 +155,7 @@ def test_settings_and_rules_load_from_one_file(rules_file):
     config_dir = rules_file.parent
     cfg = load_project_config(config_dir)
     assert cfg.language == "python"
-    assert cfg.source == (config_dir.parent / "src").resolve()
+    assert cfg.source.root == (config_dir.parent / "src").resolve()
     assert cfg.reference_path == config_dir / "reference.xmi"
     assert [r.rule_id for r in load_rules(config_dir).rules] == ["domain-is-pure"]
 
@@ -191,7 +191,7 @@ def test_rules_yaml_settings_win_over_the_legacy_file(tmp_path):
     )
     cfg = load_project_config(config_dir)
     assert cfg.language == "python"
-    assert cfg.source.name == "new"
+    assert cfg.source.root.name == "new"
 
 
 # ---------------------------------------------------------------------------

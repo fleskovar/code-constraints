@@ -64,9 +64,12 @@ projects also carry `.ts`. Otherwise the language with the most files wins.
 `cdec init` and `cdec check` work normally:
 
 ```bash
-cdec init --lang typescript --source .
-cdec check --config .cdec --source .
+cdec init --lang typescript --source src
+cdec check
 ```
+
+If a project has a backend in another language, make the frontend a codebase of its own:
+`cdec codebase add frontend --lang svelte --source frontend/src`.
 
 > **Note:** older versions of this documentation warned that the config loader rejected
 > `language: typescript`. That limitation is gone — `.cdec/rules.yaml` accepts every

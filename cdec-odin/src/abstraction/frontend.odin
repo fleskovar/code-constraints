@@ -103,7 +103,7 @@ one :: proc(n: Node) -> [dynamic]Node {
 // ---------- the files of a source tree ----------
 
 Source :: struct {
-	abs, rel: string,
+	abs, rel, mod: string,
 }
 
 source_files :: proc(root: string, p: ^Profile) -> [dynamic]Source {
@@ -112,7 +112,7 @@ source_files :: proc(root: string, p: ^Profile) -> [dynamic]Source {
 		name := strings.to_lower(f.rel) when ODIN_OS == .Windows else f.rel
 		skipped := false
 		for s in p.skip_suffixes do if strings.has_suffix(name, s) do skipped = true
-		if !skipped do append(&out, Source{f.abs, f.rel})
+		if !skipped do append(&out, Source{f.abs, f.rel, f.mod})
 	}
 	return out
 }
@@ -153,12 +153,12 @@ script_only :: proc(data: string) -> string {
 	return string(out)
 }
 
-parse_doc :: proc(p: ^Profile, data: string, rel: string) -> ^Doc {
+parse_doc :: proc(p: ^Profile, data, rel, mod: string) -> ^Doc {
 	grammar := grammar_of(p, rel)
 	src := script_only(data) if grammar == "svelte" else data
 	parsed := core.parse_with(grammar_language(grammar), src)
 	d := new(Doc)
-	d^ = Doc{p = p, src = parsed.source, root = parsed.root, rel = rel}
+	d^ = Doc{p = p, src = parsed.source, root = parsed.root, rel = rel, mod = mod}
 	return d
 }
 
@@ -313,7 +313,7 @@ name_text :: proc(d: ^Doc, n: Node, has := true) -> string {
 
 index_doc :: proc(d: ^Doc) -> [dynamic]Unit {
 	out: [dynamic]Unit
-	module := d.rel
+	module := d.mod
 	if dot := strings.last_index_byte(module, '.'); dot >= 0 do module = module[:dot]
 	module, _ = strings.replace_all(module, "/", ".")
 	if strings.has_suffix(module, "__init__") do module = strings.trim_right(module[:len(module) - len("__init__")], ".")

@@ -19,7 +19,6 @@
   import { assets, refreshAssets } from "../../lib/state/assets.svelte";
   import AssetList from "../AssetList.svelte";
   import { layoutTimeline } from "../../lib/timeline";
-  import FolderBrowser from "../FolderBrowser.svelte";
   import Modal from "../editor/Modal.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import ScopeCard from "./ScopeCard.svelte";
@@ -46,7 +45,8 @@
     status = $bindable(),
     onGo,
     onOpen,
-    onReparse,
+    onFolders,
+    onSetUp,
     onTimeline,
     onEdit,
   }: {
@@ -55,7 +55,10 @@
     status: JourneyStatus | null;
     onGo: (target: GuideTarget) => void;
     onOpen: (model: ModelChoice, against?: string) => void;
-    onReparse: () => void | Promise<void>;
+    /** The folders with the code changed: read the code again. */
+    onFolders: (root: string) => void | Promise<void>;
+    /** Set up a project in `root`, or add a codebase to the one that is there. */
+    onSetUp: (root: string, sources: string[]) => void;
     /** Open the Timeline drawer of the Diagrams page on a step: `s:<snapshot>`, `p:<plan>`, or "" for none. */
     onTimeline: (step: string) => void;
     /** Edit a model on the Diagrams page. Save adds a plan that starts from the snapshot `plan.base`. */
@@ -76,14 +79,9 @@
   $effect(() => {
     api.gitInfo(project.id).then((g) => (git = g)).catch(() => (git = null));
   });
-  // The choice of the user. Until then, the suggestion from the class count.
-  let picked = $state<Journey | null>(null);
   const journey = $derived<Journey>(
-    picked ?? (status?.journey || (classCount === 0 ? "greenfield" : "brownfield")),
+    status?.journey || (classCount === 0 ? "greenfield" : "brownfield"),
   );
-  // The source folder of a new project. Empty: the folder that is open.
-  let setupSource = $state("");
-  let choosingSource = $state(false);
 
   const waitingProposals = $derived(pendingProposals(assets.items));
 
@@ -130,9 +128,9 @@
 
   // A change of the folders can change the code on the Diagrams page.
   function onScopes(next: JourneyStatus) {
-    const moved = next.diagrams_folder !== status?.diagrams_folder;
+    const moved = next.diagrams_folders.join() !== status?.diagrams_folders.join();
     status = next;
-    if (moved) void onReparse();
+    if (moved) void onFolders(next.root);
   }
 
   // Every task that a person brings to cdec. Each one opens a wizard or the
@@ -208,19 +206,6 @@
       .catch(() => {});
   });
 
-  async function setUp() {
-    busy = true;
-    error = "";
-    try {
-      status = await api.journeyInit(project.id, journey, setupSource);
-      if (setupSource) await onReparse();
-    } catch (e) {
-      error = (e as Error).message;
-    } finally {
-      busy = false;
-    }
-  }
-
   const steps = $derived.by<Milestone[]>(() => {
     const s = status;
     if (!s?.configured) return [];
@@ -276,8 +261,8 @@
   });
 
   // "." is the project root: show its path.
-  const codeFolder = $derived(
-    status?.diagrams_folder && status.diagrams_folder !== "." ? status.diagrams_folder : project.path,
+  const codeFolders = $derived(
+    (status?.diagrams_folders ?? []).map((f) => (f === "." ? project.path : f)),
   );
 
   // The Getting started dialog: the milestones, and the next one.
@@ -403,64 +388,14 @@
   {:else if !status.configured}
     <h2>Set up this project</h2>
     <p class="muted">
-      This path has no <code>.cdec/</code> folder. Choose how you start. You can look at the
-      diagram first: select <strong>Diagrams</strong> at the top.
+      <code>{status.root}</code> has no cdec project yet. The setup asks for the folders with the
+      code, the language and how you start. It writes the folder <code>.cdec/</code> with a
+      snapshot of the architecture and no rule, so <code>cdec check</code> passes. You can look at
+      the diagram first: select <strong>Diagrams</strong> at the top.
     </p>
-    <div class="choices" role="radiogroup" aria-label="Journey">
-      <button
-        class="card choice"
-        class:active={journey === "greenfield"}
-        role="radio"
-        aria-checked={journey === "greenfield"}
-        onclick={() => (picked = "greenfield")}
-      >
-        <h3>Start a new design</h3>
-        <p>
-          The folder has little or no code. You draw the target model first. The rules then keep
-          the code inside the plan while it grows.
-        </p>
-      </button>
-      <button
-        class="card choice"
-        class:active={journey === "brownfield"}
-        role="radio"
-        aria-checked={journey === "brownfield"}
-        onclick={() => (picked = "brownfield")}
-      >
-        <h3>Adopt an existing codebase</h3>
-        <p>
-          The code exists. You record it as it is, then turn rules on one at a time. Each rule
-          accepts the issues of today, so the check fails only for new ones.
-        </p>
-      </button>
-    </div>
-    <div class="row source">
-      <span class="muted">Code folder</span>
-      <code title={setupSource || project.path}>{setupSource || project.path}</code>
-      <button onclick={() => (choosingSource = true)}>Change…</button>
-    </div>
-    <p class="muted">
-      {#if classCount !== null}
-        This path has {count(classCount, "class", "classes")}.
-      {/if}
-      cdec analyzes only the code folder, so choose the folder that holds your code. The next
-      step writes <code>.cdec/rules.yaml</code> in <code>{status.root}</code>, with no
-      rule, a snapshot of the model in <code>.cdec/reference.xmi</code>, and the first entry of the
-      history. No rule is on after this step, so <code>cdec check</code> passes.
-    </p>
-    <button class="primary" onclick={setUp} disabled={busy}>
-      {busy ? "Working…" : "Create the project config"}
+    <button class="primary" onclick={() => onSetUp(status!.root, [project.path])}>
+      Set up this project…
     </button>
-    {#if choosingSource}
-      <FolderBrowser
-        start={setupSource || project.path}
-        onclose={() => (choosingSource = false)}
-        onpick={(path) => {
-          setupSource = path;
-          choosingSource = false;
-        }}
-      />
-    {/if}
   {:else}
     {#if status.legacy.length > 0}
       <p class="card">
@@ -510,8 +445,10 @@
   </div>
 
   <aside class="card codebase" aria-label="The codebase">
-    <h2>The codebase</h2>
-    <code class="path" title={project.path}>{codeFolder}</code>
+    <h2>{project.codebase ? `Codebase ${project.codebase}` : "The codebase"}</h2>
+    {#each codeFolders as folder (folder)}
+      <code class="path" title={project.path}>{folder}</code>
+    {/each}
     <div class="badges">
       <span class="badge">{project.lang}</span>
       {#if classCount !== null}
@@ -536,6 +473,13 @@
         This folder is not in a git repository. cdec works without git: the snapshot collection
         and the timeline keep the models.
       </p>
+    {/if}
+    {#if status?.configured}
+      <button
+        onclick={() => onSetUp(status!.root, [])}
+        title="Another part of the project with its own language, folders, rules and reference: a frontend, a second service"
+        >Add a codebase…</button
+      >
     {/if}
   </aside>
 
@@ -920,19 +864,6 @@
   .ms p {
     margin: 0;
     font-size: 0.88rem;
-  }
-  .choices {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.75rem;
-  }
-  .choice {
-    text-align: left;
-    font-size: 0.9rem;
-  }
-  .choice.active {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
   }
   .section {
     margin-bottom: 0.4rem;

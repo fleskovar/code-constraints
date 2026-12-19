@@ -219,11 +219,10 @@ class Fragment:
     """A UML combined fragment covering a contiguous range of message rows.
 
     `start_row` and `end_row` are inclusive indices into `Sequence.messages`.
-    `kind` mirrors the standard UML operators ("alt", "opt", "loop"); the
-    parsers currently emit "alt" per if-branch (one for the if, one for the
-    else if present) and reserve "opt" / "loop" for future extensions.
-    `label` is the guard / interaction-operator argument text — e.g. the
-    `if` condition for an alt fragment.
+    `kind` mirrors the standard UML operators. The parsers emit "alt" for each
+    branch of an `if` with an `else`, "opt" for an `if` without one, and "loop"
+    for a loop. `label` is the guard / interaction-operator argument text: the
+    `if` condition, or the header of the loop.
     """
     kind: Literal["alt", "opt", "loop"]
     label: str

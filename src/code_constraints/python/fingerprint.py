@@ -26,6 +26,7 @@ import copy
 from hashlib import sha256
 from pathlib import Path
 
+from code_constraints.core.sources import SourceTree
 from code_constraints.lock.model import LOCK_RULE, LockTarget
 from code_constraints.python.rules_extract import ImportMap, build_import_map, extract_rules
 
@@ -39,7 +40,7 @@ _FUNC_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def collect_lockables(
-    root: str | Path, *, include_docstrings: bool = False
+    root: str | Path | SourceTree, *, include_docstrings: bool = False
 ) -> list[LockTarget]:
     """Walk `root` and return every lockable element with its digest.
 
@@ -48,9 +49,8 @@ def collect_lockables(
     apart from "the element is gone", and so `lock.targets:` globs can freeze
     code that isn't practical to decorate (e.g. a whole test package).
     """
-    root_path = Path(root).resolve()
     out: list[LockTarget] = []
-    for py_file in sorted(root_path.rglob("*.py")):
+    for py_file, rel, module in SourceTree.of(root).files(".py"):
         if any(part in _SKIP_DIR_NAMES for part in py_file.parts):
             continue
         try:
@@ -58,9 +58,8 @@ def collect_lockables(
             tree = ast.parse(source)
         except (OSError, SyntaxError, ValueError):
             continue
-        rel = py_file.relative_to(root_path)
         import_map = build_import_map(tree)
-        class_prefix, func_prefix = _scope_prefixes(rel)
+        class_prefix, func_prefix = _scope_prefixes(module)
         _collect_scope(
             tree.body,
             class_prefix=class_prefix,

@@ -29,6 +29,7 @@ from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.annotations import literal_set
 from code_constraints.core.model import Project, RuleAnnotation
+from code_constraints.core.sources import SourceTree
 from code_constraints.core.traits import function_lookup
 from code_constraints.enforce.model import Finding
 from code_constraints.lua.parser import (
@@ -51,7 +52,7 @@ IMMUTABLE_RULE = "immutable"
 _CONSTRUCTOR_NAMES = frozenset({"new", "create", "init", "_init", "_new"})
 
 
-def analyze(root: Path, project: Project) -> list[Finding]:
+def analyze(root: Path | SourceTree, project: Project) -> list[Finding]:
     project_classes = {cls.name for cls in project.iter_classes()}
     factory_index = _factory_index(project)
     extra = function_lookup(project)
@@ -61,7 +62,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
     }
 
     findings: list[Finding] = []
-    for lua_file in sorted(root.rglob("*.lua")):
+    for lua_file, rel, module in SourceTree.of(root).files(".lua"):
         if _should_skip(lua_file):
             continue
         try:
@@ -69,8 +70,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = lua_file.relative_to(root)
-        package_qn = _qualified_package_name(rel)
+        package_qn = _qualified_package_name(module)
         for stmt in tree.root_node.named_children:
             if stmt.type != "function_declaration":
                 continue
@@ -268,14 +268,14 @@ def _stateless_grammar():
     )
 
 
-def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]:
+def stateless_body(root: Path | SourceTree, project: Project, targets: dict) -> list[Finding]:
     """Writes to `self.<field>` outside the constructor (`new`, `create`,
     `init`), `table.insert(self.<field>, …)` and the like, and writes through
     the table's own name (`Svc.LIMIT = …`) in any function."""
     from code_constraints.enforce.stateless_ts import OwnedFunction, body_findings
 
     owned: list[OwnedFunction] = []
-    for lua_file in sorted(root.rglob("*.lua")):
+    for lua_file, rel, module in SourceTree.of(root).files(".lua"):
         if _should_skip(lua_file):
             continue
         try:
@@ -283,8 +283,7 @@ def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = lua_file.relative_to(root)
-        package_qn = _qualified_package_name(rel)
+        package_qn = _qualified_package_name(module)
         for stmt in tree.root_node.named_children:
             if stmt.type != "function_declaration":
                 continue

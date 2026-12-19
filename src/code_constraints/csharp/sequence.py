@@ -4,6 +4,12 @@ Mirrors the semantics of the Python parser — see that module for the
 overall design (post-order calls, paired returns, fragments per if-branch,
 self-return for `return X` at the end). This module just adapts the same
 rules to tree-sitter's C# grammar.
+
+A `loop` fragment has the header of the loop as its label. The calls in the
+condition of a `while`, a `do` or a `for`, and in the update of a `for`, run on
+each pass, so they are inside the fragment. The initializer of a `for` and the
+collection of a `foreach` come before it. `using`, `lock`, `try` and `switch`
+have no fragment, but their blocks are walked like any other.
 """
 
 from __future__ import annotations
@@ -14,6 +20,7 @@ from tree_sitter import Node, Tree
 
 from code_constraints.core.model import Fragment, Lifeline, Message, Sequence, SourceLocation
 from code_constraints.core.tags import TagInstance
+from code_constraints.csharp.regions import statements_in_range
 
 
 def build_sequence_from_tag(
@@ -22,7 +29,7 @@ def build_sequence_from_tag(
     if not tag.name:
         return None
     root = tag.attributes.get("root", "this")
-    stmts = _statements_in_range(tree.root_node, tag.start_line, tag.end_line)
+    stmts = statements_in_range(tree.root_node, tag.start_line, tag.end_line)
     if not stmts:
         return None
 
@@ -74,37 +81,14 @@ class _State:
             self.lifelines[name] = Lifeline(name=name, represents=name)
 
 
-_BODY_HOLDERS = {
-    "method_declaration",
-    "constructor_declaration",
-    "local_function_statement",
-    "destructor_declaration",
+_LOOPS = {"while_statement", "do_statement", "for_statement", "foreach_statement"}
+
+# Nodes that hold statements and have no fragment of their own.
+_BLOCK_HOLDERS = {
+    "block", "using_statement", "lock_statement", "try_statement", "catch_clause",
+    "finally_clause", "switch_statement", "switch_body", "switch_section",
+    "checked_statement", "unsafe_statement", "fixed_statement", "labeled_statement",
 }
-
-
-def _statements_in_range(root: Node, start: int, end: int) -> list[Node]:
-    best: list[Node] | None = None
-    best_start = -1
-    stack: list[Node] = [root]
-    while stack:
-        node = stack.pop()
-        if node.type in _BODY_HOLDERS:
-            body = node.child_by_field_name("body")
-            if body is not None and body.type == "block":
-                node_def_line = node.start_point[0] + 1
-                body_end_line = body.end_point[0] + 1
-                if node_def_line < start and body_end_line >= start:
-                    stmts = [
-                        c
-                        for c in body.named_children
-                        if c.type != "comment"
-                        and start < (c.start_point[0] + 1) < end
-                    ]
-                    if stmts and node_def_line > best_start:
-                        best = stmts
-                        best_start = node_def_line
-        stack.extend(node.children)
-    return best or []
 
 
 def _emit_messages(
@@ -116,6 +100,10 @@ def _emit_messages(
     for stmt in stmts:
         if stmt.type == "if_statement":
             _emit_if(stmt, active_guards, state)
+        elif stmt.type in _LOOPS:
+            _emit_loop(stmt, active_guards, state)
+        elif stmt.type in _BLOCK_HOLDERS:
+            _emit_blocks(stmt, active_guards, state)
         elif stmt.type == "return_statement":
             value_node = _return_value(stmt)
             _emit_calls_in(value_node, guard_str, state, return_label="")
@@ -184,6 +172,52 @@ def _return_value(return_stmt: Node) -> Node | None:
         if c.type != "comment":
             return c
     return None
+
+
+def _emit_blocks(node: Node, active_guards: list[str], state: _State) -> None:
+    """A node with blocks and no fragment of its own, in source order."""
+    for child in node.named_children:
+        if child.type in _BLOCK_HOLDERS or child.type.endswith("_statement"):
+            _emit_messages([child], active_guards, state)
+        else:
+            _emit_calls_in(child, " and ".join(active_guards), state, return_label="")
+
+
+def _emit_loop(stmt: Node, active_guards: list[str], state: _State) -> None:
+    guard = " and ".join(active_guards)
+
+    def calls(field: str) -> None:
+        for node in stmt.children_by_field_name(field):
+            _emit_calls_in(node, guard, state, return_label="")
+
+    body = stmt.child_by_field_name("body")
+    calls("initializer")  # `for`
+    calls("right")  # `foreach`
+    start = len(state.messages)
+    if stmt.type != "do_statement":
+        calls("condition")
+    if body is not None:
+        _emit_messages(_branch_stmts(body), active_guards, state)
+    if stmt.type == "do_statement":
+        calls("condition")
+    calls("update")
+    end = len(state.messages) - 1
+    if end >= start:
+        state.fragments.append(
+            Fragment(
+                kind="loop", label=_loop_header(stmt, body, state.source),
+                start_row=start, end_row=end,
+            )
+        )
+
+
+def _loop_header(stmt: Node, body: Node | None, source: bytes) -> str:
+    """The loop up to its body, on one line. A `do` has its condition at the end."""
+    if stmt.type == "do_statement":
+        return f"do while ({_text(stmt.child_by_field_name('condition'), source).strip()})"
+    end = body.start_byte if body is not None else stmt.end_byte
+    header = source[stmt.start_byte : end].decode("utf-8", errors="replace")
+    return " ".join(header.split())
 
 
 def _emit_if(stmt: Node, active_guards: list[str], state: _State) -> None:

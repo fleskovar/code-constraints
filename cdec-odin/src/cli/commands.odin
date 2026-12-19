@@ -15,6 +15,11 @@ import "cdec:waivers"
 or_default :: proc(v, d: string) -> string {return v if v != "" else d}
 
 dispatch :: proc(command: Command, pos: []string) -> int {
+	// The engine commands take the folders of the codebase after SOURCE.
+	#partial switch _ in command {
+	case Model, Findings, Lockables, Abstractions:
+		if len(pos) > 1 do core.source_folders = pos[1:]
+	}
 	switch c in command {
 	case Model:
 		return engine_model(c, pos)
@@ -574,7 +579,8 @@ cmd_locks :: proc(c: Locks) -> int {
 
 // ---------- the engine commands of the Python bridge ----------
 //
-// `cdec model|findings|lockables|abstractions SOURCE --lang L` print JSON on stdout. An
+// `cdec model|findings|lockables|abstractions SOURCE [FOLDER ...] --lang L` print JSON
+// on stdout. With folders, only they are read, and SOURCE is the root of the locations. An
 // error is a message on stderr and exit 1; exit 3 means that the language has
 // no lock fingerprinter.
 

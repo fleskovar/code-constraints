@@ -4,7 +4,9 @@
     api,
     type JourneyStatus,
     type ModelChoice,
+    type CodebaseInfo,
     type ProjectInfo,
+    type StartInfo,
     type WorkspaceView,
     type XmiInfo,
   } from "./lib/api";
@@ -16,7 +18,9 @@
   import TimelineDrawer from "./components/journey/TimelineDrawer.svelte";
   import WizardHost from "./components/journey/WizardHost.svelte";
   import { closeWizard, wizards } from "./components/journey/wizards.svelte";
+  import CodebaseForm from "./components/CodebaseForm.svelte";
   import HomePage, { type HomeIntent } from "./components/HomePage.svelte";
+  import OverviewPage from "./components/OverviewPage.svelte";
   import DiagramViewer from "./components/DiagramViewer.svelte";
   import BehaviourPage from "./components/behaviour/BehaviourPage.svelte";
   import { behaviourNav } from "./lib/state/behaviourNav.svelte";
@@ -34,6 +38,14 @@
   type Mode = "guide" | "browse" | "behaviour" | "rules" | "checks" | "editor";
 
   let project = $state<ProjectInfo | null>(null);
+  // The folder that `cdec ui` ran in, for the home page.
+  let here = $state<StartInfo | null>(null);
+  // The project that holds the open codebase, with the others in it.
+  let site = $state<StartInfo | null>(null);
+  // The page of a project with several codebases. No codebase is open then.
+  let overview = $state(false);
+  // The dialog that sets up a project or adds a codebase.
+  let setup = $state<{ site: StartInfo; sources: string[] } | null>(null);
   // The model of the code: the parse. The project page and the wizards read it.
   let xmi = $state<XmiInfo | null>(null);
   // False when `xmi` came from another command (a proposal, a comparison).
@@ -161,19 +173,32 @@
   // Each page, and each pair of models on the Diagrams page, is one entry of
   // the browser history, so Back and Forward move between them. The entry
   // holds the project, so Back also goes from the home page to a project.
-  type NavState = { page: Mode | "home"; project?: ProjectInfo; shown?: string; against?: string };
+  type NavState = {
+    page: Mode | "home" | "overview";
+    project?: ProjectInfo;
+    root?: string; // of the overview
+    shown?: string;
+    against?: string;
+  };
+  const savedState = history.state as NavState | null;
   // True while the app goes to an entry of the history: it must not push one.
   // A reload starts in it: the entry names a project that is not open yet.
-  let restoring = $state(!!(history.state as NavState | null)?.project);
+  let restoring = $state(!!(savedState?.project || savedState?.root));
+  // A new tab with no deep link: the app looks for the project of this folder.
+  let landing = $state(!savedState && !window.location.search);
   const navKey = (s: NavState | null) =>
-    !s?.project ? "home" : `${s.project.id}|${s.page}${s.page === "browse" ? `|${s.shown}|${s.against}` : ""}`;
+    s?.root ? `overview|${s.root}` : !s?.project ? "home" : `${s.project.id}|${s.page}${s.page === "browse" ? `|${s.shown}|${s.against}` : ""}`;
   const navState = (): NavState =>
-    project ? { page: mode, project: $state.snapshot(project), shown, against } : { page: "home" };
+    project
+      ? { page: mode, project: $state.snapshot(project), shown, against }
+      : overview && site
+        ? { page: "overview", root: site.root }
+        : { page: "home" };
 
   $effect(() => {
     const now = navState();
     // While the drawer selects a step from another page, the page is in between: no entry.
-    if (restoring || timelineStart || editorOnly || autoloading) return;
+    if (restoring || landing || timelineStart || editorOnly || autoloading) return;
     if (navKey(history.state) !== navKey(now)) history.pushState(now, "");
   });
 
@@ -181,32 +206,113 @@
     const to = e.state as NavState | null;
     restoring = true;
     try {
-      if (!to?.project) {
-        if (project || editorOnly) reset();
+      if (to?.root) {
+        showOverview(await api.start(to.root));
         return;
       }
-      if (project?.id !== to.project.id && !(await openPath(to.project.path, to.project.lang, "project"))) return;
+      if (!to?.project) {
+        if (project || overview || editorOnly) reset();
+        return;
+      }
+      if (project?.id !== to.project.id && !(await openPath(to.project, "project"))) return;
       if (to.page === "browse" && (to.shown !== shown || to.against !== against))
         await selectModels(to.shown ?? "code", to.against ?? "", true);
       // An entry of the old Timeline page opens the Diagrams page with the drawer.
       if ((to.page as string) === "history") openTimeline("");
       else go(to.page as Mode);
+    } catch (e) {
+      error = (e as Error).message;
     } finally {
       restoring = false;
     }
+  }
+
+  // ---- the codebases of a project ----------------------------------------
+  // A project with one codebase opens on it. With several, the overview is the
+  // first page, and the header switches between them.
+  async function openSite(next: StartInfo, replace = false) {
+    if (next.codebases.length === 1 && !next.error) {
+      await openPath(next.codebases[0], "project", replace);
+      return;
+    }
+    showOverview(next);
+    if (replace) history.replaceState(navState(), "");
+  }
+
+  function showOverview(next: StartInfo) {
+    if (!leaveEdit()) return;
+    reset();
+    site = next;
+    overview = true;
+  }
+
+  // Open another codebase on the page that is open now.
+  async function openCodebase(codebase: CodebaseInfo, page: Mode = mode) {
+    if (!leaveEdit()) return;
+    restoring = true; // One entry of the history, for the page and not for the way to it.
+    try {
+      if (await openPath(codebase, "project")) go(page);
+    } finally {
+      restoring = false;
+    }
+  }
+
+  // The codebases next to the open one. A model file has none.
+  async function loadSite(p: ProjectInfo) {
+    const found = await api.start(p.path).catch(() => null);
+    if (project?.id === p.id) site = found;
+  }
+
+  function onSwitch(e: Event & { currentTarget: HTMLSelectElement }) {
+    const name = e.currentTarget.value;
+    // The value follows `project`: a switch that does not happen shows the old name.
+    e.currentTarget.value = project?.codebase ?? "";
+    const codebase = site?.codebases.find((c) => c.name === name);
+    if (codebase) void openCodebase(codebase);
+    else if (site) void api.start(site.root).then(showOverview).catch((x: Error) => (error = x.message));
+  }
+
+  // The folders of the open codebase changed. Its path in the app can be one
+  // of them, so the app opens it again when that path changed.
+  async function onFolders(root: string) {
+    const found = await api.start(root).catch(() => null);
+    const row = found?.codebases.find((c) => c.name === (project?.codebase ?? ""));
+    if (row && project && row.path !== project.path) await openPath(row, "project", true);
+    else await reparse();
+  }
+
+  async function setUpIn(root: string, sources: string[]) {
+    try {
+      setup = { site: await api.start(root), sources };
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
+  async function onSetUpDone(p: ProjectInfo) {
+    setup = null;
+    here = await api.start().catch(() => here);
+    await openPath(p, "project");
   }
 
   // Register a folder, parse it and open it, in the workspace view that it
   // had last. False when the folder cannot open: the error says why.
   // `replace` makes the project the current entry of the history and not a new
   // one: a deep link is the first entry, so Back leaves the app.
-  async function openPath(path: string, lang: string, landing: "project" | "diagram", replace = false): Promise<boolean> {
+  async function openPath(
+    target: { path: string; lang: string; name?: string; codebase?: string },
+    landing: "project" | "diagram",
+    replace = false,
+  ): Promise<boolean> {
+    const { path, lang } = target;
     if (path.startsWith("uploaded:")) return false; // An uploaded model has no folder to parse again.
     autoloading = true;
-    autoloadPath = path;
+    const codebase = target.codebase ?? target.name ?? "";
+    autoloadPath = codebase ? `${path} (${codebase})` : path;
     error = "";
     try {
-      const proj = await api.registerProject(path, lang as ProjectInfo["lang"]);
+      // No language: its rules.yaml has a fault, and the Project page names it.
+      const proj = await api.registerProject(path, (lang || "python") as ProjectInfo["lang"], codebase);
       const x = await api.parse(proj.id);
       // Continue the view this path was last seen in. A path that is new to
       // this folder gets its first untitled view.
@@ -369,12 +475,15 @@
       return;
     }
     project = intent.project;
+    overview = false;
     editorOnly = false;
     error = "";
     xmi = intent.xmi;
     // A folder opens on its project page. A named view opens on its diagram.
     mode = intent.kind === "parse" && intent.landing === "project" ? "guide" : "browse";
     if (intent.kind === "parse" && mode === "browse") void landOnGuideOnce(intent.project);
+    site = null;
+    if (intent.kind === "parse") void loadSite(intent.project);
   }
 
   // Synthetic projects (uploaded-XMI diffs) have ids starting with `u` and a
@@ -422,6 +531,8 @@
   function reset() {
     closeWizard();
     project = null;
+    site = null;
+    overview = false;
     xmi = null;
     view = null;
     cancelRename();
@@ -512,6 +623,9 @@
     const q = new URLSearchParams(window.location.search);
     const path = q.get("path");
     const lang = q.get("lang");
+    // The home page shows the folder that `cdec ui` ran in. A remote client
+    // does not get it.
+    const starting = api.start().then((s) => (here = s)).catch(() => null);
 
     // `cdec reference show` deep-links here with a pre-registered, already-diffed
     // XMI: ?xmi=<id>&project=<id>. Both ProjectInfo and XmiInfo are plain shapes,
@@ -533,6 +647,7 @@
         id: projectId,
         path: path ?? "",
         lang: (lang ?? "python") as ProjectInfo["lang"],
+        codebase: "",
       };
       const x: XmiInfo = { id: xmiId, project_id: projectId };
       launch({ kind: "xmi_diff", project: proj, xmi: x });
@@ -550,11 +665,19 @@
       return;
     }
 
-    if (path && lang) await openPath(path, lang, "diagram", true);
+    if (path && lang)
+      await openPath({ path, lang, codebase: q.get("codebase") ?? "" }, "diagram", true);
+    // A new tab in a cdec project opens the project. The Home button writes an
+    // entry of its own, so a reload of the home page stays there.
+    else if (landing) {
+      const s = await starting;
+      if (s?.configured) await openSite(s, true);
+    }
     // A reload, or Forward into the app from another site: the entry names the
     // project and the page, so they open again.
     else if (restoring) await onPopState({ state: history.state } as PopStateEvent);
     restoring = false;
+    landing = false;
   });
 
   onMount(() => {
@@ -566,10 +689,26 @@
 <div class="app">
   <header>
     <h1>code-constraints</h1>
+    {#if overview && site}
+      <span class="path" title={site.root}>{site.root}</span>
+      <button class="reset end" onclick={reset}>Home</button>
+    {/if}
     {#if project}
       <span class="path" title={project.path}>{project.path}
         <span class="lang">{project.lang}</span>
       </span>
+      {#if site && site.codebases.length > 1 && !isSynthetic}
+        <select
+          class="codebase"
+          aria-label="Codebase"
+          title="The codebase of the project that the pages show"
+          value={project.codebase}
+          onchange={onSwitch}
+        >
+          {#each site.codebases as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
+          <option value="/all">All codebases…</option>
+        </select>
+      {/if}
       {#if view && mode === "browse" && !shownXmi && editingName === null}
         <span class="view-title">
           <span
@@ -676,8 +815,19 @@
       <EditorPage onexit={reset} />
     {:else if autoloading}
       <p class="autoload">Parsing <code>{autoloadPath}</code> …</p>
+    {:else if overview && site}
+      {#if error}<p class="error">{error}</p>{/if}
+      <OverviewPage {site} onOpen={openCodebase} onAdd={() => setUpIn(site!.root, [])} />
+    {:else if !project && (landing || restoring)}
+      <p class="autoload">Opening…</p>
     {:else if !project}
-      <HomePage onLaunch={launch} />
+      {#if error}<p class="error">{error}</p>{/if}
+      <HomePage
+        start={here}
+        onLaunch={launch}
+        onSite={openSite}
+        onSetUp={(s) => (setup = { site: s, sources: [] })}
+      />
     {:else if error}
       <p class="error">{error}</p>
     {:else if mode === "guide"}
@@ -687,7 +837,8 @@
         bind:status={journey}
         onGo={fromGuide}
         onOpen={openAsset}
-        onReparse={reparse}
+        {onFolders}
+        onSetUp={setUpIn}
         onTimeline={openTimeline}
         onEdit={editPlan}
       />
@@ -758,6 +909,15 @@
 
 <EditorModals />
 
+{#if setup}
+  <CodebaseForm
+    site={setup.site}
+    sources={setup.sources}
+    onclose={() => (setup = null)}
+    ondone={onSetUpDone}
+  />
+{/if}
+
 <style>
   :global(:root) {
     --bg: #fafafa;
@@ -808,6 +968,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .codebase {
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 0.25rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--fg);
+    flex-shrink: 0;
   }
   .view-title {
     display: inline-flex;
@@ -901,6 +1072,9 @@
     background: var(--accent);
     color: white;
     border-color: var(--accent);
+  }
+  .end {
+    margin-left: auto;
   }
   .reset, .ghost {
     color: var(--muted);

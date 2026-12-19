@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from code_constraints.core.model import Project
+from code_constraints.core.sources import SourceTree
 from code_constraints.effects.effects_file import (
     EffectsConfig,
     LibraryRule,
@@ -103,18 +104,17 @@ class PythonIndex:
     functions: set[str] = field(default_factory=set)
 
 
-def index_sources(root: Path, env: TypeEnv) -> PythonIndex:
+def index_sources(root: Path | SourceTree, env: TypeEnv) -> PythonIndex:
     idx = PythonIndex()
-    for py_file in sorted(root.rglob("*.py")):
-        if any(part in _SKIP_DIR_NAMES for part in py_file.relative_to(root).parts):
+    for py_file, rel, module in SourceTree.of(root).files(".py"):
+        if any(part in _SKIP_DIR_NAMES for part in module.parts):
             continue
         try:
             source = py_file.read_text(encoding="utf-8", errors="replace")
             tree = ast.parse(source)
         except (OSError, SyntaxError, ValueError):
             continue
-        rel = py_file.relative_to(root)
-        pkg = ".".join(rel.parts[:-1])
+        pkg = ".".join(module.parts[:-1])
         qn = pkg if rel.stem == "__init__" else (f"{pkg}.{rel.stem}" if pkg else rel.stem)
         mod = _Module(rel.as_posix(), pkg, qn, tree, _origins(tree, pkg, rel.stem == "__init__"))
         for node in tree.body:
@@ -144,7 +144,7 @@ def index_sources(root: Path, env: TypeEnv) -> PythonIndex:
 
 
 def collect_facts(
-    root: Path, project: Project, env: TypeEnv, lib: EffectsConfig
+    root: Path | SourceTree, project: Project, env: TypeEnv, lib: EffectsConfig
 ) -> tuple[dict[str, FunctionFacts], list[Unresolved]]:
     """Facts for every function and method under `root`."""
     idx = index_sources(root, env)

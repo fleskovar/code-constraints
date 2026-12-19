@@ -23,11 +23,11 @@ Promises (spec 11, 11.3):
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tree_sitter import Node
 
+from code_constraints.core.sources import SourceTree
 from code_constraints.effects.esd import (
     EsdBuilder,
     EsdError,
@@ -176,7 +176,7 @@ def _index_for(model: BehaviourModel) -> TsIndex:
     for m, idx in _INDEXES:
         if m is model:
             return idx
-    idx = index_sources(Path(model.source or "."), model.env)
+    idx = index_sources(model.source or SourceTree.of("."), model.env)
     _INDEXES.append((model, idx))
     del _INDEXES[:-4]
     return idx

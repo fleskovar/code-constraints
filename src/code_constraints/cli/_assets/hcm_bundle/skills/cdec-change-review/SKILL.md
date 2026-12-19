@@ -36,6 +36,10 @@ cdec spines --against rev:<base>               # every watched function
 cdec architecture                              # the services, if there are several
 ```
 
+With several codebases (`cdec codebase list`), `cdec check` covers all of them. Run the other
+commands with `--codebase <name>` for each codebase that has changed files. `cdec diff` takes one
+folder in `--subpath`: run it one time for each source folder.
+
 `cdec diff` compares two commits, so commit the work first, or read the structure from
 the class diagram of `cdec ui` instead. Open the annotated XMI from the home page of
 `cdec ui`: the added classes and members are green, the removed ones red.

@@ -21,6 +21,7 @@ import tree_sitter_c_sharp
 from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.model import Class, Project, RuleAnnotation
+from code_constraints.core.sources import SourceTree
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
 from code_constraints.enforce.model import Finding
 
@@ -44,13 +45,13 @@ _CLASS_LIKE = {
 _SKIP_DIR_NAMES = {"bin", "obj", ".git", "packages", "TestResults"}
 
 
-def analyze(root: Path, project: Project) -> list[Finding]:
+def analyze(root: Path | SourceTree, project: Project) -> list[Finding]:
     project_classes = {cls.name for cls in project.iter_classes()}
     factory_index = _factory_index(project)
     classes = {cls.qualified_name: cls for cls in project.iter_classes()}
 
     findings: list[Finding] = []
-    for cs_file in sorted(root.rglob("*.cs")):
+    for cs_file, rel, _ in SourceTree.of(root).files(".cs"):
         if any(part in _SKIP_DIR_NAMES for part in cs_file.parts):
             continue
         try:
@@ -58,11 +59,10 @@ def analyze(root: Path, project: Project) -> list[Finding]:
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = cs_file.relative_to(root).as_posix()
         shim = using_has_shim(tree.root_node, source)
         for cls_node, qn, short_name in _iter_classes(tree.root_node, source):
             _analyze_class(
-                cls_node, qn, short_name, rel, source, shim,
+                cls_node, qn, short_name, rel.as_posix(), source, shim,
                 project_classes, factory_index, findings, model_cls=classes.get(qn),
             )
     return findings
@@ -347,7 +347,7 @@ def _text(node: Node | None, source: bytes) -> str:
 # ---------------------------------------------------------------- @stateless
 
 
-def member_kinds(root: Path) -> dict[tuple[str, str], str]:
+def member_kinds(root: Path | SourceTree) -> dict[tuple[str, str], str]:
     """What the model cannot tell about a C# member, keyed by (class qn, name):
 
     * `const`    — a `const` field, static and unchangeable (the model shows it
@@ -357,7 +357,7 @@ def member_kinds(root: Path) -> dict[tuple[str, str], str]:
       that all have bodies): it holds nothing.
     """
     kinds: dict[tuple[str, str], str] = {}
-    for cs_file in sorted(root.rglob("*.cs")):
+    for cs_file, rel, _ in SourceTree.of(root).files(".cs"):
         if any(part in _SKIP_DIR_NAMES for part in cs_file.parts):
             continue
         try:
@@ -430,10 +430,10 @@ def _accessor_word(accessor: Node, source: bytes) -> str:
     return ""
 
 
-def _class_nodes(root: Path) -> dict[str, tuple[Node, bytes, str]]:
+def _class_nodes(root: Path | SourceTree) -> dict[str, tuple[Node, bytes, str]]:
     """Every class-like declaration: qn -> (node, file bytes, relative file)."""
     out: dict[str, tuple[Node, bytes, str]] = {}
-    for cs_file in sorted(root.rglob("*.cs")):
+    for cs_file, rel, _ in SourceTree.of(root).files(".cs"):
         if any(part in _SKIP_DIR_NAMES for part in cs_file.parts):
             continue
         try:
@@ -441,13 +441,12 @@ def _class_nodes(root: Path) -> dict[str, tuple[Node, bytes, str]]:
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = cs_file.relative_to(root).as_posix()
         for cls_node, qn, _ in _iter_classes(tree.root_node, source):
-            out[qn] = (cls_node, source, rel)
+            out[qn] = (cls_node, source, rel.as_posix())
     return out
 
 
-def stateless_body(root: Path, project: Project, targets: dict[str, "StatelessSpec"]) -> list[Finding]:
+def stateless_body(root: Path | SourceTree, project: Project, targets: dict[str, "StatelessSpec"]) -> list[Finding]:
     """The state a `[Stateless]` class's members create or change, outside its
     constructors: an assignment, `++`/`--`, or an in-place call (`_xs.Add(x)`)
     on one of its fields, a write to a static field through the class name, and

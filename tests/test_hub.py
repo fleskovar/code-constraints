@@ -59,8 +59,12 @@ def test_start_offers_the_project_of_the_working_folder(
 ) -> None:
     monkeypatch.chdir(project)
     start = client.get("/api/start").json()
-    assert start["configured"] is True and start["lang"] == "python"
-    assert Path(start["path"]) == project
+    assert start["configured"] is True and start["codebases"][0]["lang"] == "python"
+    # One codebase, so the app opens it: its one source folder is the path.
+    assert Path(start["root"]) == project
+    assert [(c["name"], Path(c["path"]), c["folders"]) for c in start["codebases"]] == [
+        ("", project, ["."])
+    ]
 
 
 def test_start_detects_a_folder_with_no_config(
@@ -69,7 +73,7 @@ def test_start_detects_a_folder_with_no_config(
     (tmp_path / "a.py").write_text("class A: pass\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     start = client.get("/api/start").json()
-    assert start == {**start, "configured": False, "lang": "python", "path": str(tmp_path)}
+    assert start == {**start, "configured": False, "lang": "python", "root": str(tmp_path), "codebases": []}
 
 
 def test_folder_browser_lists_folders_and_marks_projects(

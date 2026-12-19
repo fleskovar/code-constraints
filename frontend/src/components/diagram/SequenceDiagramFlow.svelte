@@ -20,6 +20,7 @@
     setSelected,
     setNodePosition,
   } from "../../lib/state/diagram.svelte";
+  import { layoutFrames } from "../../lib/fragments";
   import LifelineNode from "./LifelineNode.svelte";
   import MessageEdge from "./MessageEdge.svelte";
   import FragmentNode from "./FragmentNode.svelte";
@@ -39,7 +40,9 @@
   const ROW_H = 44;
   const LIFELINE_W = 140;
   const FRAG_PAD_X = 24;
-  const FRAG_PAD_Y = 6;
+  const FRAG_INSET = 8; // how much narrower a frame inside a frame is, per side
+  const FRAG_TITLE_H = 20;
+  const FRAG_END_GAP = 6;
 
   let graph = $state<SequenceGraph | null>(null);
   let allNodes = $state<FlowNode[]>([]);
@@ -70,22 +73,25 @@
         const maxCol = g.lifelines.length
           ? Math.max(...g.lifelines.map((l) => l.column))
           : 0;
+        const { rowMiddles, height: lineH, boxes } = layoutFrames(
+          g.fragments ?? [], rowCount, ROW_H, FRAG_TITLE_H, FRAG_END_GAP,
+        );
         const fragX = minCol * COL_W - FRAG_PAD_X;
         const fragW = (maxCol - minCol) * COL_W + LIFELINE_W + FRAG_PAD_X * 2;
         const fragmentNodes: FragmentFlowNode[] = (g.fragments ?? []).map(
-          (f) => ({
+          (f, i) => ({
             id: f.id,
             type: "fragment",
             data: {
               kind: f.kind,
               label: f.label,
-              width: fragW,
-              height: (f.endRow - f.startRow + 1) * ROW_H + FRAG_PAD_Y * 2,
+              width: fragW - boxes[i].depth * FRAG_INSET * 2,
+              height: boxes[i].bottom - boxes[i].top,
               status: f.status,
             },
             position: {
-              x: fragX,
-              y: HEADER_H + f.startRow * ROW_H - FRAG_PAD_Y,
+              x: fragX + boxes[i].depth * FRAG_INSET,
+              y: HEADER_H + boxes[i].top,
             },
             draggable: false,
             selectable: false,
@@ -97,9 +103,9 @@
           type: "lifeline",
           data: {
             ...ll,
-            rowCount,
             headerH: HEADER_H,
-            rowH: ROW_H,
+            rowMiddles,
+            lineH,
           } as LifelineNodeData,
           position: { x: ll.column * COL_W, y: 0 },
           draggable: true,

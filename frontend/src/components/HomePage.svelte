@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import {
     api,
+    LANG_LABELS,
     type Lang,
     type ProjectInfo,
     type RecentPath,
@@ -14,6 +15,7 @@
     type XmiInfo,
   } from "../lib/api";
   import FolderBrowser from "./FolderBrowser.svelte";
+  import Modal from "./editor/Modal.svelte";
 
   export type HomeIntent =
     | {
@@ -27,27 +29,52 @@
     | { kind: "xmi_diff"; project: ProjectInfo; xmi: XmiInfo }
     | { kind: "editor" };
 
-  let { onLaunch }: { onLaunch: (intent: HomeIntent) => void } = $props();
-
-  const LANG_LABELS: Record<Lang, string> = {
-    python: "Python",
-    csharp: "C#",
-    typescript: "TypeScript",
-    svelte: "Svelte 5",
-    odin: "Odin",
-    lua: "Lua",
-    julia: "Julia",
-  };
+  let {
+    start,
+    onLaunch,
+    onSite,
+    onSetUp,
+  }: {
+    /** The folder that `cdec ui` ran in. A remote client does not get it. */
+    start: StartInfo | null;
+    onLaunch: (intent: HomeIntent) => void;
+    /** Open a cdec project: its codebase, or the overview of several. */
+    onSite: (site: StartInfo) => void;
+    /** Set up a cdec project in a folder. */
+    onSetUp: (site: StartInfo) => void;
+  } = $props();
 
   // What a view row needs to know about its path.
-  type PathRef = Pick<RecentPath, "id" | "path" | "lang">;
+  type PathRef = Pick<RecentPath, "id" | "path" | "lang" | "codebase">;
 
   let path = $state("");
   let lang = $state<Lang>("python");
   let busy = $state(false);
   let error = $state("");
   let browsing = $state(false);
-  let start = $state<StartInfo | null>(null);
+
+  // The question about a folder with no project. One answer holds for the tab.
+  const askedKey = $derived(`cdec.setup-asked.${start?.root}`);
+  let answered = $state(false);
+  const ask = $derived(
+    !!start && !start.configured && !answered && !wasAsked(askedKey),
+  );
+  function wasAsked(key: string): boolean {
+    try {
+      return sessionStorage.getItem(key) === "1";
+    } catch {
+      return false; // The browser keeps no data: the question comes again.
+    }
+  }
+  function answer(setUp: boolean) {
+    try {
+      sessionStorage.setItem(askedKey, "1");
+    } catch {
+      // See `wasAsked`.
+    }
+    answered = true;
+    if (setUp) onSetUp(start!);
+  }
 
   // ---------- recent paths and their views (the server keeps them in .cdec_cache) ----------
 
@@ -59,11 +86,7 @@
     recents = await api.workspace().catch(() => []);
     recentsLoaded = true;
   }
-  onMount(() => {
-    void loadRecents();
-    // The folder that `cdec ui` ran in. A remote client does not get it.
-    api.start().then((s) => (start = s)).catch(() => {});
-  });
+  onMount(loadRecents);
 
   async function forget(id: string) {
     await api.forgetRecent(id).catch(() => {});
@@ -101,11 +124,14 @@
   // Parse a path and open one of its views: the named one, a new one, or the
   // view that was used last. The viewer saves the view while the user works,
   // so nothing here asks for a name.
-  async function open(target: Pick<PathRef, "path" | "lang">, viewId: string | "new" | "last") {
+  async function open(
+    target: Pick<PathRef, "path" | "lang"> & { codebase?: string },
+    viewId: string | "new" | "last",
+  ) {
     busy = true;
     error = "";
     try {
-      const project = await api.registerProject(target.path, target.lang);
+      const project = await api.registerProject(target.path, target.lang, target.codebase);
       const xmi = await api.parse(project.id);
       const last = viewId === "last" ? (await api.workspaceViews(project.id))[0]?.id : undefined;
       const id = viewId === "last" ? last : viewId === "new" ? undefined : viewId;
@@ -121,6 +147,16 @@
     }
   }
 
+  // A typed folder can be the root of a project with several codebases.
+  async function openTyped() {
+    const typed = path.trim();
+    const site = await api.start(typed).catch(() => null);
+    if (site?.configured && site.codebases.length !== 1 && (await isRoot(site, typed))) onSite(site);
+    else await open({ path: typed, lang }, "last");
+  }
+  const isRoot = async (site: StartInfo, typed: string) =>
+    (await api.folders(typed)).path === site.root;
+
   // ---------- rename / delete a view from the list ----------
 
   let renaming = $state<{ viewId: string; value: string } | null>(null);
@@ -130,7 +166,7 @@
   async function onView(target: PathRef, action: (projectId: string) => Promise<unknown>) {
     error = "";
     try {
-      await action((await api.registerProject(target.path, target.lang)).id);
+      await action((await api.registerProject(target.path, target.lang, target.codebase)).id);
     } catch (e) {
       error = (e as Error).message;
     }
@@ -200,35 +236,30 @@
       <div class="grow">
         <h2>This folder</h2>
         <p>
-          <code title={start.cwd}>{start.cwd}</code>
+          <code title={start.root}>{start.root}</code>
           {#if start.configured}
             <span class="badge goal">cdec project</span>
           {:else}
             <span class="badge">no .cdec folder yet</span>
           {/if}
-          {#if start.lang}<span class="badge">{LANG_LABELS[start.lang]}</span>{/if}
+          {#each start.configured ? start.codebases : [] as c (c.name)}
+            <span class="badge">{[c.name, c.lang && LANG_LABELS[c.lang]].filter(Boolean).join(": ")}</span>
+          {/each}
         </p>
         <p class="muted">
           {#if start.configured}
-            The viewer started in a cdec project. Its source folder is <code>{start.path}</code>.
-          {:else if start.lang}
-            The viewer started in this folder. The project page sets it up.
+            The viewer started in a cdec project.
           {:else}
-            The viewer started in this folder. It found no source code here: choose the language
-            below, or open another folder.
+            The viewer started in this folder. Set it up, and choose the folders with the code.
           {/if}
         </p>
       </div>
-      {#if start.lang}
-        <button
-          class="primary big"
-          disabled={busy}
-          onclick={() => open({ path: start!.path, lang: start!.lang! }, "last")}
-        >
-          {busy ? "Opening…" : "Open this folder"}
+      {#if start.configured}
+        <button class="primary big" disabled={busy} onclick={() => onSite(start!)}>
+          Open the project
         </button>
       {:else}
-        <button class="big" onclick={() => (path = start!.path)}>Use this path below</button>
+        <button class="primary big" onclick={() => onSetUp(start!)}>Set up this folder…</button>
       {/if}
     </section>
   {/if}
@@ -267,7 +298,7 @@
         <button
           class="primary"
           disabled={!path.trim() || busy}
-          onclick={() => open({ path: path.trim(), lang }, "last")}
+          onclick={openTyped}
         >
           {busy ? "Opening…" : "Open the folder"}
         </button>
@@ -292,6 +323,7 @@
                 title="Open {r.path} on the view that was used last"
                 onclick={() => open(r, "last")}>{r.path}</button
               >
+              {#if r.codebase}<strong>{r.codebase}</strong>{/if}
               <span class="badge">{LANG_LABELS[r.lang]}</span>
               {#if !r.exists}<span class="badge warn">folder not found</span>{/if}
               <span class="muted">{fmtAgo(r.last_used * 1000)}</span>
@@ -389,6 +421,30 @@
   </section>
 </div>
 
+{#if ask && start}
+  <Modal
+    open
+    title="Set up a cdec project in this folder?"
+    width="520px"
+    onclose={() => answer(false)}
+  >
+    <div class="jy">
+      <p class="wrap"><code>{start.root}</code> has no cdec project.</p>
+      <p class="muted">
+        The setup asks for the folders with the code and the language. It writes the folder
+        <code>.cdec/</code> and does not change your code. With no setup, you can open any folder
+        and look at its diagrams.
+      </p>
+    </div>
+    {#snippet footer()}
+      <div class="jy row">
+        <button onclick={() => answer(false)}>Not now</button>
+        <button class="primary" onclick={() => answer(true)}>Set up</button>
+      </div>
+    {/snippet}
+  </Modal>
+{/if}
+
 {#if browsing}
   <FolderBrowser
     start={path.trim() || start?.cwd || ""}
@@ -412,6 +468,9 @@
   .hero h1 {
     margin: 0 0 0.25rem;
     font-size: 1.6rem;
+  }
+  .wrap {
+    overflow-wrap: anywhere;
   }
   .here {
     display: flex;

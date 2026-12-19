@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import ast
 import re
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from code_constraints.core.sources import SourceTree
 from code_constraints.effects.esd import (
     EsdBuilder,
     EsdError,
@@ -133,7 +133,7 @@ def _find(tree: ast.Module, facts: FunctionFacts) -> tuple[ast.FunctionDef | ast
 
 
 def extract(model: BehaviourModel, facts: FunctionFacts) -> EsdBuilder:
-    root = Path(model.source or ".")
+    root = model.source or SourceTree.of(".")
     idx = index_sources(root, model.env)
     mod = next((m for m in idx.modules if m.rel == facts.file), None)
     if mod is None:

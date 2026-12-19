@@ -31,6 +31,7 @@ import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.model import Project
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.effects.effects_file import (
     EffectsConfig,
     LibraryRule,
@@ -160,12 +161,13 @@ class TsIndex:
     async_fns: set[str] = field(default_factory=set)
 
 
-def iter_sources(root: Path) -> Iterator[Path]:
+def iter_sources(root: Path | SourceTree) -> Iterator[SourceFile]:
+    tree = SourceTree.of(root)
     for suffix in SUFFIXES:
-        for f in sorted(root.rglob(f"*{suffix}")):
-            if f.name.endswith(".d.ts"):
+        for f in tree.files(suffix):
+            if f.path.name.endswith(".d.ts"):
                 continue
-            if any(part in _SKIP_DIR_NAMES for part in f.relative_to(root).parts):
+            if any(part in _SKIP_DIR_NAMES for part in f.module.parts):
                 continue
             yield f
 
@@ -176,15 +178,14 @@ def parse_file(path: Path) -> tuple[bytes, Node]:
     return source, parser.parse(source).root_node
 
 
-def index_sources(root: Path, env: TypeEnv) -> TsIndex:
+def index_sources(root: Path | SourceTree, env: TypeEnv) -> TsIndex:
     idx = TsIndex()
-    for path in iter_sources(root):
+    for path, rel, module in iter_sources(root):
         try:
             source, tree = parse_file(path)
         except OSError:
             continue
-        rel = path.relative_to(root)
-        pkg = ".".join(rel.parts[:-1])
+        pkg = ".".join(module.parts[:-1])
         stem = rel.name
         for suffix in SUFFIXES:
             stem = stem.removesuffix(suffix)
@@ -364,7 +365,7 @@ def _resolve_spec(idx: TsIndex, importer: str, spec: str) -> Module | None:
 
 
 def collect_facts(
-    root: Path, project: Project, env: TypeEnv, lib: EffectsConfig
+    root: Path | SourceTree, project: Project, env: TypeEnv, lib: EffectsConfig
 ) -> tuple[dict[str, FunctionFacts], list[Unresolved]]:
     idx = index_sources(root, env)
     facts: dict[str, FunctionFacts] = {}

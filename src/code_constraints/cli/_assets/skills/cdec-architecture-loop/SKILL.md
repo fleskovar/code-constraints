@@ -10,6 +10,10 @@ human looks at a live diagram in their browser; you edit a JSON model file and p
 updates. Never paste raw XMI (or the whole JSON) into the chat as the primary review
 medium — the diagram diff *is* the review medium; chat is for reasoning and decisions.
 
+> **Paths.** A project can have several codebases, listed in `.cdec/project.yaml`. The files of a
+> codebase are in `.cdec/<name>/`. Read `.cdec/rules.yaml` here as `.cdec/<name>/rules.yaml`, and
+> the same for each other file. Add `--codebase <name>` to a `cdec` command that asks for it.
+
 ## The loop
 
 ```bash

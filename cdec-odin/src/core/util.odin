@@ -305,37 +305,78 @@ match_any_glob :: proc(name: string, patterns: []string) -> bool {
 
 Source_File :: struct {
 	abs: string, // absolute path, OS separators
-	rel: string, // relative to the walked root, forward slashes
+	rel: string, // relative to the walked root, forward slashes: the location
+	mod: string, // relative to the listed folder: the package name comes from it
 }
+
+// The folders of the codebase when `source:` lists several (absolute paths inside
+// the root). Empty: the root is the one folder. One process analyzes one
+// codebase, so the engine commands set it once (`core/sources.py`, SourceTree).
+source_folders: []string
 
 // `sorted(root.rglob("*<suffix>"))` with the parsers' skip rule:
 // a file is skipped when any part of its absolute path is in `skip_dirs`, or
 // when its name is in `skip_names`. Symlinked folders are not followed.
+// With several folders, a nested one is read once, as a folder of its own.
 walk_source_files :: proc(root: string, suffixes: []string, skip_dirs: []string, skip_names: []string = nil) -> [dynamic]Source_File {
 	out: [dynamic]Source_File
-	// The parts of the root count too, exactly as in the Python parsers.
-	for part in path_parts(root) do if contains_str(skip_dirs, part) do return out
-	walk_dir(root, "", suffixes, skip_dirs, skip_names, &out)
+	only_root := []string{root}
+	next: for folder in (source_folders if len(source_folders) > 0 else only_root) {
+		// The parts of the folder count too, exactly as in the Python parsers.
+		for part in path_parts(folder) do if contains_str(skip_dirs, part) do continue next
+		prefix, _ := rel_inside(root, folder)
+		walk_dir(folder, prefix, "", suffixes, skip_dirs, skip_names, &out)
+	}
 	slice.sort_by(out[:], proc(a, b: Source_File) -> bool {return path_less(a.rel, b.rel)})
 	return out
 }
 
 @(private)
-walk_dir :: proc(abs, rel: string, suffixes, skip_dirs, skip_names: []string, out: ^[dynamic]Source_File) {
+walk_dir :: proc(abs, rel, mod: string, suffixes, skip_dirs, skip_names: []string, out: ^[dynamic]Source_File) {
 	entries, err := os.read_all_directory_by_path(abs, context.allocator)
 	if err != nil do return
 	for e in entries {
 		child_rel := e.name if rel == "" else fmt.aprintf("%s/%s", rel, e.name)
+		child_mod := e.name if mod == "" else fmt.aprintf("%s/%s", mod, e.name)
 		#partial switch e.type {
 		case .Directory:
 			if contains_str(skip_dirs, e.name) do continue
-			walk_dir(e.fullpath, child_rel, suffixes, skip_dirs, skip_names, out)
+			if is_source_folder(e.fullpath) do continue
+			walk_dir(e.fullpath, child_rel, child_mod, suffixes, skip_dirs, skip_names, out)
 		case .Regular:
 			if contains_str(skip_names, e.name) do continue
 			if !has_any_suffix(e.name, suffixes) do continue
-			append(out, Source_File{abs = e.fullpath, rel = child_rel})
+			append(out, Source_File{abs = e.fullpath, rel = child_rel, mod = child_mod})
 		}
 	}
+}
+
+@(private)
+is_source_folder :: proc(abs: string) -> bool {
+	for f in source_folders do if rel, inside := rel_inside(f, abs); inside && rel == "" do return true
+	return false
+}
+
+// The path of `path` relative to `folder`, with forward slashes; "" for the
+// folder itself. `inside` is false for a path outside the folder.
+rel_inside :: proc(folder, path: string) -> (rel: string, inside: bool) {
+	base := strings.trim_right(to_slash(folder), "/")
+	p := strings.trim_right(to_slash(path), "/")
+	x, y := base, p
+	when ODIN_OS == .Windows do x, y = strings.to_lower(base), strings.to_lower(p)
+	if x == y do return "", true
+	if !strings.has_prefix(y, strings.concatenate({x, "/"})) do return "", false
+	return p[len(base) + 1:], true
+}
+
+// The path that gives the package name of a file: relative to the innermost
+// listed folder that holds it.
+module_of :: proc(root, path: string) -> (mod: string, inside: bool) {
+	if len(source_folders) == 0 do return rel_inside(root, path)
+	for f in source_folders {
+		if rel, ok := rel_inside(f, path); ok && (!inside || len(rel) < len(mod)) do mod, inside = rel, true
+	}
+	return mod, inside
 }
 
 has_any_suffix :: proc(name: string, suffixes: []string) -> bool {

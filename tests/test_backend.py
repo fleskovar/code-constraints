@@ -116,3 +116,18 @@ def test_the_web_app_sets_and_shows_the_backend(project: Path) -> None:
     assert r.json()["backend"] == "odin"
     assert backend.configured(project) == "odin"
     assert client.put(f"/api/projects/{pid}/backend", json={"backend": "x"}).status_code == 400
+
+
+def test_python_and_odin_use_the_same_grammar_versions() -> None:
+    """A newer grammar gives other syntax trees: the C# parser found no class with
+    tree-sitter-c-sharp 0.25, and no error. The lock digests hash the trees."""
+    import re
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    specs = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    python = dict(re.fullmatch(r"(tree-sitter-[a-z-]+)(.*)", s).groups() for s in specs if s.startswith("tree-sitter-"))
+    script = (root / "cdec-odin" / "build_tree_sitter.bat").read_text(encoding="utf-8")
+    odin = {name: f"~={tag}" for name, tag in re.findall(r"/(tree-sitter-[a-z-]+) v([0-9.]+)", script)}
+    assert len(odin) == 6
+    assert python == odin

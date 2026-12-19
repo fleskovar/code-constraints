@@ -254,6 +254,7 @@ Doc :: struct {
 	src:  string,
 	root: Node,
 	rel:  string,
+	mod:  string,
 }
 
 Key :: struct {

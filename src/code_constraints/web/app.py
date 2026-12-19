@@ -35,6 +35,8 @@ from pydantic import BaseModel
 
 from code_constraints import proposals, snapshots
 from code_constraints import timeline as timeline_ops
+from code_constraints.core import codebases
+from code_constraints.core.codebases import project_root
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.editor_io import project_from_json, project_to_json
 from code_constraints.core.graph_model import (
@@ -60,6 +62,7 @@ from code_constraints.core.provenance import (
     start_design,
     summary,
 )
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.core.xmi_reader import read_project
 from code_constraints.core.xmi_writer import build_tree as build_xmi_tree
 from code_constraints.core.xmi_writer import write_project
@@ -89,7 +92,10 @@ app.add_middleware(
 
 class ProjectRegistration(BaseModel):
     path: str
-    lang: str  # python | csharp | typescript | svelte
+    lang: str  # one of SUPPORTED_LANGUAGES
+    #: The codebase of the project at `path` (`core.codebases`). Empty: the
+    #: only one, or the only one in `lang`.
+    codebase: str = ""
 
 
 class DiffRequest(BaseModel):
@@ -102,6 +108,8 @@ class ProjectInfo(BaseModel):
     id: str
     path: str
     lang: str
+    # With a name, `path` is the folder that holds `.cdec/`.
+    codebase: str = ""
 
 
 class XmiInfo(BaseModel):
@@ -216,7 +224,7 @@ def _xmi_path(xmi_id: str) -> Path:
 _SUPPORTED_LANGS = SUPPORTED_LANGUAGES
 
 
-def _parse(lang: str, path: Path) -> Project:
+def _parse(lang: str, path: Source) -> Project:
     """The model of a source tree. Not stamped: a check run is not a document.
     `_snapshot` is the parse that a page shows or keeps."""
     from code_constraints.lint.pipeline import PipelineError, parse_source
@@ -227,27 +235,32 @@ def _parse(lang: str, path: Path) -> Project:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _snapshot(lang: str, path: Path) -> Project:
+def _snapshot(lang: str, path: Source) -> Project:
     return stamp_snapshot(_parse(lang, path))
 
 
-def _scope_dir(info: ProjectInfo, step: str) -> Path:
-    """The folder that one step reads for this project.
+def _scope_dir(info: ProjectInfo, step: str) -> Source:
+    """The folders that one step reads for this project.
 
     The project root and every folder above the source tree follow `source:`
     and `scopes:` in rules.yaml. A folder inside the tree, or another folder,
     is the choice of the person who opened it, and it stays.
     """
     opened = Path(info.path)
-    rules_file = _find_rules_yaml(opened)
+    rules_file = _rules_yaml(info)
     if rules_file is None:
-        return opened
+        return opened.resolve()
     try:
         cfg = load_project_config(rules_file.parent)
     except ConfigError:
         return opened  # The project page names the fault.
     here = opened.resolve()
-    if here == rules_file.parent.parent.resolve() or cfg.source.resolve().is_relative_to(here):
+    if (
+        info.codebase
+        or here == project_root(rules_file.parent).resolve()
+        or here in cfg.source.folders
+        or all(f.is_relative_to(here) for f in cfg.source.folders)
+    ):
         return cfg.source_for(step)
     return opened
 
@@ -261,10 +274,33 @@ def register_project(body: ProjectRegistration) -> ProjectInfo:
         raise HTTPException(status_code=400, detail=f"not a directory: {p}")
     if body.lang not in _SUPPORTED_LANGS:
         raise HTTPException(status_code=400, detail=f"unsupported language: {body.lang}")
-    project_id = hashlib.sha1(f"{p}|{body.lang}".encode()).hexdigest()[:12]
-    info = ProjectInfo(id=project_id, path=str(p), lang=body.lang)
+    name, lang = _codebase_of(p, body)
+    # The name is a part of the id only when there is one, so the saved views of
+    # a project with no `project.yaml` stay.
+    seed = f"{p}|{lang}|{name}" if name else f"{p}|{lang}"
+    project_id = hashlib.sha1(seed.encode()).hexdigest()[:12]
+    info = ProjectInfo(id=project_id, path=str(p), lang=lang, codebase=name)
     _registry.register(info)
     return info
+
+
+def _codebase_of(path: Path, body: ProjectRegistration) -> tuple[str, str]:
+    """(name, language) of the codebase that a registration is about."""
+    cdec_dir = path / ".cdec"
+    if not codebases.master_file(cdec_dir).is_file():
+        return "", body.lang
+    found = _journey_call(lambda: codebases.listing(cdec_dir))
+    langs: dict[str, str] = {}
+    for codebase in found:
+        try:
+            langs[codebase.name] = load_project_config(codebase.config_dir).language
+        except ConfigError:
+            langs[codebase.name] = body.lang  # The project page names the fault.
+    if body.codebase and body.codebase not in langs:
+        raise HTTPException(status_code=404, detail=f"no codebase {body.codebase!r} in {path}")
+    same = [n for n, lang in langs.items() if lang == body.lang]
+    name = body.codebase or (same[0] if len(same) == 1 else next(iter(langs)) if len(langs) == 1 else "")
+    return (name, langs[name]) if name else ("", body.lang)
 
 
 @app.get("/api/projects", response_model=list[ProjectInfo])
@@ -305,6 +341,7 @@ class RecentPath(BaseModel):
     id: str
     path: str
     lang: str
+    codebase: str = ""
     last_used: float
     exists: bool
     views: list[WorkspaceViewMeta]
@@ -320,7 +357,7 @@ def _workspace_call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
 
 
 def _touch_recent(info: ProjectInfo) -> None:
-    workspace.touch_recent(CACHE_ROOT, info.id, info.path, info.lang)
+    workspace.touch_recent(CACHE_ROOT, info.id, info.path, info.lang, info.codebase)
 
 
 @app.get("/api/detect-language", response_model=DetectedLanguage)
@@ -334,8 +371,12 @@ def detect_project_language(path: str) -> DetectedLanguage:
         return DetectedLanguage(lang=None, is_dir=False)
     # A project root says its language. The files there can be another language.
     try:
-        return DetectedLanguage(lang=load_project_config(p / ".cdec").language, is_dir=True)
-    except ConfigError:
+        first = codebases.listing(p / ".cdec")[:1]
+        for codebase in first:
+            return DetectedLanguage(
+                lang=load_project_config(codebase.config_dir).language, is_dir=True
+            )
+    except (ConfigError, codebases.CodebaseError):
         pass
     return DetectedLanguage(lang=detect_language(p, max_files=_DETECT_MAX_FILES), is_dir=True)
 
@@ -348,6 +389,7 @@ def workspace_recent() -> list[RecentPath]:
             id=e["id"],
             path=e["path"],
             lang=e["lang"],
+            codebase=str(e.get("codebase") or ""),
             last_used=e.get("last_used", 0),
             exists=Path(e["path"]).is_dir(),
             views=[WorkspaceViewMeta(**v) for v in workspace.list_views(CACHE_ROOT, e["id"])],
@@ -437,32 +479,30 @@ def _safe_view_filename(filename: str) -> bool:
     )
 
 
-def _find_cdec_dir(root: Path) -> Path:
-    """Walk from `root` up to the first .git boundary looking for a `.cdec/` directory.
-    If none is found, returns `root / '.cdec'` as the default (created on first write).
-    Raises 400 when `root` is not a real directory (e.g. synthetic diff projects).
+def _cdec_dir(info: ProjectInfo) -> Path:
+    """The folder that holds the rules.yaml of an open project: the folder of its
+    codebase, or the `.cdec/` found from its path up to the first .git boundary.
+    If none is found, the default is `<path>/.cdec` (created on first write).
+    Raises 400 when the project is not a real directory (a synthetic diff project).
     """
+    root = Path(info.path)
     if not root.is_dir():
         raise HTTPException(status_code=400, detail="project has no filesystem path")
+    if info.codebase:
+        return cast(Path, _journey_call(lambda: codebases.resolve(root / ".cdec", info.codebase)))
     return find_config_dir(root)
 
 
-def _find_rules_yaml(root: Path) -> Path | None:
-    """Locate `.cdec/rules.yaml` at `root` or walk up to an ancestor that has it
-    (stopping at a `.git` boundary or the filesystem root)."""
-    if not root.is_dir():
+def _rules_yaml(info: ProjectInfo) -> Path | None:
+    """The rules.yaml of an open project, or None."""
+    from code_constraints.backend import find_rules_file
+
+    if not Path(info.path).is_dir():
         return None
-    current = root.resolve()
-    while True:
-        candidate = current / ".cdec" / RULES_FILENAME
-        if candidate.is_file():
-            return candidate
-        if (current / ".git").exists():
-            break
-        if current.parent == current:
-            break
-        current = current.parent
-    return None
+    if not info.codebase:
+        return find_rules_file(Path(info.path))
+    path = _cdec_dir(info) / RULES_FILENAME
+    return path if path.is_file() else None
 
 
 @app.get("/api/projects/{project_id}/layers", response_model=LayerDependencies)
@@ -470,7 +510,7 @@ def layer_dependencies(project_id: str) -> LayerDependencies:
     """Expose the layer-dependency allow-matrix from the project's rules.yaml so
     the class diagram can show it when a `@layer` badge is clicked."""
     info = _registry.project(project_id)
-    rules_path = _find_rules_yaml(Path(info.path))
+    rules_path = _rules_yaml(info)
     if rules_path is None:
         return LayerDependencies(allow={}, source=None)
     data = yaml.safe_load(rules_path.read_text(encoding="utf-8")) or {}
@@ -486,7 +526,7 @@ def layer_dependencies(project_id: str) -> LayerDependencies:
 def list_views(project_id: str) -> list[ViewListing]:
     """List view files saved to the project's .cdec/views/ directory."""
     info = _registry.project(project_id)
-    cdec_dir = _find_cdec_dir(Path(info.path))
+    cdec_dir = _cdec_dir(info)
     views_dir = cdec_dir / "views"
     if not views_dir.is_dir():
         return []
@@ -510,7 +550,7 @@ def get_view(project_id: str, filename: str) -> dict[str, Any]:
     if not _safe_view_filename(filename):
         raise HTTPException(status_code=400, detail=f"invalid filename: {filename!r}")
     info = _registry.project(project_id)
-    cdec_dir = _find_cdec_dir(Path(info.path))
+    cdec_dir = _cdec_dir(info)
     path = cdec_dir / "views" / filename
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"view not found: {filename!r}")
@@ -539,7 +579,7 @@ async def save_view(project_id: str, filename: str, request: Request) -> Respons
     if not isinstance(body.get("visible"), list):
         raise HTTPException(status_code=400, detail="'visible' must be a list")
     info = _registry.project(project_id)
-    cdec_dir = _find_cdec_dir(Path(info.path))
+    cdec_dir = _cdec_dir(info)
     views_dir = cdec_dir / "views"
     views_dir.mkdir(parents=True, exist_ok=True)
     # The class diagram saves its classes only: the behaviour diagrams a view
@@ -561,7 +601,7 @@ def delete_view(project_id: str, filename: str) -> Response:
     if not _safe_view_filename(filename):
         raise HTTPException(status_code=400, detail=f"invalid filename: {filename!r}")
     info = _registry.project(project_id)
-    cdec_dir = _find_cdec_dir(Path(info.path))
+    cdec_dir = _cdec_dir(info)
     path = cdec_dir / "views" / filename
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"view not found: {filename!r}")
@@ -617,7 +657,7 @@ async def set_reference(
 def _write_reference(info: ProjectInfo, model: Any, kind: str, title: str, note: str) -> Path:
     """Make `model` the reference. A configured project records it in the history."""
     return timeline_ops.write_reference(
-        _find_cdec_dir(Path(info.path)), model, kind, title, note, _scope_dir(info, "proposals")
+        _cdec_dir(info), model, kind, title, note, _scope_dir(info, "proposals")
     )
 
 
@@ -673,7 +713,7 @@ async def push_proposal(
 
     if against == "source":
         source_dir = _scope_dir(info, "proposals")
-        if not source_dir.is_dir():
+        if not SourceTree.of(source_dir).root.is_dir():
             raise HTTPException(
                 status_code=400,
                 detail=f"project path is not a directory: {info.path} "
@@ -681,7 +721,7 @@ async def push_proposal(
             )
         baseline = _snapshot(info.lang, source_dir)
     elif against == "reference":
-        ref_path = _find_cdec_dir(Path(info.path)) / REFERENCE_FILENAME
+        ref_path = _cdec_dir(info) / REFERENCE_FILENAME
         if not ref_path.is_file():
             raise HTTPException(status_code=400, detail=f"no reference XMI at {ref_path}")
         baseline = read_project(ref_path)
@@ -727,7 +767,7 @@ def reference_model(project_id: str) -> dict[str, Any]:
     """The project's `.cdec/reference.xmi` as editor-JSON. Used by the editor's
     "Compare vs reference" mode to load a baseline without a file upload."""
     info = _registry.project(project_id)
-    ref_path = _find_cdec_dir(Path(info.path)) / REFERENCE_FILENAME
+    ref_path = _cdec_dir(info) / REFERENCE_FILENAME
     if not ref_path.is_file():
         raise HTTPException(status_code=404, detail=f"no reference XMI at {ref_path}")
     try:
@@ -984,13 +1024,13 @@ async def diff_xmi_files(
     return xmi_info
 
 
-def _parse_or_empty(lang: str, path: Path) -> Project:
+def _parse_or_empty(lang: str, path: Source) -> Project:
     """Parse `path` if it exists; otherwise return an empty Project.
 
     Used for git diffs where one side may not contain the requested subpath
     (e.g. the directory was just added at HEAD and didn't exist at HEAD~1).
     """
-    if not path.exists():
+    if not any(f.is_dir() for f in SourceTree.of(path).folders):
         from code_constraints.core.model import Project
 
         return Project(source_language=lang)  # type: ignore[arg-type]
@@ -1071,7 +1111,7 @@ def _trait_entries(project_id: str) -> list[Any]:
     from code_constraints.core.traits import TraitsError, load_traits
 
     try:
-        rules = _find_rules_yaml(Path(_registry.project(project_id).path))
+        rules = _rules_yaml(_registry.project(project_id))
         return load_traits(rules.parent) if rules is not None else []
     except (TraitsError, KeyError, OSError, ValueError, HTTPException):
         return []
@@ -1335,11 +1375,11 @@ class HistoryEntry(BaseModel):
 
 
 class ScopeRow(BaseModel):
-    """The folder of one step. `step` is `source` for the default of every step."""
+    """The folders of one step. `step` is `source` for the default of every step."""
 
     step: str
-    folder: str
-    # False: the step has no folder of its own and reads `source`.
+    folders: list[str]
+    # False: the step has no folders of its own and reads `source`.
     own: bool
 
 
@@ -1354,8 +1394,8 @@ class JourneyStatus(BaseModel):
     language: str | None = None
     source: str | None = None
     scopes: list[ScopeRow] = []
-    # The folder that the Diagrams page reads now.
-    diagrams_folder: str = ""
+    # The folders that the Diagrams page reads now.
+    diagrams_folders: list[str] = []
     journey: str = ""
     reference: bool = False
     rules: int = 0
@@ -1381,10 +1421,17 @@ class JourneyStatus(BaseModel):
     error: str = ""
 
 
-class JourneyInit(BaseModel):
-    journey: str  # greenfield | brownfield
-    # The source tree. Empty: the folder that is open.
-    source: str = ""
+class NewCodebase(BaseModel):
+    # The folder that holds `.cdec/`, or gets it. Empty: where the viewer runs.
+    root: str = ""
+    name: str = codebases.DEFAULT_NAME
+    lang: str
+    # The folders with the code, absolute or relative to `root`.
+    sources: list[str]
+    journey: str = ""  # greenfield | brownfield. Empty: from the code.
+    # A project with no `project.yaml`: the name that its codebase gets. Its
+    # files then move to `.cdec/<first>/`.
+    first: str = ""
 
 
 class BackendChange(BaseModel):
@@ -1394,7 +1441,7 @@ class BackendChange(BaseModel):
 class ScopeChange(BaseModel):
     step: str  # `source`, or one of SCOPE_STEPS
     # Empty: the step reads `source` again.
-    folder: str = ""
+    folders: list[str] = []
 
 
 class ProposalDecision(BaseModel):
@@ -1430,7 +1477,7 @@ class CheckpointRequest(BaseModel):
 
 def _configured_dir(info: ProjectInfo) -> Path:
     """The `.cdec/` folder of a project that has a `rules.yaml`, or 409."""
-    rules_file = _find_rules_yaml(Path(info.path))
+    rules_file = _rules_yaml(info)
     if rules_file is None:
         raise HTTPException(
             status_code=409,
@@ -1487,7 +1534,9 @@ def _journey_call(fn: Callable[[], Any]) -> Any:
 
     try:
         return fn()
-    except (ConfigError, PipelineError, WaiverFileError, RulesFileError) as exc:
+    except (
+        ConfigError, PipelineError, WaiverFileError, RulesFileError, codebases.CodebaseError
+    ) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -1498,16 +1547,16 @@ def journey_status(project_id: str) -> JourneyStatus:
 
     info = _registry.project(project_id)
     opened = Path(info.path)
-    rules_file = _find_rules_yaml(opened) if opened.is_dir() else None
+    rules_file = _rules_yaml(info)
     if rules_file is None:
         return JourneyStatus(
             configured=False,
             config_dir="",
             root=str(_init_root(opened)) if opened.is_dir() else "",
-            diagrams_folder=str(opened),
+            diagrams_folders=[str(opened)],
         )
     cfg_dir = rules_file.parent
-    root = cfg_dir.parent.resolve()
+    root = project_root(cfg_dir).resolve()
     out = JourneyStatus(configured=True, config_dir=str(cfg_dir), root=str(root))
     try:
         document = load_document(rules_file)
@@ -1515,13 +1564,13 @@ def journey_status(project_id: str) -> JourneyStatus:
     except (RulesFileError, ConfigError) as exc:
         out.error = str(exc)
         return out
-    out.diagrams_folder = _relative_folder(root, _scope_dir(info, "diagrams"))
+    out.diagrams_folders = _relative_folders(root, _scope_dir(info, "diagrams"))
     out.scopes = [
-        ScopeRow(step="source", folder=_relative_folder(root, cfg.source), own=True),
+        ScopeRow(step="source", folders=_relative_folders(root, cfg.source), own=True),
         *(
             ScopeRow(
                 step=step,
-                folder=_relative_folder(root, cfg.source_for(step)),
+                folders=_relative_folders(root, cfg.source_for(step)),
                 own=step in cfg.scopes,
             )
             for step in SCOPE_STEPS
@@ -1530,7 +1579,7 @@ def journey_status(project_id: str) -> JourneyStatus:
     history = journal.entries(cfg_dir)
     goal = journal.open_goal(history)
     out.language = document.get("language")
-    out.source = str(document.get("source") or "")
+    out.source = ", ".join(codebases.source_folders(cfg_dir))
     out.journey = next((e.journey for e in history if e.journey), "")
     out.reference = (cfg_dir / REFERENCE_FILENAME).is_file()
     active = [r for r in journal.rules_in_force(cfg_dir, document) if r["severity"] != "off"]
@@ -1541,7 +1590,7 @@ def journey_status(project_id: str) -> JourneyStatus:
 
     out.shim = _SHIM_TARGETS.get(str(out.language), ("", ""))[1]
     out.shim_present = bool(out.shim) and any(
-        (folder / out.shim).is_file() for folder in (cfg_dir.parent, Path(info.path))
+        (folder / out.shim).is_file() for folder in (project_root(cfg_dir), Path(info.path))
     )
     out.legacy = [p.name for p in legacy_files(cfg_dir)]
     out.rules_editable = _rules_editable(cfg_dir)
@@ -1560,52 +1609,64 @@ def journey_status(project_id: str) -> JourneyStatus:
 
 
 def _init_root(source: Path) -> Path:
-    """The folder that gets `.cdec/`: the root of the git repository when there
-    is one, where `cdec check` looks for it."""
-    source = source.resolve()
+    """The folder that gets `.cdec/`: the folder that the viewer runs in when
+    `source` is in it, else the root of the git repository when there is one,
+    where `cdec check` looks for it."""
+    source, here = source.resolve(), Path.cwd().resolve()
+    if source.is_relative_to(here):
+        return here
     return next((p for p in (source, *source.parents) if (p / ".git").exists()), source)
 
 
-def _relative_folder(root: Path, folder: Path) -> str:
-    """A folder as rules.yaml writes it: relative to the project root."""
+def _relative_folders(root: Path, source: Source) -> list[str]:
+    """The folders as rules.yaml writes them: relative to the project root."""
+    from code_constraints.cli.scaffold import from_root
+
+    return [from_root(folder, root) for folder in SourceTree.of(source).folders]
+
+
+def _named_folders(root: Path, values: list[str]) -> list[Path]:
+    """The folders that a request names, each one once. A folder can be outside
+    the project (`../shared`)."""
+    out: list[Path] = []
+    for value in values:
+        if not value.strip():
+            continue
+        folder = (root / Path(value).expanduser()).resolve()
+        if not folder.is_dir():
+            raise HTTPException(status_code=400, detail=f"not a directory: {folder}")
+        if folder not in out:
+            out.append(folder)
     try:
-        return folder.resolve().relative_to(root).as_posix()
-    except ValueError:
-        return str(folder)  # `source: ../other`, written by hand.
-
-
-def _project_folder(root: Path, value: str) -> Path:
-    """A folder that a request names. It must be in the project."""
-    folder = (root / Path(value).expanduser()).resolve()
-    if not folder.is_dir():
-        raise HTTPException(status_code=400, detail=f"not a directory: {folder}")
-    if not folder.is_relative_to(root):
-        raise HTTPException(status_code=400, detail=f"the folder is outside the project: {folder}")
-    return folder
+        SourceTree.at(out or [root], root)
+    except ValueError as exc:  # two drives
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return out
 
 
 @app.put("/api/projects/{project_id}/scope", response_model=JourneyStatus)
 def scope_set(project_id: str, body: ScopeChange, request: Request) -> JourneyStatus:
-    """Set the folder of one step in rules.yaml: `source:`, or one entry of
-    `scopes:`. An empty folder gives the step back to `source:`."""
+    """Set the folders of one step in rules.yaml: `source:`, or one entry of
+    `scopes:`. No folder gives the step back to `source:`."""
+    from code_constraints.cli.scaffold import from_root
     from code_constraints.core.rulesdoc import load_document, set_setting
 
     _require_local(request)
     cfg_dir = _configured_dir(_registry.project(project_id))
-    root = cfg_dir.parent.resolve()
+    root = project_root(cfg_dir).resolve()
     rules_file = cfg_dir / RULES_FILENAME
     if body.step not in ("source", *SCOPE_STEPS):
         raise HTTPException(status_code=400, detail=f"unknown step: {body.step}")
-    if body.step == "source" and not body.folder.strip():
+    folders = [from_root(f, root) for f in _named_folders(root, body.folders)]
+    if body.step == "source" and not folders:
         raise HTTPException(status_code=400, detail="choose the source folder")
-    folder = (
-        _relative_folder(root, _project_folder(root, body.folder)) if body.folder.strip() else ""
-    )
+    # One folder stays a plain value, as most projects write it.
+    value = folders[0] if len(folders) == 1 else folders
     if body.step == "source":
-        _journey_call(lambda: set_setting(rules_file, "source", folder))
+        _journey_call(lambda: set_setting(rules_file, "source", value))
     else:
         scopes = dict(_journey_call(lambda: load_document(rules_file)).get("scopes") or {})
-        scopes[body.step] = folder
+        scopes[body.step] = value
         kept = {s: scopes[s] for s in SCOPE_STEPS if scopes.get(s)}
         _journey_call(lambda: set_setting(rules_file, "scopes", kept or None))
     return journey_status(project_id)
@@ -1626,38 +1687,36 @@ def backend_set(project_id: str, body: BackendChange, request: Request) -> Journ
     return journey_status(project_id)
 
 
-@app.post("/api/projects/{project_id}/journey/init", response_model=JourneyStatus)
-def journey_init(project_id: str, body: JourneyInit, request: Request) -> JourneyStatus:
-    """`cdec init` for the open project: `.cdec/rules.yaml`, the reference
-    snapshot and the first history entry. The folder goes to the root of the
-    git repository when there is one, where `cdec check` looks for it."""
-    import os
-
-    from code_constraints.cli.scaffold import ScaffoldError, init_cdec_config
+@app.post("/api/codebases", response_model=ProjectInfo)
+def codebase_add(body: NewCodebase, request: Request) -> ProjectInfo:
+    """`cdec init` and `cdec codebase add`: the folder of one more codebase in
+    `.cdec/`, with rules.yaml, the reference snapshot and the first history
+    entry. The first codebase makes the project."""
+    from code_constraints.cli.scaffold import ScaffoldError, create_codebase
 
     _require_local(request)
-    info = _registry.project(project_id)
-    if body.journey not in ("greenfield", "brownfield"):
+    if body.journey not in ("", "greenfield", "brownfield"):
         raise HTTPException(status_code=400, detail="journey must be greenfield or brownfield")
-    opened = Path(info.path)
-    if not opened.is_dir():
-        raise HTTPException(status_code=400, detail="project has no filesystem path")
-    if _find_rules_yaml(opened) is not None:
-        raise HTTPException(status_code=409, detail="this project has a .cdec/rules.yaml already")
-    root = _init_root(opened)
-    source = _project_folder(root, body.source) if body.source.strip() else opened.resolve()
+    root = Path(body.root).expanduser().resolve() if body.root.strip() else Path.cwd().resolve()
+    if not root.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {root}")
+    sources = _named_folders(root, body.sources)
+    if not sources:
+        raise HTTPException(status_code=400, detail="choose the folder with the code")
+    cdec_dir = root / ".cdec"
+    first = body.first.strip()
     try:
-        init_cdec_config(
-            root / ".cdec",
-            info.lang,
-            Path(os.path.relpath(source, root)),
-            force=False,
-            parse_from=source,
-            journey=body.journey,
-        )
-    except ScaffoldError as exc:
+        codebases.check_name(body.name)
+        if first and [c.name for c in codebases.listing(cdec_dir)] == [""]:
+            if first.lower() == body.name.lower():
+                raise codebases.CodebaseError("the two codebases need two names")
+            codebases.name_the_first(cdec_dir, first)
+        create_codebase(cdec_dir, body.name, body.lang, sources, journey=body.journey or None)
+    except (codebases.CodebaseError, ScaffoldError, OSError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return journey_status(project_id)
+    return register_project(
+        ProjectRegistration(path=str(root), lang=body.lang, codebase=body.name)
+    )
 
 
 @app.get("/api/rule-starters")
@@ -1694,7 +1753,7 @@ def rules_overview(
     cfg_dir = _configured_dir(info)
     if baseline.startswith("git:"):
         base_ref = baseline[4:]
-    options = CollectOptions(base_ref=base_ref or None, repo=cfg_dir.parent)
+    options = CollectOptions(base_ref=base_ref or None, repo=project_root(cfg_dir))
     if not base_ref and baseline != "reference":
         options.reference = _model_file(info, baseline)
     if subject != "code":
@@ -1856,7 +1915,7 @@ def history_list(project_id: str) -> list[HistoryEntry]:
     from code_constraints import journal
 
     info = _registry.project(project_id)
-    rules_file = _find_rules_yaml(Path(info.path)) if Path(info.path).is_dir() else None
+    rules_file = _rules_yaml(info)
     if rules_file is None:
         return []
     return [HistoryEntry(**vars(e)) for e in journal.entries(rules_file.parent)]
@@ -1920,7 +1979,7 @@ class SnapshotName(BaseModel):
 
 def _snapshots_dir(project_id: str) -> Path:
     # A snapshot can come before `cdec init`, like a proposal.
-    return _find_cdec_dir(Path(_registry.project(project_id).path))
+    return _cdec_dir(_registry.project(project_id))
 
 
 @app.get("/api/projects/{project_id}/snapshots", response_model=list[SnapshotInfo])
@@ -2284,7 +2343,7 @@ def shims_copy(project_id: str, request: Request) -> dict[str, Any]:
     cfg_dir = _configured_dir(_registry.project(project_id))
     cfg = _project_config(cfg_dir)
     try:
-        written = copy_shims(cfg_dir.parent, cfg.language, force=True)
+        written = copy_shims(project_root(cfg_dir), cfg.language, force=True)
     except ScaffoldError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"written": [str(p) for p in written]}
@@ -2294,13 +2353,9 @@ def shims_copy(project_id: str, request: Request) -> dict[str, Any]:
 def ci_scripts(project_id: str, request: Request) -> dict[str, Any]:
     """Write `cdec-ci.sh` and `cdec-ci.bat` into the project root."""
     from code_constraints.cli.scaffold import write_ci_scripts
-    from code_constraints.core.rulesdoc import load_document
 
     _require_local(request)
-    cfg_dir = _configured_dir(_registry.project(project_id))
-    cfg = _project_config(cfg_dir)
-    source = str(load_document(cfg_dir / RULES_FILENAME).get("source") or ".")
-    written = write_ci_scripts(cfg_dir.parent, cfg.language, Path(source))
+    written = write_ci_scripts(project_root(_configured_dir(_registry.project(project_id))))
     return {"written": [str(p) for p in written]}
 
 
@@ -2312,7 +2367,7 @@ def journey_migrate(project_id: str, request: Request) -> JourneyStatus:
 
     _require_local(request)
     info = _registry.project(project_id)
-    cfg_dir = _find_cdec_dir(Path(info.path))
+    cfg_dir = _cdec_dir(info)
     try:
         migrate_cdec_config(cfg_dir)
     except ScaffoldError as exc:
@@ -2335,13 +2390,26 @@ def journey_migrate(project_id: str, request: Request) -> JourneyStatus:
 #     upload:<token>   a model file that the user opened in this session
 
 
+class CodebaseInfo(BaseModel):
+    """One codebase of a project, and how to open it (`register_project`)."""
+
+    name: str  # "" for a project with no `project.yaml`
+    path: str
+    lang: str = ""
+    folders: list[str] = []
+    error: str = ""
+
+
 class StartInfo(BaseModel):
     cwd: str
-    # The source folder and the language to open, from rules.yaml when the
-    # folder is a cdec project, else the folder itself and a detection.
-    path: str
+    # The folder that holds `.cdec/`, or the folder that was asked for.
+    root: str
+    # The language that the files show, for a folder with no project.
     lang: str | None = None
     configured: bool
+    codebases: list[CodebaseInfo] = []
+    # A fault in `project.yaml`.
+    error: str = ""
 
 
 class FolderEntry(BaseModel):
@@ -2399,27 +2467,48 @@ _uploads: dict[tuple[str, str], tuple[Path, str]] = {}
 
 
 @app.get("/api/start", response_model=StartInfo)
-def start_info(request: Request) -> StartInfo:
-    """The folder that `cdec ui` ran in: the first choice of the home page."""
+def start_info(request: Request, path: str = "") -> StartInfo:
+    """The project that holds `path`, with its codebases. With no path: the
+    project that `cdec ui` ran in, which is the first page."""
     from code_constraints.cli.detect import detect_language
-    from code_constraints.lint.config import ConfigError, load_project_config
 
     _require_local(request)
     cwd = Path.cwd()
-    rules_file = _find_rules_yaml(cwd)
-    if rules_file is not None:
-        try:
-            cfg = load_project_config(rules_file.parent)
+    asked = Path(path).expanduser().resolve() if path.strip() else cwd.resolve()
+    if not asked.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {asked}")
+    for folder in (asked, *asked.parents):
+        if _is_project(folder):
+            break
+        if (folder / ".git").exists() or folder == folder.parent:
             return StartInfo(
-                cwd=str(cwd), path=str(cfg.source), lang=cfg.language, configured=True
+                cwd=str(cwd),
+                root=str(asked),
+                lang=detect_language(asked, max_files=_DETECT_MAX_FILES),
+                configured=False,
             )
-        except ConfigError:
-            pass  # A broken rules.yaml: the guide of the project names the fault.
-    return StartInfo(
-        cwd=str(cwd),
-        path=str(cwd),
-        lang=detect_language(cwd, max_files=_DETECT_MAX_FILES),
-        configured=rules_file is not None,
+    out = StartInfo(cwd=str(cwd), root=str(folder), configured=True)
+    try:
+        found = codebases.listing(folder / ".cdec")
+    except codebases.CodebaseError as exc:
+        out.error = str(exc)
+        return out
+    for codebase in found:
+        row = CodebaseInfo(name=codebase.name, path=str(folder))
+        try:
+            cfg = load_project_config(codebase.config_dir)
+            row.path = codebases.opened_path(codebase.config_dir, cfg.source)
+            row.lang = cfg.language
+            row.folders = _relative_folders(folder, cfg.source)
+        except ConfigError as exc:
+            row.error = str(exc)  # The project page names the fault.
+        out.codebases.append(row)
+    return out
+
+
+def _is_project(folder: Path) -> bool:
+    return any(
+        (folder / ".cdec" / name).is_file() for name in (codebases.MASTER_FILENAME, RULES_FILENAME)
     )
 
 
@@ -2449,7 +2538,7 @@ def list_folders(request: Request, path: str = "") -> FolderListing:
         parent=None if folder.parent == folder else str(folder.parent),
         roots=roots,
         folders=[
-            FolderEntry(name=p.name, path=str(p), project=(p / ".cdec" / RULES_FILENAME).is_file())
+            FolderEntry(name=p.name, path=str(p), project=_is_project(p))
             for p in children[:_MAX_FOLDERS]
         ],
     )
@@ -2514,7 +2603,7 @@ def _model_file(info: ProjectInfo, ref: str) -> Path:
 
     kind, _, name = ref.partition(":")
     if kind == "reference":
-        path = _find_cdec_dir(Path(info.path)) / REFERENCE_FILENAME
+        path = _cdec_dir(info) / REFERENCE_FILENAME
         if not path.is_file():
             raise HTTPException(status_code=409, detail=f"no reference model at {path}")
         return path
@@ -2524,17 +2613,17 @@ def _model_file(info: ProjectInfo, ref: str) -> Path:
             raise HTTPException(status_code=404, detail=f"unknown history entry: {name}")
         return journal.model_path(cfg_dir, name)
     if kind == "snapshot":
-        cfg_dir = _find_cdec_dir(Path(info.path))
+        cfg_dir = _cdec_dir(info)
         if snapshots.find(cfg_dir, name) is None:
             raise HTTPException(status_code=404, detail=f"unknown snapshot: {name}")
         return snapshots.model_path(cfg_dir, name)
     if kind == "proposal":
-        item = proposals.find(_find_cdec_dir(Path(info.path)), name)
+        item = proposals.find(_cdec_dir(info), name)
         if item is None:
             raise HTTPException(status_code=404, detail=f"unknown proposal: {name}")
         return item.path
     if kind == "file":
-        cfg_dir = _find_cdec_dir(Path(info.path))
+        cfg_dir = _cdec_dir(info)
         found = next((p for p in _model_files(cfg_dir) if _in_config(cfg_dir, p) == name), None)
         if found is None:
             raise HTTPException(status_code=404, detail=f"unknown model file: {name}")
@@ -2595,7 +2684,7 @@ def _proposal_choice(cfg_dir: Path, item: proposals.Proposal) -> ModelChoice:
         kind="proposal",
         role="target",
         created=item.modified,
-        path=item.path.relative_to(cfg_dir.parent).as_posix(),
+        path=item.path.relative_to(project_root(cfg_dir)).as_posix(),
         pending=not item.reviewed,
         against=_AGAINST_REF[item.against],
         focus=item.focus,
@@ -2623,7 +2712,7 @@ def _snapshot_choice(cfg_dir: Path, snap: snapshots.Snapshot) -> ModelChoice:
         detail=f"{where} · fingerprint {snap.fingerprint}" if where else f"fingerprint {snap.fingerprint}",
         created=snap.created,
         classes=snap.classes,
-        path=snapshots.model_path(cfg_dir, snap.id).relative_to(cfg_dir.parent).as_posix(),
+        path=snapshots.model_path(cfg_dir, snap.id).relative_to(project_root(cfg_dir)).as_posix(),
     )
 
 
@@ -2635,7 +2724,7 @@ def _file_choice(cfg_dir: Path, path: Path) -> ModelChoice:
         kind="file",
         role="snapshot",
         created=_modified(path),
-        path=path.relative_to(cfg_dir.parent).as_posix(),
+        path=path.relative_to(project_root(cfg_dir)).as_posix(),
     )
     try:
         model = _load_model_file(path)
@@ -2655,16 +2744,17 @@ def _model_of(info: ProjectInfo, ref: str, step: str = "diagrams") -> Any:
     if ref == "code":
         return _snapshot(info.lang, _scope_dir(info, step))
     if ref.startswith("git:"):
-        source = _scope_dir(info, step)
+        source = SourceTree.of(_scope_dir(info, step))
         try:
-            repo = Repo(source, search_parent_directories=True)
+            repo = Repo(source.root, search_parent_directories=True)
         except InvalidGitRepositoryError as exc:
             raise HTTPException(status_code=400, detail=f"not a git repo: {source}") from exc
         # The project can be a folder inside the repository.
-        subpath = source.resolve().relative_to(Path(repo.working_tree_dir or source).resolve())
+        top = Path(repo.working_tree_dir or source.root).resolve()
+        subpath = source.root.relative_to(top)
         with tempfile.TemporaryDirectory(prefix="cdec-model-") as tmp:
             tree = _checkout(repo, ref[4:], Path(tmp) / "tree")
-            model = _parse_or_empty(info.lang, tree / subpath)
+            model = _parse_or_empty(info.lang, source.rebase(top, tree))
             model.info = revision_info(repo, ref[4:], subpath.as_posix())
             return model
     return _load_model_file(_model_file(info, ref))
@@ -2685,7 +2775,7 @@ def model_choices(project_id: str) -> list[ModelChoice]:
             path=str(_scope_dir(info, "diagrams")) if opened.is_dir() else "",
         )
     ]
-    rules_file = _find_rules_yaml(opened) if opened.is_dir() else None
+    rules_file = _rules_yaml(info)
     if rules_file is not None:
         cfg_dir = rules_file.parent
         history = journal.entries(cfg_dir)
@@ -2702,7 +2792,7 @@ def model_choices(project_id: str) -> list[ModelChoice]:
                     detail=goal.note if goal else "",
                     created=_modified(reference),
                     classes=recorded.stats.get("classes") if recorded else None,
-                    path=reference.relative_to(cfg_dir.parent).as_posix(),
+                    path=reference.relative_to(project_root(cfg_dir)).as_posix(),
                 )
             )
         out.extend(
@@ -2714,14 +2804,14 @@ def model_choices(project_id: str) -> list[ModelChoice]:
                 detail=e.note,
                 created=e.created,
                 classes=e.stats.get("classes"),
-                path=journal.model_path(cfg_dir, e.id).relative_to(cfg_dir.parent).as_posix(),
+                path=journal.model_path(cfg_dir, e.id).relative_to(project_root(cfg_dir)).as_posix(),
             )
             for e in reversed(history)
         )
     if opened.is_dir():
         # A proposal and a snapshot can come before `cdec init`, so this needs
         # no rules.yaml.
-        cfg_dir = _find_cdec_dir(opened)
+        cfg_dir = _cdec_dir(info)
         out.extend(_snapshot_choice(cfg_dir, s) for s in snapshots.listing(cfg_dir))
         for reviewed in (False, True):
             out.extend(
@@ -2783,12 +2873,12 @@ def model_show(project_id: str, body: ShowRequest) -> XmiInfo:
 def pending_proposals(project_id: str) -> list[PendingProposal]:
     """The proposals that wait for a review. The viewer polls this while a
     project is open, so it reads the folder and no model."""
-    opened = Path(_registry.project(project_id).path)
-    if not opened.is_dir():
+    info = _registry.project(project_id)
+    if not Path(info.path).is_dir():
         return []
     return [
         PendingProposal(ref=f"proposal:{p.name}", modified=f"{p.mtime_ns}")
-        for p in proposals.listing(_find_cdec_dir(opened))
+        for p in proposals.listing(_cdec_dir(info))
     ]
 
 
@@ -2800,7 +2890,7 @@ def review_proposal(
     goal" does. Both decisions move the file to `.cdec/proposals/reviewed/`."""
     _require_local(request)
     info = _registry.project(project_id)
-    cfg_dir = _find_cdec_dir(Path(info.path))
+    cfg_dir = _cdec_dir(info)
     _timeline_call(
         lambda: timeline_ops.review(
             cfg_dir, name, body.decision, title=body.title, note=body.note,
@@ -2905,7 +2995,7 @@ class HookSwitch(BaseModel):
 
 
 def _timeline_dir(info: ProjectInfo) -> Path:
-    return _find_cdec_dir(Path(info.path))
+    return _cdec_dir(info)
 
 
 def _timeline(info: ProjectInfo) -> TimelineInfo:
@@ -3080,8 +3170,11 @@ def _check_command(cfg_dir: Path, info: ProjectInfo, body: CheckRun) -> str:
     if body.subject != "code":
         return ""
     args = ["cdec", "check"]
-    if cfg_dir.resolve() != (Path.cwd() / ".cdec").resolve():
-        args += ["--config", str(cfg_dir)]
+    cdec_dir = codebases.home(cfg_dir)
+    if cdec_dir.resolve() != (Path.cwd() / ".cdec").resolve():
+        args += ["--config", str(cdec_dir)]
+    if info.codebase and len(codebases.listing(cdec_dir)) > 1:
+        args += ["--codebase", info.codebase]
     if body.fail_on != "error":
         args += ["--fail-on", body.fail_on]
     for name in body.rules_files:
@@ -3135,7 +3228,7 @@ def check_run(project_id: str, body: CheckRun) -> dict[str, Any]:
                 language=cfg.language,
                 reference=reference,
                 base_ref=base_ref,
-                repo=cfg_dir.parent,
+                repo=project_root(cfg_dir),
                 bypass_locks=body.bypass_locks,
                 bypass_reason=body.bypass_reason,
             )

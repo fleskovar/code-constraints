@@ -23,6 +23,7 @@ from pathlib import Path
 import tree_sitter_odin
 from tree_sitter import Language, Node, Parser
 
+from code_constraints.core.sources import SourceTree
 from code_constraints.core.ts_fingerprint import digest_members
 from code_constraints.lock.model import LOCK_RULE, LockTarget
 from code_constraints.odin.parser import (
@@ -42,16 +43,15 @@ _PARSER = Parser(_LANG)
 
 
 def collect_lockables(
-    root: str | Path, *, include_docstrings: bool = False
+    root: str | Path | SourceTree, *, include_docstrings: bool = False
 ) -> list[LockTarget]:
-    root_path = Path(root).resolve()
     files: list[tuple[Path, bytes, Node, str]] = []
     # (package_qn, struct name) -> qualified name, for receiver resolution.
     struct_index: dict[tuple[str, str], str] = {}
     out: list[LockTarget] = []
 
     # Phase 1: every type declaration, indexed for phase 2.
-    for odin_file in sorted(root_path.rglob("*.odin")):
+    for odin_file, rel, module in SourceTree.of(root).files(".odin"):
         if _should_skip(odin_file):
             continue
         try:
@@ -59,8 +59,7 @@ def collect_lockables(
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = odin_file.relative_to(root_path)
-        package_qn = _package_name(tree.root_node, source, rel)
+        package_qn = _package_name(tree.root_node, source, module)
         files.append((rel, source, tree.root_node, package_qn))
 
         for child in tree.root_node.named_children:

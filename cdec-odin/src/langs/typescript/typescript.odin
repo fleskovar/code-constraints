@@ -44,7 +44,7 @@ parse_project :: proc(root: string) -> (^core.Project, string) {
 		if !ok do continue
 		lang := ts_tsx.tree_sitter_tsx() if strings.has_suffix(f.rel, ".tsx") else ts_ts.tree_sitter_typescript()
 		p := core.parse_with(lang, string(data))
-		pkg := core.package_from_rel(f.rel)
+		pkg := core.package_from_rel(f.mod)
 		core.ensure_package(project, pkg, &index)
 		ctx := Ctx{project, &index, p.source, f.rel}
 		for child in core.named_children(p.root) do visit_top_level(child, pkg, &ctx)

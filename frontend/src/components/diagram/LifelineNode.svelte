@@ -5,14 +5,8 @@
 
   let { data }: NodeProps<Node<LifelineNodeData, "lifeline">> = $props();
 
-  const rows = $derived.by(() => {
-    const out: number[] = [];
-    for (let i = 0; i < data.rowCount; i++) out.push(i);
-    return out;
-  });
-
   function rowY(i: number): number {
-    return data.headerH + i * data.rowH + data.rowH / 2;
+    return data.headerH + data.rowMiddles[i];
   }
 </script>
 
@@ -28,9 +22,9 @@
   </div>
   <div
     class="line"
-    style="top: {data.headerH}px; height: {data.rowCount * data.rowH}px;"
+    style="top: {data.headerH}px; height: {data.lineH}px;"
   ></div>
-  {#each rows as r (r)}
+  {#each data.rowMiddles as _, r (r)}
     <Handle
       type="source"
       position={Position.Left}

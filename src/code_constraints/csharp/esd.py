@@ -151,7 +151,7 @@ class _Recorder(_Walker):
 
 
 def extract(model: BehaviourModel, facts: FunctionFacts) -> EsdBuilder:
-    root = Path(model.source or ".")
+    root = model.source.root if model.source else Path(".")
     path = root / facts.file
     try:
         source = path.read_bytes()

@@ -143,7 +143,10 @@ nothing over both. Run `cdec esd` on it.
 
 A function tagged `@spine` (C# `[Spine]`) becomes a sequence diagram in the class model.
 Lifelines are the receiver and its collaborators. Messages are the calls, in order, with
-the guard of a branch as `[condition]`. It shows the same order as the spine, without the
+the guard of a branch as `[condition]`. A frame with the title `loop` holds the messages that
+repeat, and its label is the header of the loop. A frame in a frame is a nested loop or branch.
+A model that an older cdec wrote has no `loop` frames, so a comparison with it can show them as
+new although the code did not change. It shows the same order as the spine, without the
 effects and the hazards. Use it to talk about a loop with people who read UML, and to
 plan a new order of calls in a proposal.
 

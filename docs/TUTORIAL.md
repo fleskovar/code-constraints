@@ -261,12 +261,37 @@ This scaffolds:
 
 ```
 .cdec/
-  rules.yaml       everything: settings, rules, exceptions, lock digests
-  rules/           the other place rules can live (*.yaml), empty to start with
-  reference.xmi    a snapshot of the architecture as it is right now
-  README.md        a short in-repo explainer
-  .gitignore       ignores cache/
+  project.yaml       the list of the codebases of the project
+  main/              the files of the codebase `main`
+    rules.yaml       everything: settings, rules, exceptions, lock digests
+    rules/           the other place rules can live (*.yaml), empty to start with
+    reference.xmi    a snapshot of the architecture as it is right now
+    history/         the decision log
+    README.md        a short in-repo explainer
+    .gitignore       ignores cache/
 ```
+
+**Where the code is.** `--source` names the folder with the code, and `cdec` reads nothing
+outside it. If the code is in two folders, repeat the option:
+
+```bash
+cdec init --lang python --source src/code --source Editor/src
+```
+
+**Several codebases.** A backend and a frontend, or two services, are two codebases of one
+project. Each one has its own language, folders, rules and reference:
+
+```bash
+cdec init --name backend --lang python --source backend/src
+cdec codebase add frontend --lang svelte --source frontend/src
+cdec check                          # checks both
+cdec check --codebase frontend      # checks one
+```
+
+> **Paths in this tutorial.** The text writes `.cdec/rules.yaml` for the `rules.yaml` of your
+> codebase. After the command above, that file is `.cdec/main/rules.yaml`, and the same is true
+> of `reference.xmi` and the other files. The bundled demos have one codebase with the files
+> directly in `.cdec/`. Both layouts are valid.
 
 **Where the rules live.** By default, in the `rules:` list in `rules.yaml`. When you want
 to run cheap checks on every commit and slow ones before a release, move them into
@@ -283,7 +308,7 @@ version control so the whole team and CI share it.
 ```yaml
 language: python          # what to check, and where
 source: .
-reference: .cdec/reference.xmi
+reference: .cdec/main/reference.xmi
 
 rules: []                 # the laws you opt into — you write these
 
@@ -1166,6 +1191,13 @@ jobs:
 
 `fetch-depth: 0` matters — `--base-ref` parses the target branch live, which needs history.
 
+With several codebases, `--json-out` needs `--codebase`. Use this command instead. It writes one
+report for all codebases, and it shows the report in the log when the check fails:
+
+```bash
+cdec check --format json > report.json || { cat report.json; exit 1; }
+```
+
 ### 9.3 GitLab CI
 
 ```yaml
@@ -1495,6 +1527,10 @@ Supported: `<uml-class />`, `<uml-activity name="…" granularity="control-flow|
 `<uml-sequence name="…" root="…">`. Tag parsing is intentionally forgiving — a malformed tag
 is skipped, never fatal.
 
+In a sequence diagram, each loop of the region is a `loop` frame with the header of the loop as
+its label: `while`, `for`, and in C# also `do` and `foreach`. An `if` is an `alt` or an `opt`
+frame. A frame in another frame shows the nesting.
+
 Pick them by name in the viewer's diagram list.
 
 ---
@@ -1549,6 +1585,13 @@ Detection is heuristic. Add the offending name to `allow=[…]` on the tag.
 **`cdec check` says nothing about my `@locked` code**
 Locks are opt-in like every other rule. Add an `implementation-locks` entry to
 `rules.yaml`; without one, `cdec check` does not look at the tags.
+
+**`the project has 2 codebases: backend, frontend. Name one with --codebase.`**
+The command works on one codebase. Add the option, for example
+`cdec snapshot take --codebase backend`. `cdec check` needs no option: it checks every codebase.
+
+**A class is missing from the model**
+Its file is not in the `source:` folders of `rules.yaml`. Add the folder to the list.
 
 **`missing {config_dir}/rules.yaml`**
 The project has not been scaffolded. Run `cdec init --lang <lang> --source <dir>`. If it

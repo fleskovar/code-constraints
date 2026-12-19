@@ -23,6 +23,8 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from code_constraints.core.codebases import project_root
+from code_constraints.core.sources import SourceTree
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Violation
 
@@ -48,7 +50,7 @@ class ArchitectureRule(Rule):
     def reference_path(self, ctx: RuleContext) -> Path:
         configured = self.options.get("baseline")
         if configured:
-            base = ctx.config_dir.parent if ctx.config_dir else Path(".")
+            base = project_root(ctx.config_dir) if ctx.config_dir else Path(".")
             path = Path(str(configured))
             return path if path.is_absolute() else base / path
         from code_constraints.effects.architecture import baseline_path
@@ -69,7 +71,7 @@ class ArchitectureRule(Rule):
             if patterns:
                 from code_constraints.effects.traces import TraceFileError, expand, load_spans
 
-                base = ctx.config_dir.parent if ctx.config_dir else Path(".")
+                base = project_root(ctx.config_dir) if ctx.config_dir else Path(".")
                 try:
                     files = expand(patterns, base)
                     if not files:
@@ -78,7 +80,8 @@ class ArchitectureRule(Rule):
                 except (TraceFileError, OSError) as exc:
                     raise RuleSkipped(str(exc)) from exc
             try:
-                cached = derive_architecture(ctx.config_dir, ctx.source, spans=spans)
+                root = SourceTree.of(ctx.source).root if ctx.source else None
+                cached = derive_architecture(ctx.config_dir, root, spans=spans)
             except ArchitectureFileError as exc:
                 raise RuleSkipped(str(exc)) from exc
             ctx.memo[key] = cached

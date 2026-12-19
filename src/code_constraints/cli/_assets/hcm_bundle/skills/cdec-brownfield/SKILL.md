@@ -31,7 +31,10 @@ The other skills of this bundle:
 ## Phase 1 — Record the start
 
 1. If the project has no `.cdec/` folder, run `cdec init --lang <language> --source <source>`.
-   The command records the start in `.cdec/history/` and writes `.cdec/reference.xmi`.
+   Repeat `--source` for several folders. The command records the start in the `history/` folder
+   of the codebase and writes its `reference.xmi`. For a project with several languages or
+   services, run `cdec codebase add <name> --lang <language> --source <source>` for each one.
+   The file `codebases.md` of the `cdec-guardrails` skill tells when to make one or several.
 2. Run `cdec snapshot take "Start of the review"`. The Timeline of `cdec ui` starts here.
 3. Run `cdec check --fail-on none` and keep the report. Nothing fails.
 
@@ -46,6 +49,10 @@ reports the candidates for a refactor that no rule of `cdec check` reports.
 cdec parse <source> --lang <language> --out .cdec_cache/review.json
 python <folder of this skill>/review_model.py .cdec_cache/review.json --top 20 > .cdec_cache/review.md
 ```
+
+If `source:` in `rules.yaml` is a list of folders, use
+`cdec design .cdec_cache/review.json --from code` as the first command. With several
+codebases, do this phase for each one.
 
 `.cdec_cache/` is not committed. Do not write the review model to `.cdec/proposals/`: a file
 there is a plan.

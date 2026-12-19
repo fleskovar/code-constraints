@@ -20,6 +20,7 @@ from code_constraints.core.model import (
     SourceLocation,
 )
 from code_constraints.core.tags import TagInstance
+from code_constraints.python.regions import statements_in_range
 
 
 def build_activity_from_tag(
@@ -31,7 +32,7 @@ def build_activity_from_tag(
     if granularity not in {"control-flow", "statement", "calls"}:
         granularity = "control-flow"
 
-    body = _statements_in_range(tree, tag.start_line, tag.end_line)
+    body = statements_in_range(tree, tag.start_line, tag.end_line)
     if not body:
         return None
 
@@ -53,44 +54,6 @@ def build_activity_from_tag(
         granularity=granularity,  # type: ignore[arg-type]
         location=SourceLocation(file=file, start_line=tag.start_line, end_line=tag.end_line),
     )
-
-
-def _statements_in_range(tree: ast.Module, start: int, end: int) -> list[ast.stmt]:
-    """Return top-level-ish statements whose source range overlaps [start, end]
-    and whose first line is strictly inside the tag span (so the tag comment
-    lines themselves don't get included)."""
-    out: list[ast.stmt] = []
-    # Prefer the innermost function whose body contains the tag region.
-    candidates: list[tuple[int, list[ast.stmt]]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            f_start = getattr(node, "lineno", 0)
-            # Use the first body statement to know where the body starts,
-            # and the last body statement's end_lineno for where it ends.
-            if not node.body:
-                continue
-            body_end = max(
-                (getattr(s, "end_lineno", getattr(s, "lineno", 0)) or 0)
-                for s in node.body
-            )
-            # Function envelopes the tag if its def line is before the tag
-            # start and any of its body extends to or past the tag start.
-            if f_start < start and body_end >= start:
-                stmts = [
-                    s for s in node.body if start < getattr(s, "lineno", 0) < end
-                ]
-                if stmts:
-                    candidates.append((f_start, stmts))
-    if candidates:
-        # Innermost = the one whose body_start is latest among containers.
-        candidates.sort(key=lambda c: c[0])
-        return candidates[-1][1]
-    # Otherwise look at module-level statements in range.
-    for stmt in tree.body:
-        s_start = getattr(stmt, "lineno", 0)
-        if start < s_start < end:
-            out.append(stmt)
-    return out
 
 
 class _ActivityBuilder:

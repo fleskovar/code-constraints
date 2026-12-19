@@ -51,6 +51,7 @@ from code_constraints.core.model import (
     Visibility,
 )
 from code_constraints.core.rules import SHIM_FILENAMES
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.lua.rules_extract import extract_rules, rules_for_statements
 
 _LANG = Language(tree_sitter_lua.language())
@@ -68,18 +69,16 @@ _METAFIELDS = frozenset(
 )
 
 
-def parse_project(root: str | Path) -> Project:
-    root_path = Path(root).resolve()
-    if not root_path.is_dir():
-        raise ValueError(f"not a directory: {root_path}")
+def parse_project(root: str | Path | SourceTree) -> Project:
+    tree = SourceTree.of(root).require()
 
-    project = Project(source_language="lua", root_path=str(root_path))
+    project = Project(source_language="lua", root_path=str(tree.root))
     package_index: dict[str, Package] = {}
 
-    for lua_file in sorted(root_path.rglob("*.lua")):
-        if _should_skip(lua_file):
+    for src in tree.files(".lua"):
+        if _should_skip(src.path):
             continue
-        _parse_file(lua_file, root_path, project, package_index)
+        _parse_file(src, project, package_index)
 
     return project
 
@@ -118,16 +117,14 @@ class _Candidate:
 
 
 def _parse_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
     project: Project,
     package_index: dict[str, Package],
 ) -> None:
-    source = file.read_bytes()
+    source = src.path.read_bytes()
     tree = _PARSER.parse(source)
-    rel = file.relative_to(root)
-    file_str = rel.as_posix()
-    package_qn = _qualified_package_name(rel)
+    file_str = src.rel.as_posix()
+    package_qn = _qualified_package_name(src.module)
     _ensure_package(project, package_qn, package_index)
 
     candidates: dict[str, _Candidate] = {}
@@ -152,7 +149,7 @@ def _parse_file(
 
     if free_functions:
         pkg.classes.append(
-            _module_class(rel.stem, package_qn, file_str, free_functions, free_deps)
+            _module_class(src.path.stem, package_qn, file_str, free_functions, free_deps)
         )
 
 

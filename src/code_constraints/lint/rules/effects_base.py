@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from code_constraints.core.codebases import project_root
 from code_constraints.core.model import SourceLocation
 from code_constraints.lint.rules.base import (
     Rule,
@@ -73,7 +74,7 @@ def traces_for(ctx: RuleContext, patterns: list[str]) -> Any:
     `traces/` folder of the config folder."""
     from code_constraints.effects.traces import TraceFileError, trace_index
 
-    base = ctx.config_dir.parent if ctx.config_dir else Path(".")
+    base = project_root(ctx.config_dir) if ctx.config_dir else Path(".")
     if not patterns:
         patterns = [str((ctx.config_dir or Path(".cdec")) / "traces")]
     key = "traces:" + "|".join(patterns)

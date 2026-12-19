@@ -11,6 +11,7 @@ from tree_sitter import Node, Tree
 
 from code_constraints.core.model import Activity, ActivityEdge, ActivityNode, SourceLocation
 from code_constraints.core.tags import TagInstance
+from code_constraints.csharp.regions import statements_in_range
 
 
 def build_activity_from_tag(
@@ -22,7 +23,7 @@ def build_activity_from_tag(
     if granularity not in {"control-flow", "statement", "calls"}:
         granularity = "control-flow"
 
-    stmts = _statements_in_range(tree.root_node, tag.start_line, tag.end_line)
+    stmts = statements_in_range(tree.root_node, tag.start_line, tag.end_line)
     if not stmts:
         return None
 
@@ -49,51 +50,6 @@ def build_activity_from_tag(
             file=file, start_line=tag.start_line, end_line=tag.end_line
         ),
     )
-
-
-_BODY_HOLDERS = {
-    "method_declaration",
-    "constructor_declaration",
-    "local_function_statement",
-    "destructor_declaration",
-}
-
-
-def _statements_in_range(root: Node, start: int, end: int) -> list[Node]:
-    """Find the body that contains the tag region, then return its top-level
-    statements whose first line falls strictly inside [start, end]."""
-    best: list[Node] | None = None
-    best_start = -1
-
-    stack: list[Node] = [root]
-    while stack:
-        node = stack.pop()
-        if node.type in _BODY_HOLDERS:
-            body = node.child_by_field_name("body")
-            if body is not None and body.type == "block":
-                first_stmt = next(
-                    (c for c in body.named_children if not _is_comment(c)), None
-                )
-                if first_stmt is None:
-                    continue
-                body_end_line = body.end_point[0] + 1
-                node_def_line = node.start_point[0] + 1
-                if node_def_line < start and body_end_line >= start:
-                    stmts = [
-                        c
-                        for c in body.named_children
-                        if not _is_comment(c)
-                        and start < (c.start_point[0] + 1) < end
-                    ]
-                    if stmts and node_def_line > best_start:
-                        best = stmts
-                        best_start = node_def_line
-        stack.extend(node.children)
-    return best or []
-
-
-def _is_comment(node: Node) -> bool:
-    return node.type == "comment"
 
 
 class _ActivityBuilder:
@@ -135,7 +91,7 @@ class _ActivityBuilder:
 def _emit_control_flow(builder: _ActivityBuilder, stmt: Node, source: bytes) -> None:
     if stmt.type == "if_statement":
         _emit_if(builder, stmt, source)
-    elif stmt.type in ("for_statement", "for_each_statement", "while_statement"):
+    elif stmt.type in ("for_statement", "foreach_statement", "while_statement", "do_statement"):
         _emit_loop(builder, stmt, source)
     elif stmt.type == "return_statement":
         builder.action(_short("return " + _text(stmt, source)))
@@ -218,7 +174,7 @@ def _emit_loop(builder: _ActivityBuilder, stmt: Node, source: bytes) -> None:
 def _emit_block_like(builder: _ActivityBuilder, node: Node, source: bytes) -> None:
     if node.type == "block":
         for child in node.named_children:
-            if _is_comment(child):
+            if child.type == "comment":
                 continue
             _emit_control_flow(builder, child, source)
     else:

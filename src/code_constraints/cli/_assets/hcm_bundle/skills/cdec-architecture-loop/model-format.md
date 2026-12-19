@@ -27,7 +27,7 @@ that the code does not make yet in green, and the calls that the plan removes in
 | `name` | string | The name. Use the `name` of the `@spine` tag of the function. |
 | `lifelines` | list | `{"name": "world", "represents": "game.World"}`: a participant and its class. |
 | `messages` | list | `{"sender": "game", "receiver": "world", "label": "step(dt)"}`, in order. `"is_return": true` for a return. `"guard": "dt > 0"` for a call in a branch. |
-| `fragments` | list | Optional: `{"kind": "loop", "label": "each entity", "start_row": 1, "end_row": 3}`, over message rows. `kind` is `alt`, `opt` or `loop`. |
+| `fragments` | list | Optional: `{"kind": "loop", "label": "each entity", "start_row": 1, "end_row": 3}`, over message rows. `kind` is `alt`, `opt` or `loop`. See [Frames](#frames). |
 
 ```json
 {
@@ -43,6 +43,39 @@ that the code does not make yet in green, and the calls that the plan removes in
   ]
 }
 ```
+
+### Frames
+
+A frame (`fragments`) covers the messages `start_row` to `end_row`, both included. The first
+message has row 0, and a return message is a row too.
+
+`cdec parse` writes a frame for each loop and each `if`:
+
+| Code | Frame | Label |
+| --- | --- | --- |
+| `while` (and `do` in C#) | `loop` | The header, for example `while queue.ready()`. The calls of the condition are in the frame, because they run on each pass. The same is true of the condition and the update of a C# `for`. |
+| `for`, `async for` (and `foreach` in C#) | `loop` | The header, for example `for step in job.steps()`. The call that gives the collection is before the frame, because it runs one time. |
+| `if` | `opt`, or `alt` with an `else` | The condition. The messages in it also have the condition as their `guard`. |
+
+A message in a loop has no `guard`. `with`, `try`, `using` and `lock` have no frame, but a loop in
+one of them has its frame. A frame with no message does not exist.
+
+List an inner frame before the frame that holds it. This is the plan of a worker:
+
+```json
+"messages": [
+  {"sender": "worker", "receiver": "queue", "label": "ready()"},
+  {"sender": "worker", "receiver": "queue", "label": "take()"},
+  {"sender": "worker", "receiver": "log", "label": "warn()", "guard": "job.late"}
+],
+"fragments": [
+  {"kind": "opt", "label": "job.late", "start_row": 2, "end_row": 2},
+  {"kind": "loop", "label": "while queue.ready()", "start_row": 0, "end_row": 2}
+]
+```
+
+To compare a plan with the code, use the same labels and rows as the parser, return messages
+included. If the function exists, start from what `cdec parse` wrote.
 
 ## Package
 
@@ -75,6 +108,8 @@ TypeScript and Svelte. Use no spaces and no hyphens.
 The class is matched with the code by `qualified_name`. A different qualified name is a
 removed class and an added class. Copy the names from `cdec parse`. In Python the package is
 the folder, not the module: `circus/state.py` gives `circus.Avatar`, not `circus.state.Avatar`.
+The names start at the source folder. With `source: [src, tools/src]`, the file
+`tools/src/panels/main.py` gives the package `panels`, not `tools.src.panels`.
 
 The parser keeps a base name as source text. `class EmailNotifier(Notification)` gives
 `"bases": ["Notification"]`, not `notifications.Notification`. Use the same form for a new

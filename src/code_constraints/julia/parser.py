@@ -46,6 +46,7 @@ from code_constraints.core.model import (
     Visibility,
 )
 from code_constraints.core.rules import SHIM_FILENAMES
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.julia.rules_extract import unwrap_macros, using_has_shim
 
 _LANG = Language(tree_sitter_julia.language())
@@ -60,20 +61,18 @@ _TYPE_DEFINITION_TYPES = {
 }
 
 
-def parse_project(root: str | Path) -> Project:
-    root_path = Path(root).resolve()
-    if not root_path.is_dir():
-        raise ValueError(f"not a directory: {root_path}")
+def parse_project(root: str | Path | SourceTree) -> Project:
+    tree = SourceTree.of(root).require()
 
-    project = Project(source_language="julia", root_path=str(root_path))
+    project = Project(source_language="julia", root_path=str(tree.root))
     package_index: dict[str, Package] = {}
     class_index: dict[tuple[str, str], Class] = {}
     pending: list[_PendingFunc] = []
 
-    for jl_file in sorted(root_path.rglob("*.jl")):
-        if _should_skip(jl_file):
+    for src in tree.files(".jl"):
+        if _should_skip(src.path):
             continue
-        _parse_file(jl_file, root_path, project, package_index, class_index, pending)
+        _parse_file(src, project, package_index, class_index, pending)
 
     _attach_functions(pending, project, package_index, class_index)
     return project
@@ -108,25 +107,23 @@ class _PendingFunc:
 
 
 def _parse_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
     project: Project,
     package_index: dict[str, Package],
     class_index: dict[tuple[str, str], Class],
     pending: list[_PendingFunc],
 ) -> None:
-    source = file.read_bytes()
+    source = src.path.read_bytes()
     tree = _PARSER.parse(source)
-    rel = file.relative_to(root)
-    file_str = rel.as_posix()
-    package_qn = _qualified_package_name(rel)
+    file_str = src.rel.as_posix()
+    package_qn = _qualified_package_name(src.module)
     shim = using_has_shim(tree.root_node, source)
     _ensure_package(project, package_qn, package_index)
 
     _visit_block(
         tree.root_node,
         package_qn,
-        rel.stem,
+        src.path.stem,
         project,
         package_index,
         class_index,

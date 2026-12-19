@@ -41,6 +41,7 @@ from code_constraints.core.model import (
     Visibility,
 )
 from code_constraints.core.rules import SHIM_FILENAMES
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.odin.rules_extract import extract_rules
 
 _LANG = Language(tree_sitter_odin.language())
@@ -59,21 +60,19 @@ _TYPE_DECL_TYPES = {
 _TYPE_PREFIXES = ("^", "[dynamic]", "[]", "*")
 
 
-def parse_project(root: str | Path) -> Project:
-    root_path = Path(root).resolve()
-    if not root_path.is_dir():
-        raise ValueError(f"not a directory: {root_path}")
+def parse_project(root: str | Path | SourceTree) -> Project:
+    tree = SourceTree.of(root).require()
 
-    project = Project(source_language="odin", root_path=str(root_path))
+    project = Project(source_language="odin", root_path=str(tree.root))
     package_index: dict[str, Package] = {}
     # (package_qn, struct name) -> Class, for receiver resolution in phase 2.
     class_index: dict[tuple[str, str], Class] = {}
     pending: list[_PendingProc] = []
 
-    for odin_file in sorted(root_path.rglob("*.odin")):
-        if _should_skip(odin_file):
+    for src in tree.files(".odin"):
+        if _should_skip(src.path):
             continue
-        _parse_file(odin_file, root_path, project, package_index, class_index, pending)
+        _parse_file(src, project, package_index, class_index, pending)
 
     _attach_procedures(pending, project, package_index, class_index)
     return project
@@ -99,18 +98,16 @@ class _PendingProc:
 
 
 def _parse_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
     project: Project,
     package_index: dict[str, Package],
     class_index: dict[tuple[str, str], Class],
     pending: list[_PendingProc],
 ) -> None:
-    source = file.read_bytes()
+    source = src.path.read_bytes()
     tree = _PARSER.parse(source)
-    rel = file.relative_to(root)
-    file_str = rel.as_posix()
-    package_qn = _package_name(tree.root_node, source, rel)
+    file_str = src.rel.as_posix()
+    package_qn = _package_name(tree.root_node, source, src.module)
     _ensure_package(project, package_qn, package_index)
 
     for child in tree.root_node.named_children:
@@ -122,7 +119,7 @@ def _parse_file(
             pkg.classes.append(cls)
             class_index[(package_qn, cls.name)] = cls
         elif child.type == "procedure_declaration":
-            pending.append(_PendingProc(child, source, package_qn, file_str, rel.stem))
+            pending.append(_PendingProc(child, source, package_qn, file_str, src.path.stem))
 
 
 def _package_name(root: Node, source: bytes, rel: Path) -> str:

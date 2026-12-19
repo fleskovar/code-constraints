@@ -22,6 +22,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from code_constraints.core.sources import Source, SourceTree
+
 router = APIRouter()
 
 _SUFFIXES = {"python": (".py",), "csharp": (".cs",), "typescript": (".ts", ".tsx")}
@@ -31,12 +33,12 @@ _lock = threading.Lock()
 _models: dict[str, tuple[tuple[Any, ...], Any]] = {}
 
 
-def _project(project_id: str) -> tuple[Path, str, Path | None]:
+def _project(project_id: str) -> tuple[Source, str, Path | None]:
     """(source, language, config folder) of a project, as `cdec check` reads them."""
-    from code_constraints.web.app import _find_rules_yaml, _registry, _scope_dir
+    from code_constraints.web.app import _registry, _rules_yaml, _scope_dir
 
     info = _registry.project(project_id)
-    rules = _find_rules_yaml(Path(info.path))
+    rules = _rules_yaml(info)
     cfg = rules.parent if rules is not None else None
     language = info.lang
     if cfg is not None:
@@ -50,11 +52,11 @@ def _project(project_id: str) -> tuple[Path, str, Path | None]:
     return _scope_dir(info, "check"), language, cfg
 
 
-def _stamp(source: Path, language: str) -> tuple[Any, ...]:
+def _stamp(source: Source, language: str) -> tuple[Any, ...]:
     """A cheap fingerprint of the source tree: file count and newest mtime."""
     suffixes = _SUFFIXES.get(language, ())
     n, newest = 0, 0.0
-    stack = [source]
+    stack = list(SourceTree.of(source).folders)
     while stack:
         here = stack.pop()
         try:
@@ -89,7 +91,7 @@ def _config_stamp(cfg: Path | None) -> tuple[Any, ...]:
     return tuple(out)
 
 
-def _model(project_id: str) -> tuple[Any, Path, str, Path | None]:
+def _model(project_id: str) -> tuple[Any, Source, str, Path | None]:
     from code_constraints.effects import (
         EFFECT_LANGUAGES,
         UnsupportedEffectsLanguage,
@@ -217,10 +219,10 @@ def architecture_view(project_id: str, traces: bool = False, focus: str = "") ->
         load_baseline,
     )
     from code_constraints.effects.architecture.render import render_svg
-    from code_constraints.web.app import _find_rules_yaml, _registry
+    from code_constraints.web.app import _registry, _rules_yaml
 
     info = _registry.project(project_id)
-    rules = _find_rules_yaml(Path(info.path))
+    rules = _rules_yaml(info)
     cfg = rules.parent if rules is not None else None
     spans = None
     tdir = _traces_dir(cfg) if traces else None
@@ -360,15 +362,15 @@ def _container_of(doc: dict[str, Any], cfg: Path | None, project: Path, file: st
 # ------------------------------------------------------------------ versions and views
 
 
-def _context(project_id: str) -> tuple[Any, Path, str, Path | None, Path, Path]:
+def _context(project_id: str) -> tuple[Any, Source, str, Path | None, Path, Path]:
     """The behaviour model, the source, the language, the rules folder, the
     project folder and the folder of the shared views."""
-    from code_constraints.web.app import _find_cdec_dir, _registry
+    from code_constraints.web.app import _cdec_dir, _registry
 
     info = _registry.project(project_id)
     model, source, language, cfg = _model(project_id)
     project = Path(info.path)
-    return model, source, language, cfg, project, _find_cdec_dir(project)
+    return model, source, language, cfg, project, _cdec_dir(info)
 
 
 def _now_doc(kind: str, target: str, model: Any, cfg: Path | None, project: Path) -> dict[str, Any] | None:
@@ -410,10 +412,10 @@ def behaviour_versions(project_id: str) -> dict[str, Any]:
     diagrams, the views that hold some, and recent commits."""
     from code_constraints import snapshots
     from code_constraints.diagrams import all_views, snapshot_path, summarize_view
-    from code_constraints.web.app import _find_cdec_dir, _registry
+    from code_constraints.web.app import _cdec_dir, _registry
 
     info = _registry.project(project_id)
-    cfg = _find_cdec_dir(Path(info.path))
+    cfg = _cdec_dir(info)
     snaps = [{"id": s.id, "name": s.name, "created": s.created, "commit": s.commit,
               "diagrams": snapshot_path(cfg, s.id).is_file()}
              for s in snapshots.listing(cfg)]
@@ -433,9 +435,9 @@ def behaviour_versions(project_id: str) -> dict[str, Any]:
 def view_diagrams(project_id: str, filename: str) -> dict[str, Any]:
     """A shared view's behaviour diagrams, without the recorded documents."""
     from code_constraints.diagrams import DiagramError, load_view, summarize_view
-    from code_constraints.web.app import _find_cdec_dir, _registry
+    from code_constraints.web.app import _cdec_dir, _registry
 
-    cfg = _find_cdec_dir(Path(_registry.project(project_id).path))
+    cfg = _cdec_dir(_registry.project(project_id))
     try:
         return summarize_view(filename, load_view(cfg, filename))
     except DiagramError as exc:
@@ -475,10 +477,10 @@ def view_add_diagram(project_id: str, filename: str, body: DiagramRef, request: 
 def view_remove_diagram(project_id: str, filename: str, kind: str, request: Request,
                         target: str = "") -> dict[str, Any]:
     from code_constraints.diagrams import DiagramError, remove_from_view, summarize_view
-    from code_constraints.web.app import _find_cdec_dir, _registry, _require_local
+    from code_constraints.web.app import _cdec_dir, _registry, _require_local
 
     _require_local(request)
-    cfg = _find_cdec_dir(Path(_registry.project(project_id).path))
+    cfg = _cdec_dir(_registry.project(project_id))
     try:
         return summarize_view(filename, remove_from_view(cfg, filename, kind, target))
     except DiagramError as exc:

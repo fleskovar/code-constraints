@@ -18,7 +18,7 @@ parse_svelte_project :: proc(root: string) -> (^core.Project, string) {
 		data, ok := core.read_bytes(f.abs)
 		if !ok do continue
 		p := core.parse_with(ts_ts.tree_sitter_typescript(), string(data))
-		pkg := core.package_from_rel(f.rel)
+		pkg := core.package_from_rel(f.mod)
 		core.ensure_package(project, pkg, &index)
 		ctx := Ctx{project, &index, p.source, f.rel}
 		for child in core.named_children(p.root) do visit_top_level(child, pkg, &ctx)
@@ -139,7 +139,7 @@ component_name :: proc(abs: string) -> string {
 
 @(private = "file")
 parse_svelte_file :: proc(f: core.Source_File, root: string, project: ^core.Project, index: ^map[string]^core.Package) {
-	pkg_qn := core.package_from_rel(f.rel)
+	pkg_qn := core.package_from_rel(f.mod)
 	pkg := core.ensure_package(project, pkg_qn, index)
 	text_, ok := core.read_text(f.abs)
 	if !ok do return
@@ -208,12 +208,10 @@ resolve_component_qn :: proc(module: string, importer: core.Source_File, root: s
 		return core.join_path(dir, strings.concatenate({name, suffix}))
 	}
 	candidates := []string{target, with_suffix(target, ".svelte"), with_suffix(target, ".ts"), with_suffix(target, ".tsx"), core.join_path(target, strings.concatenate({short, ".svelte"})), core.join_path(target, "index.svelte"), core.join_path(target, "index.ts")}
-	root_slash := strings.concatenate({strings.trim_suffix(core.to_slash(root), "/"), "/"})
 	for c in candidates {
 		if !core.is_file(c) do continue
-		cs := core.to_slash(c)
-		if !strings.has_prefix(strings.to_lower(cs), strings.to_lower(root_slash)) do continue
-		rel := cs[len(root_slash):]
+		rel, inside := core.module_of(root, c)
+		if !inside do continue
 		pkg := core.package_from_rel(rel)
 		if strings.has_suffix(rel, ".svelte") do return core.qualify(pkg, component_name(c))
 		return core.qualify(pkg, short)

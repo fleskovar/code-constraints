@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+from code_constraints.core.codebases import project_root
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Violation
 
@@ -42,7 +43,7 @@ class ReferenceArchitecture(Rule):
     def reference_path(self, ctx: RuleContext) -> Path:
         configured = self.options.get("reference")
         if configured:
-            base = ctx.config_dir.parent if ctx.config_dir else Path(".")
+            base = project_root(ctx.config_dir) if ctx.config_dir else Path(".")
             path = Path(str(configured))
             return path if path.is_absolute() else (base / path)
         if ctx.reference_path is not None:

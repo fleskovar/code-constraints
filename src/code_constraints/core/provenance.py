@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from code_constraints.core.model import ModelInfo, Project
+from code_constraints.core.sources import Source, SourceTree
 
 SNAPSHOT = "snapshot"
 DESIGN = "design"
@@ -100,7 +101,7 @@ def as_design(
 
 def declare_goal(
     info: ModelInfo | None,
-    source: Path | None,
+    source: Source | None,
     title: str = "",
     rationale: str = "",
 ) -> ModelInfo:
@@ -110,7 +111,7 @@ def declare_goal(
     today: `source`, read from git without a parse.
     """
     needs_base = info is None or (info.kind == DESIGN and info.based_on is None)
-    base = snapshot_info(source) if needs_base and source is not None else None
+    base = snapshot_info(SourceTree.of(source).root) if needs_base and source is not None else None
     return as_design(info, base=base, title=title, rationale=rationale)
 
 

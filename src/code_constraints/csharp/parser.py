@@ -25,6 +25,7 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.core.tags import find_tags
 from code_constraints.csharp.activity import build_activity_from_tag
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
@@ -34,18 +35,16 @@ _LANG = Language(tree_sitter_c_sharp.language())
 _PARSER = Parser(_LANG)
 
 
-def parse_project(root: str | Path) -> Project:
-    root_path = Path(root).resolve()
-    if not root_path.is_dir():
-        raise ValueError(f"not a directory: {root_path}")
+def parse_project(root: str | Path | SourceTree) -> Project:
+    tree = SourceTree.of(root).require()
 
-    project = Project(source_language="csharp", root_path=str(root_path))
+    project = Project(source_language="csharp", root_path=str(tree.root))
     package_index: dict[str, Package] = {}
 
-    for cs_file in sorted(root_path.rglob("*.cs")):
-        if _should_skip(cs_file):
+    for src in tree.files(".cs"):
+        if _should_skip(src.path):
             continue
-        _parse_file(cs_file, root_path, project, package_index)
+        _parse_file(src, project, package_index)
 
     return project
 
@@ -58,14 +57,13 @@ def _should_skip(p: Path) -> bool:
 
 
 def _parse_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
     project: Project,
     package_index: dict[str, Package],
 ) -> None:
-    source_bytes = file.read_bytes()
+    source_bytes = src.path.read_bytes()
     tree = _PARSER.parse(source_bytes)
-    file_str = str(file.relative_to(root).as_posix())
+    file_str = src.rel.as_posix()
     source_text = source_bytes.decode("utf-8", errors="replace")
 
     # Find every namespace_declaration (including file-scoped) and class-like

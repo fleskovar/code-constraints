@@ -19,6 +19,8 @@ The reference files of this skill:
 - `./shape.md` — how to control the shape of the codebase: the layers, the matrix, the
   couplings, and a rule set to start with.
 - `./patterns.md` — the cookbook: one recipe for each common pattern.
+- `./codebases.md` — several codebases in one project, several source folders in one codebase,
+  and which command needs `--codebase`.
 - `./behaviour-rules.md` — the rules and tags that check what the code *does*: effects,
   hazards, writers, contexts, locks on a behaviour, and the solution architecture.
 
@@ -34,9 +36,14 @@ Do these steps one time, if the project has no `.cdec/` folder.
 
 1. Install the tool: `pip install code-constraints`.
 2. Create the configuration: `cdec init --lang <language> --source <source folder>`.
-   This writes `.cdec/rules.yaml` with an empty rule list, and `.cdec/reference.xmi`.
+   This writes `.cdec/main/rules.yaml` with an empty rule list, `.cdec/main/reference.xmi`, and
+   the list of codebases `.cdec/project.yaml`. `main` is the name of the codebase. Use
+   `--name` to set a different one. If the code is in several folders, repeat `--source`.
+   For a second language or a second service, run
+   `cdec codebase add <name> --lang <language> --source <source folder>`. Read
+   `./codebases.md` before you choose.
 3. For a language with tags, copy the shim: `cdec update-assets --no-agents`. The command
-   reads the language from `.cdec/rules.yaml`. Use `--lang` to set a different one.
+   reads the languages of the codebases. Use `--lang` to set a different one.
    Put the shim file where the code can import it.
 4. Commit the `.cdec/` folder and the shim.
 

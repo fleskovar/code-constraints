@@ -21,14 +21,16 @@ exists, so a project scaffolded by an older `cdec init` keeps working, but
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from code_constraints.core.codebases import governing, project_root
 from code_constraints.core.model import SUPPORTED_LANGUAGES
 from code_constraints.core.rulesdoc import RULES_FILENAME, RulesFileError, load_document
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.lint.rules import get_rule_class, known_rule_types
 from code_constraints.lint.rules.base import Rule, Severity
 
@@ -81,15 +83,19 @@ class ProjectConfig:
     """The `what and where` half of `.cdec/rules.yaml`."""
 
     language: str
-    source: Path
+    source: SourceTree
     config_dir: Path = Path(".cdec")
     reference: Path | None = None
     json_out: Path | None = None
     log_out: Path | None = None
-    scopes: dict[str, Path] = field(default_factory=dict)
+    scopes: dict[str, SourceTree] = field(default_factory=dict)
 
-    def source_for(self, step: str) -> Path:
-        """The folder that one step of the process reads."""
+    def source_for(self, step: str, override: Source | None = None) -> SourceTree:
+        """The folders that one step of the process reads. `override` is the
+        source that the user named for one run."""
+        if override is not None:
+            config_dir = self.config_dir if self.config_dir.is_dir() else None
+            return replace(SourceTree.of(override), config_dir=config_dir)
         return self.scopes.get(step, self.source)
 
     @property
@@ -111,11 +117,12 @@ class LoadedRules:
 
 def find_config_dir(root: Path) -> Path:
     """The `.cdec/` folder of `root`: there, or in a folder above it, up to the
-    root of the git repository. With none, the place where one goes."""
+    root of the git repository. With several codebases, the folder of the one
+    that lists `root`. With no `.cdec/`, the place where one goes."""
     start = root.resolve()
     for current in (start, *start.parents):
         if (current / ".cdec").is_dir():
-            return current / ".cdec"
+            return governing(current / ".cdec", start)
         if (current / ".git").exists():
             break
     return start / ".cdec"
@@ -248,7 +255,7 @@ def load_project_config(config_dir: Path) -> ProjectConfig:
 
     scopes = merged.get("scopes") or {}
     if not isinstance(scopes, dict):
-        raise ConfigError(f"{where}: 'scopes' must be a mapping of step to folder")
+        raise ConfigError(f"{where}: 'scopes' must be a mapping of step to folders")
     unknown = sorted(str(step) for step in scopes if step not in SCOPE_STEPS)
     if unknown:
         raise ConfigError(
@@ -256,14 +263,27 @@ def load_project_config(config_dir: Path) -> ProjectConfig:
             f"The steps are: {', '.join(SCOPE_STEPS)}"
         )
 
+    def tree(value: Any, name: str) -> SourceTree:
+        folders = [value] if isinstance(value, str) else value
+        if not isinstance(folders, list) or not folders or not all(
+            isinstance(f, str) and f.strip() for f in folders
+        ):
+            raise ConfigError(f"{where}: '{name}' must be a folder or a list of folders")
+        try:
+            return SourceTree.at(
+                (_resolve(f, project_root(config_dir)) for f in folders), project_root(config_dir), config_dir
+            )
+        except ValueError as exc:
+            raise ConfigError(f"{where}: '{name}': {exc}") from exc
+
     return ProjectConfig(
         language=language,
-        source=_resolve(source, config_dir.parent),
+        source=tree(source, "source"),
         config_dir=config_dir,
-        reference=_resolve(reference_value, config_dir.parent) if reference_value else None,
-        json_out=_resolve(output.get("json"), config_dir.parent) if output.get("json") else None,
-        log_out=_resolve(output.get("log"), config_dir.parent) if output.get("log") else None,
-        scopes={step: _resolve(str(folder), config_dir.parent) for step, folder in scopes.items()},
+        reference=_resolve(reference_value, project_root(config_dir)) if reference_value else None,
+        json_out=_resolve(output.get("json"), project_root(config_dir)) if output.get("json") else None,
+        log_out=_resolve(output.get("log"), project_root(config_dir)) if output.get("log") else None,
+        scopes={step: tree(value, f"scopes: {step}") for step, value in scopes.items()},
     )
 
 

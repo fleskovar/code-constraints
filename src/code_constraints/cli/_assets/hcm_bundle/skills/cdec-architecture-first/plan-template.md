@@ -6,6 +6,8 @@
 
 **Goal of the change:** <one or two sentences>
 
+**Codebase:** <the name from `cdec codebase list`, or "the only one">
+
 **State of the gate before the change:** `cdec check` → <pass | the list of issue keys>
 
 **Classes that the change touches:**

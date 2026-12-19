@@ -29,6 +29,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from code_constraints.core.sources import Source, SourceTree
+
 EDITOR_ENV = "CDEC_EDITOR"
 
 
@@ -48,14 +50,15 @@ def is_loopback(host: str | None) -> bool:
         return False
 
 
-def resolve_source_file(root: Path, file: str) -> Path:
-    """The absolute path of `file` (relative to the project root, as the model
-    records it). Refuses a path outside the root and a path that is not a file."""
-    base = root.resolve()
+def resolve_source_file(source: Source, file: str) -> Path:
+    """The absolute path of `file` (relative to the root of the source, as the
+    model records it). Refuses a path outside the source folders and a path that is not a file."""
+    tree = SourceTree.of(source)
+    base = tree.root
     if not base.is_dir():
         raise DesktopError("this diagram has no source folder on this machine")
     path = (base / file).resolve()
-    if not path.is_relative_to(base):
+    if tree.module_of(path) is None:
         raise DesktopError(f"the file is outside the project: {file}")
     if not path.is_file():
         raise DesktopError(f"the file does not exist: {path}")

@@ -29,6 +29,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from code_constraints.core.codebases import project_root
+
 SETTINGS = Path(".claude") / "settings.local.json"
 MODULE = "code_constraints.agent_hook"
 STATE = Path(".cdec_cache") / "agent-hook.json"
@@ -109,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=Path(".cdec"))
     args = parser.parse_args(argv)
     config_dir = args.config.resolve()
+    root = project_root(config_dir)
     try:
         payload = json.loads(sys.stdin.read() or "{}")
     except ValueError:
@@ -119,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     run = subprocess.run(
         [sys.executable, "-m", "code_constraints.cli", "check", "--config", str(config_dir)],
         check=False,
-        cwd=config_dir.parent,
+        cwd=root,
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         capture_output=True,
         text=True,
@@ -133,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         print(run.stderr or run.stdout, file=sys.stderr)
         return 1
     code, text = decide(
-        run.returncode == 1, run.stdout, payload, config_dir.parent / STATE
+        run.returncode == 1, run.stdout, payload, root / STATE
     )
     if text:
         print(text, file=sys.stderr)

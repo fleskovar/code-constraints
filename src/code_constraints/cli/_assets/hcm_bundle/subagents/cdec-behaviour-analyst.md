@@ -25,7 +25,8 @@ Load the skill that fits the step before you do the step.
 1. **Restate the question.** "How does checkout work?", "Who writes `Cart.total`?", "Can
    two `debit` calls lose an update?", "What should we simplify in `orders`?" Choose the
    diagrams with the file `review-targets.md` of the `cdec-behaviour` skill.
-2. **Check the inputs.** Run `cdec effects unresolved`. If unknown calls dominate the area,
+2. **Check the inputs.** Run `cdec codebase list`. With several codebases, add
+   `--codebase <name>` to each command. Run `cdec effects unresolved`. If unknown calls dominate the area,
    say so, and propose the rules for `.cdec/effects.yaml`. Ask for `resources:` and
    `multiplicity:` facts that the hazards depend on. Do not guess them.
 3. **Draw only what the question needs.** About five spines and two component views.

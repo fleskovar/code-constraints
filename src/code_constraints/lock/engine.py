@@ -26,8 +26,8 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 
+from code_constraints.core.sources import Source
 from code_constraints.lock.model import (
     LOCK_RULE,
     LockEntry,
@@ -76,7 +76,7 @@ class UpdateResult:
 
 
 def collect_targets(
-    root: str | Path, lang: str, options: LockOptions | None = None
+    root: str | Source, lang: str, options: LockOptions | None = None
 ) -> list[LockTarget]:
     """Fingerprint every lockable element under `root`."""
     opts = options or LockOptions()
@@ -116,7 +116,7 @@ def is_locked_target(target: LockTarget, patterns: Sequence[str]) -> bool:
 
 
 def check_locks(
-    root: str | Path,
+    root: str | Source,
     lang: str,
     entries: dict[str, LockEntry],
     options: LockOptions | None = None,
@@ -258,7 +258,7 @@ def check_locks(
 
 
 def update_locks(
-    root: str | Path,
+    root: str | Source,
     lang: str,
     entries: dict[str, LockEntry],
     options: LockOptions | None = None,

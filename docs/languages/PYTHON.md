@@ -210,6 +210,12 @@ Supported: `<uml-class />`,
 parse (comments aren't in the Python AST) and is intentionally forgiving — a malformed tag is
 skipped, never fatal.
 
+In a sequence diagram, a `while`, `for` or `async for` is a `loop` frame with the header of the
+loop as its label. The calls in the condition of a `while` are in the frame, because they run on
+each pass. The iterable of a `for` is before the frame, because it runs one time. An `if` is an
+`alt` or an `opt` frame. The bodies of `with`, `try` and `match` have no frame, but a loop in one
+of them keeps its frame.
+
 ---
 
 ## 8. Gotchas

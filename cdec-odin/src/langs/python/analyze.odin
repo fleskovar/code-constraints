@@ -126,7 +126,7 @@ Fp_Ctx :: struct {
 collect_lockables :: proc(root: string, include_docstrings: bool) -> [dynamic]core.Lock_Target {
 	out: [dynamic]core.Lock_Target
 	for &f in read_files(core.absolute_path(root)) {
-		parts := core.rel_dir_parts(f.rel)
+		parts := core.rel_dir_parts(f.mod)
 		pkg := strings.join(parts, ".")
 		stem := core.path_stem(f.rel)
 		module := pkg if stem == "__init__" else (fmt.aprintf("%s.%s", pkg, stem) if pkg != "" else stem)

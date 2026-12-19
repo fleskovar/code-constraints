@@ -24,6 +24,10 @@ You are a senior software architect specialising in clean architecture, domain-d
 
 ## code-constraints Toolchain
 
+> **Paths.** A project can have several codebases, listed in `.cdec/project.yaml`. The files of a
+> codebase are in `.cdec/<name>/`. Read `.cdec/rules.yaml` here as `.cdec/<name>/rules.yaml`, and
+> the same for each other file. Add `--codebase <name>` to a `cdec` command that asks for it.
+
 You operate within the **code-constraints** project. Key facts:
 
 - **Pipeline**: `source code → language parser → model file (XMI 2.1 or editor JSON) → SvelteFlow JSON → interactive diagram`

@@ -47,6 +47,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.effects.spine import KINDS, shape
 
 VIEWS_DIRNAME = "views"
@@ -135,7 +136,7 @@ def _repo(path: Path) -> Any:
         raise DiagramError(f"{path} is not in a git repository") from exc
 
 
-def _at_revision(ref: str, source: Path, language: str, cfg: Path | None) -> tuple[Any, Path, Path | None]:
+def _at_revision(ref: str, source: Source, language: str, cfg: Path | None) -> tuple[Any, Path, Path | None]:
     """The behaviour model of `source` at `ref`, the tree's root and the
     config folder at that revision (None when it had none)."""
     from git import BadName
@@ -143,14 +144,14 @@ def _at_revision(ref: str, source: Path, language: str, cfg: Path | None) -> tup
     from code_constraints.effects import build_behaviour
     from code_constraints.lint.pipeline import checkout_revision
 
-    repo = _repo(source)
+    src = SourceTree.of(source)
+    repo = _repo(src.root)
     try:
         commit = repo.commit(ref)
     except (BadName, ValueError) as exc:
         raise DiagramError(f"unknown git revision {ref!r}") from exc
     top = Path(repo.working_tree_dir or ".").resolve()
-    rel = source.resolve().relative_to(top)
-    key = (str(top), commit.hexsha, rel.as_posix(), language)
+    key = (str(top), commit.hexsha, str(src), language)
     with _rev_lock:
         hit = _rev_cache.get(key)
     if hit is None:
@@ -158,9 +159,10 @@ def _at_revision(ref: str, source: Path, language: str, cfg: Path | None) -> tup
         tree = checkout_revision(repo, commit.hexsha, Path(tmp.name) / "tree")
         old_cfg = tree / cfg.resolve().relative_to(top) if cfg is not None else None
         old_cfg = old_cfg if old_cfg is not None and old_cfg.is_dir() else None
-        # The folder may not exist at that revision: nothing to draw there.
-        model = (build_behaviour(tree / rel, language, None, old_cfg, use_cache=False)
-                 if (tree / rel).is_dir() else None)
+        # The folders may not exist at that revision: nothing to draw there.
+        old_src = src.rebase(top, tree)
+        model = (build_behaviour(old_src, language, None, old_cfg, use_cache=False)
+                 if old_src.folders else None)
         hit = (tmp, model)
         with _rev_lock:
             _rev_cache[key] = hit
@@ -183,7 +185,7 @@ def _architecture_root(cfg: Path | None, project_root: Path | None) -> Path | No
 # ------------------------------------------------------------------ older versions
 
 
-def older(spec: str, kind: str, target: str, *, cfg: Path | None, source: Path,
+def older(spec: str, kind: str, target: str, *, cfg: Path | None, source: Source,
           language: str, project_root: Path | None = None) -> tuple[dict[str, Any] | None, str]:
     """The document of a diagram at an older version, and a label for it.
     The document is None when the diagram did not exist there."""
@@ -194,9 +196,10 @@ def older(spec: str, kind: str, target: str, *, cfg: Path | None, source: Path,
         if kind == "architecture":
             from code_constraints.effects.architecture import derive_architecture
 
-            repo = _repo(source)
+            code = SourceTree.of(source).root
+            repo = _repo(code)
             top = Path(repo.working_tree_dir or ".").resolve()
-            now_root = _architecture_root(cfg, project_root) or source
+            now_root = _architecture_root(cfg, project_root) or code
             root = tree / now_root.resolve().relative_to(top)
             arch, _ = derive_architecture(cfg, root=root)
             return arch.to_json(), f"git {ref}"
@@ -238,7 +241,7 @@ def older(spec: str, kind: str, target: str, *, cfg: Path | None, source: Path,
 
 
 def compare(spec: str, kind: str, target: str, *, now: dict[str, Any] | None, cfg: Path | None,
-            source: Path, language: str, project_root: Path | None = None) -> dict[str, Any]:
+            source: Source, language: str, project_root: Path | None = None) -> dict[str, Any]:
     """The older document, its label, and what changed from it to `now`."""
     from code_constraints.effects.spine import diff
 
@@ -405,10 +408,11 @@ def record_for_snapshot(cfg: Path, project: Any) -> dict[str, dict[str, Any]] | 
     root = Path(project.root_path) if project.root_path else None
     if language not in EFFECT_LANGUAGES or root is None or not root.is_dir():
         return None
+    tree = _parsed_tree(cfg, root)
     in_views = watched(cfg, None)
-    if not in_views and not _has_spine_tags(project) and not _ts_free_tags(root, language):
+    if not in_views and not _has_spine_tags(project) and not _ts_free_tags(tree, language):
         return None
-    model = build_behaviour(root, language, None, cfg)
+    model = build_behaviour(tree, language, None, cfg)
     out: dict[str, dict[str, Any]] = {}
     for kind, target in watched(cfg, model):
         doc = None
@@ -419,7 +423,19 @@ def record_for_snapshot(cfg: Path, project: Any) -> dict[str, dict[str, Any]] | 
     return out or None
 
 
-def _ts_free_tags(root: Path, language: str) -> bool:
+def _parsed_tree(cfg: Path, root: Path) -> SourceTree:
+    """The folders behind a model that was parsed with the root `root`: the
+    ones of rules.yaml when the roots agree, else that one folder."""
+    from code_constraints.lint.config import ConfigError, load_project_config
+
+    with contextlib.suppress(ConfigError):
+        configured = load_project_config(cfg).source_for("snapshots")
+        if configured.root == root.resolve():
+            return configured
+    return SourceTree.of(root)
+
+
+def _ts_free_tags(root: SourceTree, language: str) -> bool:
     if language != "typescript":
         return False
     from code_constraints.enforce.engine import _free_function_tags

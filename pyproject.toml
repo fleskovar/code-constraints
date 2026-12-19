@@ -32,12 +32,16 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "gitpython>=3.1",
     "tree-sitter>=0.23",
-    "tree-sitter-python>=0.23",
-    "tree-sitter-c-sharp>=0.23",
-    "tree-sitter-typescript>=0.23",
-    "tree-sitter-odin>=1.2",
-    "tree-sitter-lua>=0.4",
-    "tree-sitter-julia>=0.23",
+    # The grammars stay on the release line of `cdec-odin/build_tree_sitter.bat`.
+    # Another line gives other syntax trees: tree-sitter-c-sharp 0.25 nests the
+    # classes in a file-scoped namespace, and the C# parser then finds none. The
+    # lock digests hash the trees too. Change both files together.
+    "tree-sitter-python~=0.23.6",
+    "tree-sitter-c-sharp~=0.23.5",
+    "tree-sitter-typescript~=0.23.2",
+    "tree-sitter-odin~=1.3.0",
+    "tree-sitter-lua~=0.5.0",
+    "tree-sitter-julia~=0.23.1",
     # Required for the /api/xmi/diff multipart upload endpoint.
     "python-multipart>=0.0.20",
     # Rule definitions and baseline files for `cdec check`.

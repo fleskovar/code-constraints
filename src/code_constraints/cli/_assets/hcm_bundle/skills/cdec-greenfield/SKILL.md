@@ -25,7 +25,10 @@ The other skills of this bundle:
 ## Step 1 — Set up the tool
 
 1. `pip install code-constraints`.
-2. `cdec init --lang <language> --source <source folder>`.
+2. `cdec init --lang <language> --source <source folder>`. Repeat `--source` for several
+   folders. For each further codebase (another language or another service), run
+   `cdec codebase add <name> --lang <language> --source <source folder>`. The file
+   `codebases.md` of the `cdec-guardrails` skill tells when to make one or several.
 3. For a language with tags, `cdec update-assets --no-agents`. Put the shim where the code
    can import it.
 4. Commit `.cdec/` and the shim.

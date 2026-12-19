@@ -1,6 +1,6 @@
 """Dump what the Python cdec computes for one source tree, for the differential test.
 
-Usage: python oracle.py SOURCE LANG OUT_DIR
+Usage: python oracle.py SOURCE LANG OUT_DIR [FOLDER ...]
 
 Writes OUT_DIR/model.xmi (the parse, without provenance), OUT_DIR/locks.json
 (every lockable element with its digest), OUT_DIR/findings.json (the
@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from code_constraints.abstraction import find_candidates
+from code_constraints.core.sources import SourceTree
 from code_constraints.core.xmi_writer import write_project
 from code_constraints.enforce import enforce
 from code_constraints.lint.pipeline import parse_source
@@ -22,7 +23,9 @@ from code_constraints.lock import LockOptions, UnsupportedLockLanguage, collect_
 
 
 def main() -> int:
-    source, lang, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+    source, lang, out = SourceTree.of(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+    if sys.argv[4:]:
+        source = SourceTree.at(map(Path, sys.argv[4:]), source.root)
     out.mkdir(parents=True, exist_ok=True)
     project = parse_source(source, lang)
     project.root_path = ""

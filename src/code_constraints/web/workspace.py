@@ -85,11 +85,15 @@ def list_recent(cache_root: Path) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda e: e.get("last_used", 0), reverse=True)
 
 
-def touch_recent(cache_root: Path, project_id: str, path: str, lang: str) -> None:
+def touch_recent(
+    cache_root: Path, project_id: str, path: str, lang: str, codebase: str = ""
+) -> None:
     """Move a path to the top of the recent list. Adds it when it is new."""
     ensure_cache(cache_root)
     kept = [e for e in list_recent(cache_root) if e["id"] != project_id]
-    entry = {"id": project_id, "path": path, "lang": lang, "last_used": _now()}
+    entry: dict[str, Any] = {"id": project_id, "path": path, "lang": lang, "last_used": _now()}
+    if codebase:
+        entry["codebase"] = codebase
     _write_json(cache_root / RECENT_FILENAME, [entry, *kept][:MAX_RECENT])
 
 

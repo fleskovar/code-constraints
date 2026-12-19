@@ -30,6 +30,7 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.typescript.rules_extract import imports_for, member_rules
 
 _LANG_TS = Language(tree_sitter_typescript.language_typescript())
@@ -45,29 +46,23 @@ _SKIP_DIR_NAMES = {
 _TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
 
 
-def parse_project(root: str | Path) -> Project:
-    root_path = Path(root).resolve()
-    if not root_path.is_dir():
-        raise ValueError(f"not a directory: {root_path}")
+def parse_project(root: str | Path | SourceTree) -> Project:
+    tree = SourceTree.of(root).require()
 
-    project = Project(source_language="typescript", root_path=str(root_path))
+    project = Project(source_language="typescript", root_path=str(tree.root))
     package_index: dict[str, Package] = {}
 
-    for ts_file in sorted(_iter_ts_files(root_path)):
-        _parse_file(ts_file, root_path, project, package_index)
+    for ts_file in _iter_ts_files(tree):
+        _parse_file(ts_file, project, package_index)
 
     return project
 
 
-def _iter_ts_files(root_path: Path) -> Iterator[Path]:
-    for suf in _TS_SUFFIXES:
-        for f in root_path.rglob(f"*{suf}"):
-            if _should_skip(f):
-                continue
-            # Skip declaration files: they restate types defined elsewhere and
-            # would double-count classes when parsed alongside their .ts pair.
-            if f.name.endswith(".d.ts"):
-                continue
+def _iter_ts_files(tree: SourceTree) -> Iterator[SourceFile]:
+    for f in tree.files(*_TS_SUFFIXES):
+        # Skip declaration files: they restate types defined elsewhere and
+        # would double-count classes when parsed alongside their .ts pair.
+        if not _should_skip(f.path) and not f.path.name.endswith(".d.ts"):
             yield f
 
 
@@ -76,17 +71,15 @@ def _should_skip(p: Path) -> bool:
 
 
 def _parse_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
     project: Project,
     package_index: dict[str, Package],
 ) -> None:
-    source_bytes = file.read_bytes()
-    parser = _PARSER_TSX if file.suffix == ".tsx" else _PARSER_TS
+    source_bytes = src.path.read_bytes()
+    parser = _PARSER_TSX if src.path.suffix == ".tsx" else _PARSER_TS
     tree = parser.parse(source_bytes)
-    rel = file.relative_to(root)
-    file_str = rel.as_posix()
-    package_qn = _qualified_package_name(rel)
+    file_str = src.rel.as_posix()
+    package_qn = _qualified_package_name(src.module)
     _ensure_package(project, package_qn, package_index)
 
     parse_module_body(

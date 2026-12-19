@@ -52,8 +52,9 @@ if_view :: proc(s: Stmt) -> If_View {
 
 is_if :: proc(s: Stmt) -> bool {return s.elif || type_of(s.node) == "if_statement"}
 
-// The statements of the innermost function that holds the tag region, or
-// the module statements inside it.
+// The statements that a tagged region covers (`python/regions.py`): from the
+// innermost function that holds the region, or a block inside its body (a
+// region in a `while` body), or the module statements in the range.
 @(private = "file")
 statements_in_range :: proc(root: Node, start, end: int) -> [dynamic]Stmt {
 	best: [dynamic]Stmt
@@ -64,31 +65,54 @@ statements_in_range :: proc(root: Node, start, end: int) -> [dynamic]Stmt {
 		// In the walk a decorated function is its `decorated_definition`.
 		if type_of(fn) == "decorated_definition" do fn = core.field(fn, "definition")
 		if core.node_is_null(fn) || type_of(fn) != "function_definition" do continue
-		body := stmts_of_block(core.field(fn, "body"))
+		block := core.field(fn, "body")
+		body := stmts_of_block(block)
 		if len(body) == 0 do continue
 		f_start := core.start_line(fn)
-		body_end := 0
-		for s in body do body_end = max(body_end, end_line(s.node))
-		if !(f_start < start && body_end >= start) do continue
-		stmts: [dynamic]Stmt
-		for s in body {
-			l := core.start_line(s.node)
-			if start < l && l < end do append(&stmts, s)
-		}
-		// `sort(key=f_start)` then the last one: the latest start wins, and
-		// on a tie the one found last.
-		if len(stmts) > 0 && f_start >= best_start {
+		if !(f_start < start && end_line(body[len(body) - 1].node) >= start) do continue
+		// The latest start is the innermost function. On a tie, the last found.
+		if f_start < best_start do continue
+		if stmts := in_block(block, start, end); len(stmts) > 0 {
 			best = stmts
 			best_start = f_start
 		}
 	}
 	if best_start >= 0 do return best
+	return direct_in_range(root, start, end)
+}
+
+@(private = "file")
+direct_in_range :: proc(block: Node, start, end: int) -> [dynamic]Stmt {
 	out: [dynamic]Stmt
-	for s in stmts_of_block(root) {
+	for s in stmts_of_block(block) {
 		l := core.start_line(s.node)
 		if start < l && l < end do append(&out, s)
 	}
 	return out
+}
+
+@(private = "file")
+in_block :: proc(block: Node, start, end: int) -> [dynamic]Stmt {
+	direct := direct_in_range(block, start, end)
+	if len(direct) > 0 do return direct
+	return nested(block, start, end)
+}
+
+@(private = "file")
+nested :: proc(node: Node, start, end: int) -> [dynamic]Stmt {
+	for c in core.named_children(node) {
+		switch type_of(c) {
+		case "function_definition", "class_definition", "decorated_definition":
+			continue
+		}
+		// A comment before the first statement is outside the block node, so a
+		// block can start after the tag. The block of a `match` holds cases.
+		is_block := type_of(c) == "block" && type_of(node) != "match_statement"
+		if !(core.start_line(c) < start || type_of(c) == "block") || end_line(c) < start do continue
+		found := in_block(c, start, end) if is_block else nested(c, start, end)
+		if len(found) > 0 do return found
+	}
+	return {}
 }
 
 @(private = "file")
@@ -300,6 +324,14 @@ emit_messages :: proc(stmts: []Stmt, guards: []string, st: ^Seq_State) {
 			continue
 		}
 		n := s.node
+		switch type_of(n) {
+		case "for_statement", "while_statement":
+			emit_loop(n, guards, st)
+			continue
+		case "with_statement", "try_statement", "match_statement":
+			emit_blocks(n, guards, st)
+			continue
+		}
 		inner := n
 		if type_of(n) == "expression_statement" && core.named_child_count(n) == 1 do inner = core.named_child(n, 0)
 		switch type_of(inner) {
@@ -335,6 +367,45 @@ with_guard :: proc(guards: []string, g: string) -> []string {
 	for x in guards do append(&out, x)
 	append(&out, g)
 	return out[:]
+}
+
+// A statement with blocks and no fragment of its own, in source order.
+@(private = "file")
+emit_blocks :: proc(n: Node, guards: []string, st: ^Seq_State) {
+	for c in core.named_children(n) {
+		switch type_of(c) {
+		case "block":
+			// The block of a `match` holds its cases and no statement.
+			if type_of(n) == "match_statement" {
+				emit_blocks(c, guards, st)
+			} else {
+				emit_messages(stmts_of_block(c)[:], guards, st)
+			}
+		case "except_clause", "except_group_clause", "else_clause", "finally_clause", "case_clause":
+			emit_blocks(c, guards, st)
+		case:
+			emit_calls_in(c, strings.join(guards, " and "), st, "")
+		}
+	}
+}
+
+@(private = "file")
+emit_loop :: proc(n: Node, guards: []string, st: ^Seq_State) {
+	guard := strings.join(guards, " and ")
+	label := ""
+	start := len(st.messages)
+	if type_of(n) == "while_statement" {
+		label = fmt.aprintf("while %s", unparse(core.field(n, "condition"), st.src))
+		emit_calls_in(core.field(n, "condition"), guard, st, "")
+	} else {
+		label = fmt.aprintf("for %s in %s", unparse(core.field(n, "left"), st.src), unparse(core.field(n, "right"), st.src))
+		emit_calls_in(core.field(n, "right"), guard, st, "")
+		start = len(st.messages)
+	}
+	emit_messages(stmts_of_block(core.field(n, "body"))[:], guards, st)
+	last := len(st.messages) - 1
+	if last >= start do append(&st.fragments, core.Fragment{kind = "loop", label = label, start_row = start, end_row = last})
+	if alt := core.field(n, "alternative"); !core.node_is_null(alt) do emit_messages(stmts_of_block(core.field(alt, "body"))[:], guards, st)
 }
 
 @(private = "file")

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.model import SUPPORTED_LANGUAGES, Project
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.lint.config import REFERENCE_FILENAME
 
 if TYPE_CHECKING:
@@ -31,10 +32,11 @@ class PipelineError(RuntimeError):
     """Raised when the source or the baseline can't be prepared."""
 
 
-def parse_source(path: Path, lang: str, config_dir: Path | None = None) -> Project:
+def parse_source(path: Source, lang: str, config_dir: Path | None = None) -> Project:
     """The model of the tree at `path`, with the traits that its `rules.yaml`
     declares added (`core.traits`), so every consumer sees them as tags.
-    `config_dir` names the `.cdec/` folder; by default it is found above `path`."""
+    `config_dir` names the `.cdec/` folder. By default the tree names it, or it is
+    found above `path`."""
     from code_constraints.core.traits import TraitsError, overlay_source
 
     project = _parse_code(path, lang)
@@ -44,7 +46,7 @@ def parse_source(path: Path, lang: str, config_dir: Path | None = None) -> Proje
         raise PipelineError(str(exc)) from exc
 
 
-def _parse_code(path: Path, lang: str) -> Project:
+def _parse_code(path: Source, lang: str) -> Project:
     from code_constraints import backend
 
     if backend.uses_odin(path):
@@ -73,7 +75,7 @@ def _parse_code(path: Path, lang: str) -> Project:
     return parse_project(path)
 
 
-def snapshot_reference(source: Path, lang: str, reference_path: Path) -> Project:
+def snapshot_reference(source: Source, lang: str, reference_path: Path) -> Project:
     """Write the model of the current source to the reference file.
 
     The reference is the baseline of every `scope: diff` rule, so a project
@@ -109,12 +111,14 @@ def resolve_baseline(
     explicit_base_ref: str | None = None,
     repo_path: Path = Path("."),
     default_reference: Path | None = None,
+    source: Source | None = None,
 ) -> tuple[Project, bool, Project | None]:
     """Returns (project_for_rules, has_diff, baseline_project).
 
     When no baseline is available, returns the head project unchanged with
     has_diff=False and a None baseline, so diff-scope rules get skipped rather
-    than silently passing.
+    than silently passing. `source` names the folders that the model was parsed
+    from, so a git revision is read from the same folders.
     """
     if explicit_base_ref:
         from git import Repo
@@ -122,7 +126,12 @@ def resolve_baseline(
         git_repo = Repo(str(Path(repo_path).resolve()))
         with tempfile.TemporaryDirectory(prefix="cdec-check-") as tmp:
             base_dir = checkout_revision(git_repo, explicit_base_ref, Path(tmp) / "base")
-            base_proj = parse_source(base_dir, lang)
+            top = Path(git_repo.working_tree_dir or repo_path)
+            try:
+                tree = SourceTree.of(source or top).rebase(top, base_dir)
+            except ValueError as exc:
+                raise PipelineError(f"the source is not in the repository {top}: {exc}") from exc
+            base_proj = parse_source(tree, lang)
             try:
                 annotated = diff_projects(base_proj, head_proj)
             except ValueError as exc:
@@ -153,7 +162,7 @@ def run_check(
     rules: Any,
     cfg: Any,
     *,
-    source: Path | None,
+    source: Source | None,
     language: str,
     reference: Path | None = None,
     base_ref: str | None = None,
@@ -181,6 +190,7 @@ def run_check(
         explicit_base_ref=base_ref,
         repo_path=repo,
         default_reference=cfg.reference,
+        source=source or cfg.source_for("check"),
     )
     return run_checks(
         annotated,

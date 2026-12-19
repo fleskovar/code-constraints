@@ -28,24 +28,23 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.core.tags import find_tags
 from code_constraints.python.activity import build_activity_from_tag
 from code_constraints.python.rules_extract import ImportMap, build_import_map, extract_rules
 from code_constraints.python.sequence import build_sequence_from_tag
 
 
-def parse_project(root: str | Path) -> Project:
-    root_path = Path(root).resolve()
-    if not root_path.is_dir():
-        raise ValueError(f"not a directory: {root_path}")
+def parse_project(root: str | Path | SourceTree) -> Project:
+    tree = SourceTree.of(root).require()
 
-    project = Project(source_language="python", root_path=str(root_path))
+    project = Project(source_language="python", root_path=str(tree.root))
     package_index: dict[str, Package] = {}
 
-    for py_file in sorted(root_path.rglob("*.py")):
-        if _should_skip(py_file):
+    for src in tree.files(".py"):
+        if _should_skip(src.path):
             continue
-        _parse_file(py_file, root_path, project, package_index)
+        _parse_file(src, project, package_index)
 
     return project
 
@@ -58,13 +57,12 @@ def _should_skip(p: Path) -> bool:
 
 
 def _parse_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
     project: Project,
     package_index: dict[str, Package],
 ) -> None:
-    rel = file.relative_to(root)
-    package_qn = _qualified_package_name(rel)
+    file = src.path
+    package_qn = _qualified_package_name(src.module)
     pkg = _ensure_package(project, package_qn, package_index)
 
     source = file.read_text(encoding="utf-8", errors="replace")
@@ -73,7 +71,7 @@ def _parse_file(
     except SyntaxError:
         return
 
-    file_str = str(rel.as_posix())
+    file_str = src.rel.as_posix()
     import_map = build_import_map(tree)
     origins = _import_origins(tree)
 

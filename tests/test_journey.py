@@ -179,21 +179,25 @@ def test_reference_set_records_a_goal(project: Path) -> None:
 
 # ---------- the web endpoints ----------
 
-def test_guide_sets_up_a_project(client: TestClient, tmp_path: Path) -> None:
+def test_guide_sets_up_a_project(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = tmp_path / "proj"
     _copy_fixture(root)
+    monkeypatch.chdir(root)
     pid = _register(client, root)
-    assert client.get(f"/api/projects/{pid}/journey").json()["configured"] is False
+    before = client.get(f"/api/projects/{pid}/journey").json()
+    assert before["configured"] is False and Path(before["root"]) == root
 
-    r = client.post(f"/api/projects/{pid}/journey/init", json={"journey": "brownfield"})
+    body = {"root": before["root"], "lang": "python", "sources": ["."], "journey": "brownfield"}
+    r = client.post("/api/codebases", json=body)
     assert r.status_code == 200, r.text
-    status = r.json()
+    assert r.json()["codebase"] == "main"
+    status = client.get(f"/api/projects/{r.json()['id']}/journey").json()
     assert status["configured"] and status["reference"] and status["journey"] == "brownfield"
     assert (status["rules"], status["history"], status["rules_editable"]) == (0, 1, True)
     # A second init must not overwrite the config.
-    assert client.post(
-        f"/api/projects/{pid}/journey/init", json={"journey": "brownfield"}
-    ).status_code == 409
+    assert client.post("/api/codebases", json=body).status_code == 409
 
 
 def test_a_rule_is_previewed_then_turned_on_without_new_failures(

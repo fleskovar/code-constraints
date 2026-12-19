@@ -10,7 +10,9 @@ report and one exit code. There is no second command to run.
 ## Run the gate
 
 ```bash
-cdec check                              # the full gate
+cdec check                              # the full gate, for each codebase of the project
+cdec check --codebase backend           # one codebase. With several, --log-out, --json-out
+                                        # and --rules-file need this option
 cdec check --format json                # the same report as JSON
 cdec check --log-out check.log          # also write the report to a file
 cdec check --base-ref origin/main       # diff rules compare with a git revision
@@ -32,6 +34,21 @@ Run the gate at these times:
 
 With the MCP tools, `cdec_check` runs the gate and `cdec_issues` gives the issues as a
 list. The keys are the same as the keys of the command line.
+
+## A project with several codebases
+
+`cdec check` prints one section for each codebase, for example `== backend ==`. An issue key
+belongs to the codebase of its section. Give that name to each command that you run for the
+issue:
+
+```bash
+cdec explain <key> --codebase backend
+cdec exceptions allow <key> --reason "<why>" --codebase backend
+```
+
+The Stop hook checks each codebase, also the ones that you did not change. If a command stops with
+"Name one with --codebase", it works on one codebase: add the option. The file `codebases.md`
+of the `cdec-guardrails` skill has the full list. The MCP tools take the name as `config_dir`.
 
 ## The Stop hook and a locked plan
 

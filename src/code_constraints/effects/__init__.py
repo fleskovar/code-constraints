@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.effects.effects_file import EffectsConfig, load_effects_config
 from code_constraints.effects.index import EffectIndex, build_index, canonical_lane
 from code_constraints.effects.model import (
@@ -53,7 +54,7 @@ class BehaviourModel:
     unresolved: list[Unresolved] = field(default_factory=list)
     index: EffectIndex = field(default_factory=EffectIndex)
     #: the source root the model was built from (the ESD re-walks focal bodies)
-    source: Path | None = None
+    source: SourceTree | None = None
     config_dir: Path | None = None
     _canon: dict[EffectKey, str] = field(default_factory=dict, repr=False)
 
@@ -144,7 +145,7 @@ def _kind_order(kind: str) -> int:
 
 
 def build_behaviour(
-    source: Path,
+    source: Source,
     language: str,
     project: Project | None = None,
     config_dir: Path | None = None,
@@ -156,7 +157,7 @@ def build_behaviour(
         raise UnsupportedEffectsLanguage(
             f"{language} has no effects walker yet; supported: {', '.join(EFFECT_LANGUAGES)}"
         )
-    source = Path(source).resolve()
+    source = SourceTree.of(source)
     if project is None:
         from code_constraints.lint.pipeline import parse_source
 
@@ -193,7 +194,7 @@ def build_behaviour(
 
 
 def _collect(
-    source: Path, language: str, project: Project, env: TypeEnv, library: EffectsConfig
+    source: SourceTree, language: str, project: Project, env: TypeEnv, library: EffectsConfig
 ) -> tuple[dict[str, FunctionFacts], list[Unresolved]]:
     if language == "python":
         from code_constraints.python.effects import collect_facts

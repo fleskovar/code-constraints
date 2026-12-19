@@ -15,6 +15,7 @@ To decide when a change needs this loop, use the `cdec-architecture-first` skill
 ```bash
 # 1. Get a model that you can edit. Use ONE of these.
 cdec parse <source> --lang <language> --out target.json   # start from the code
+cdec design target.json --from code                       # the same, for several source folders
 cdec convert .cdec/reference.xmi target.json              # start from the locked design
 
 # 2. Edit target.json until it shows the target architecture.
@@ -34,6 +35,10 @@ cdec check
 
 `<language>` is one of `python`, `csharp`, `typescript`, `svelte`, `odin`, `lua`, `julia`.
 `.json` and `.xmi` model files are interchangeable in each command.
+
+In a project with several codebases, a proposal belongs to one codebase. Add
+`--codebase <name>` to `cdec propose`, `cdec design` and `cdec reference set`. If a change
+touches two codebases, make one model and one proposal for each.
 
 If `cdec` is not on `PATH`, use `python -m code_constraints.cli <command>`.
 
@@ -61,7 +66,7 @@ reviewer that a proposal waits. No viewer has to run.
 | `--against reference` | The diff baseline is `.cdec/reference.xmi`. |
 | `--against none` | The viewer shows the proposal alone. Use it for a new project. |
 | `--no-browser` | Open no browser tab and start no viewer. |
-| `--source DIR`, `--lang L` | Set the source tree and the language. The default comes from `.cdec/rules.yaml`: `scopes.proposals`, then `source`. |
+| `--source DIR`, `--lang L` | Set the source tree and the language. The default comes from `.cdec/rules.yaml`: `scopes.proposals`, then `source`. `--source` takes one folder, so do not use it when `source:` is a list. |
 | `--port N` | Use a viewer on a different port. |
 
 How to read the diff: the proposal is the new side.
@@ -201,6 +206,7 @@ cdec plan lock <plan> --title "<goal>" -m "<why>"   # ONLY after approval
 | Problem | Cause and solution |
 | --- | --- |
 | `cdec propose` does not return. | No viewer was in operation, so the command started one. Use `--no-browser`, or start `cdec ui --no-browser` in the background first. |
+| "Name one with --codebase." | The project has several codebases. Add `--codebase <name>` to the command. |
 | The tab does not refresh. | You changed `--source` or `--lang` between pushes. Use the same values. |
 | A new class has no edge to its base. | `bases` must name a class of the model, as the source writes the name. An unknown name shows as an external node. |
 | The viewer does not start on port 8000. | The default port is 8765. Do not use 8000. Some Windows machines reserve it. |

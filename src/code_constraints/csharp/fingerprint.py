@@ -20,6 +20,7 @@ import tree_sitter_c_sharp
 from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.rules import CSHARP_SHIM_NAMESPACE, by_csharp_name
+from code_constraints.core.sources import SourceTree
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
 from code_constraints.lock.model import LOCK_RULE, LockTarget
 
@@ -50,7 +51,7 @@ _COMMENT_TYPES = {"comment"}
 
 
 def collect_lockables(
-    root: str | Path, *, include_docstrings: bool = False
+    root: str | Path | SourceTree, *, include_docstrings: bool = False
 ) -> list[LockTarget]:
     """Walk `root` and return every lockable declaration with its digest.
 
@@ -58,9 +59,8 @@ def collect_lockables(
     `comment` nodes, so the default (False) drops them along with every other
     comment, and True keeps documentation comments in the digest.
     """
-    root_path = Path(root).resolve()
     out: list[LockTarget] = []
-    for cs_file in sorted(root_path.rglob("*.cs")):
+    for cs_file, rel, _ in SourceTree.of(root).files(".cs"):
         if any(part in _SKIP_DIR_NAMES for part in cs_file.parts):
             continue
         try:
@@ -68,9 +68,8 @@ def collect_lockables(
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = cs_file.relative_to(root_path).as_posix()
         shim = using_has_shim(tree.root_node, source)
-        _collect_unit(tree.root_node, source, rel, shim, include_docstrings, out)
+        _collect_unit(tree.root_node, source, rel.as_posix(), shim, include_docstrings, out)
     return out
 
 

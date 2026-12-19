@@ -25,9 +25,12 @@ from pathlib import Path
 from typing import Any
 
 from code_constraints import agent_hook, proposals, snapshots
+from code_constraints.core import codebases
+from code_constraints.core.codebases import project_root
 from code_constraints.core.model import Project
 from code_constraints.core.provenance import declare_goal
 from code_constraints.core.rulesdoc import RULES_FILENAME
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.lint.config import REFERENCE_FILENAME
 
 LOCK_RULE_ID = "locked-plan"
@@ -106,7 +109,7 @@ def state(cfg_dir: Path) -> Timeline:
     """The snapshots and the plans of the project. Reads files only."""
     configured = (cfg_dir / RULES_FILENAME).is_file()
     try:
-        hook = agent_hook.installed(cfg_dir.parent)
+        hook = agent_hook.installed(project_root(cfg_dir))
     except ValueError:
         hook = False  # A damaged settings file: the switch reports the reason.
     return Timeline(
@@ -115,7 +118,7 @@ def state(cfg_dir: Path) -> Timeline:
         configured=configured,
         rules_editable=configured and rules_editable(cfg_dir),
         hook=hook,
-        head=head_commit(cfg_dir.parent),
+        head=head_commit(project_root(cfg_dir)),
         rules=(now := snapshots.governance(cfg_dir))[0],
         locks=now[1],
     )
@@ -189,7 +192,7 @@ def reference_path(cfg_dir: Path) -> Path:
 
 
 def write_reference(
-    cfg_dir: Path, model: Project, kind: str, title: str, note: str, code: Path | None = None
+    cfg_dir: Path, model: Project, kind: str, title: str, note: str, code: Source | None = None
 ) -> Path:
     """Make `model` the reference. A configured project records it in the
     history. `code` is the folder of the proposals: a goal starts from it."""
@@ -197,7 +200,7 @@ def write_reference(
     from code_constraints.core.model_io import save_model
 
     if kind == "goal":
-        model.info = declare_goal(model.info, code if code and code.is_dir() else None, title, note)
+        model.info = declare_goal(model.info, code if code and SourceTree.of(code).root.is_dir() else None, title, note)
     path = reference_path(cfg_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     save_model(model, path)
@@ -370,7 +373,7 @@ def save_plan(
     name: str = "",
     title: str = "",
     base: str = "",
-    code: Path | None = None,
+    code: Source | None = None,
 ) -> proposals.Proposal:
     """Save a plan. With `name`, the model is a revision of that plan: a new
     plan with the same start, and `parent` names the old one. A waiting plan
@@ -405,7 +408,7 @@ def review(
     *,
     title: str = "",
     note: str = "",
-    code: Path | None = None,
+    code: Source | None = None,
 ) -> proposals.Proposal:
     """Decide on a waiting plan. `accepted` makes it the goal. Both decisions
     move the file to `.cdec/proposals/reviewed/`."""
@@ -426,7 +429,7 @@ def lock_plan(
     title: str = "",
     note: str = "",
     hook: bool = True,
-    code: Path | None = None,
+    code: Source | None = None,
 ) -> proposals.Proposal:
     """Lock a plan: it becomes the goal, the rule `locked-plan` holds the code
     to it, and with `hook` the Stop hook makes the coding agent run
@@ -441,7 +444,7 @@ def lock_plan(
     # look like a lock that the agent obeys.
     if hook:
         try:
-            agent_hook.installed(cfg_dir.parent)
+            agent_hook.installed(project_root(cfg_dir))
         except ValueError as exc:
             raise Refused(str(exc)) from exc
     label = title.strip() or (model.info.title if model.info and model.info.title else item.path.stem)
@@ -455,7 +458,7 @@ def lock_plan(
     locked = proposals.set_plan(cfg_dir, locked_name, locked=True, merged=None)
     set_lock_rule(cfg_dir, True)
     if hook:
-        agent_hook.install(cfg_dir.parent, cfg_dir)
+        agent_hook.install(project_root(cfg_dir), codebases.home(cfg_dir))
     return locked
 
 
@@ -473,9 +476,9 @@ def set_hook(cfg_dir: Path, on: bool) -> None:
     """Put the Stop hook of the coding agent in place, or remove it."""
     try:
         if on:
-            agent_hook.install(cfg_dir.parent, cfg_dir)
+            agent_hook.install(project_root(cfg_dir), codebases.home(cfg_dir))
         else:
-            agent_hook.remove(cfg_dir.parent)
+            agent_hook.remove(project_root(cfg_dir))
     except ValueError as exc:
         raise Refused(str(exc)) from exc
 

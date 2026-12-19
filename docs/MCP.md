@@ -125,6 +125,20 @@ Set it explicitly when one server should always target a fixed repo:
 `--log-level DEBUG` turns on verbose logging; logs always go to stderr, never
 stdout (stdout is the protocol stream).
 
+### Projects with several codebases
+
+A project can have several codebases, each with its files in `.cdec/<name>/`. The argument
+`config_dir` of a tool then takes the **name** of the codebase, for example
+`config_dir: "backend"`. A path also works.
+
+- `cdec_status` with no `config_dir` lists the codebases. Call it first.
+- `cdec_check` with no `config_dir` checks every codebase. The result has `ok` for the project
+  and one report for each name in `codebases`.
+- Each other tool needs the name. Without it, the tool stops and lists the names.
+
+A project with one codebase needs no `config_dir`. This document writes `.cdec/rules.yaml` for
+the file of the codebase.
+
 ## Tools
 
 ### Orientation
@@ -141,7 +155,7 @@ stdout (stdout is the protocol stream).
 | --- | --- |
 | `cdec_check` | Runs **every** rule in `.cdec/rules.yaml` and returns one verdict. Model rules, `tag-conformance`, `implementation-locks` and `reference-architecture` alike. There is no second gate to call. |
 | `cdec_accept` | Records the current state as approved instead of failing on it: `what=["rules"]` grandfathers today's violations, `["locks"]` records new lock digests, `["effects"]` records the effect signatures of `effect-signature-lock` targets, `["spines"]` records the shape of the locked spines (`spine-lock` targets and `@spine(locked=True)` functions), `["reference"]` re-snapshots the reference model (and pins `.cdec/architecture.json` when an `architecture` rule is configured) and records a checkpoint in the project history (`note` is the reason). `target` narrows `["locks"]`, `["effects"]` and `["spines"]` to the named elements. |
-| `cdec_locks` | Read-only: what is lockable, what is tagged, what is baselined, what is stale. |
+| `cdec_locks` | Read-only: what is lockable, what is tagged, what is baselined, what is stale. `state` tells if the code still matches each lock. |
 
 Each violation carries a key whose prefix names the engine that produced it — `V-` a model
 rule, `F-` `tag-conformance`, `L-` `implementation-locks`, `R-` `reference-architecture` and `architecture`,

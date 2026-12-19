@@ -32,6 +32,7 @@ from typing import Any
 
 import yaml
 
+from code_constraints.core.codebases import project_root
 from code_constraints.core.diff import diff_projects
 from code_constraints.core.model import DiffStatus, Project, _walk_packages
 from code_constraints.core.provenance import actor, stamp_snapshot
@@ -254,7 +255,7 @@ def _head_commit(config_dir: Path) -> str:
     try:
         from git import Repo
 
-        repo = Repo(str(config_dir.resolve().parent), search_parent_directories=True)
+        repo = Repo(str(project_root(config_dir.resolve())), search_parent_directories=True)
         return repo.head.commit.hexsha[:7] + ("+" if repo.is_dirty() else "")
     except Exception:  # noqa: BLE001 - no repository, no commit, no git binary
         return ""

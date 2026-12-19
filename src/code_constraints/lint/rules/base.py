@@ -11,6 +11,7 @@ from typing import Any
 
 from code_constraints.core.keys import make_key
 from code_constraints.core.model import Class, DiffStatus, Project, SourceLocation
+from code_constraints.core.sources import Source
 
 
 class RuleSkipped(RuntimeError):
@@ -85,7 +86,7 @@ class RuleContext:
     # reference gate) need to know where the code and the config live. The
     # engines themselves stay independent packages: these rules are adapters
     # that import them lazily and translate their results into `Violation`s.
-    source: Path | None = None
+    source: Source | None = None
     language: str = ""
     config_dir: Path | None = None
     reference_path: Path | None = None

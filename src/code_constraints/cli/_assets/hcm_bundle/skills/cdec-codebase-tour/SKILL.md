@@ -24,6 +24,8 @@ them, and `review-targets.md` which functions to draw.
 
 1. If the project has no `.cdec/` folder, run `cdec init --lang <language> --source <source>`.
    It writes only `.cdec/`. Ask before you commit it.
+   If the project has `.cdec/`, run `cdec codebase list`. With several codebases, do steps 2
+   to 4 for each codebase that the question needs, with `--codebase <name>`.
 2. Run `cdec snapshot take "Start of the tour"`. A later reader can compare with it.
 3. Run `cdec effects unresolved | head -30`. If one library dominates the list, add its
    rules to `.cdec/effects.yaml` first. The `cdec-behaviour` skill tells how. A spine full
@@ -45,7 +47,8 @@ If the team has no `.cdec/architecture.yaml`, do not write one now. `cdec archit
 
 ## Step 2 — The structure
 
-Run `cdec ui` and open the project.
+Run `cdec ui` in the folder of the project. It opens the project. With several codebases, it
+opens an overview: choose the codebase there, or in the list at the top.
 
 1. On the **Diagrams** page, open the package diagram. Name the layers that you see, and
    each edge that goes the wrong way.

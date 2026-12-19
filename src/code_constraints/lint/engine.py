@@ -14,6 +14,7 @@ from pathlib import Path
 
 from code_constraints.core.associations import resolve_association
 from code_constraints.core.model import DiffStatus, Package, Project
+from code_constraints.core.sources import Source
 from code_constraints.lint.baseline import Baseline
 from code_constraints.lint.report import Report
 from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Violation
@@ -28,7 +29,7 @@ class SourceContext:
     Rules that read the model alone never touch it, which is why it is optional.
     """
 
-    source: Path | None = None
+    source: Source | None = None
     language: str = ""
     config_dir: Path | None = None
     reference_path: Path | None = None

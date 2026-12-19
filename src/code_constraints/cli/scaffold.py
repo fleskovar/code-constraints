@@ -13,10 +13,17 @@ if TYPE_CHECKING:
     from code_constraints.core.model import Project
 
 import importlib.resources
+import os
+import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
+import yaml
+
+from code_constraints.core import codebases
 from code_constraints.core.model import SUPPORTED_LANGUAGES
 from code_constraints.core.rulesdoc import RULES_FILENAME
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.lint.config import (
     BASELINE_FILENAME,
     CONFIG_FILENAME,
@@ -112,16 +119,82 @@ def _asset(rel: str) -> Path:
 
 # ---------- .cdec/ scaffolding ----------
 
+def create_codebase(
+    cdec_dir: Path,
+    name: str,
+    lang: str,
+    sources: Sequence[Path],
+    *,
+    force: bool = False,
+    journey: str | None = None,
+) -> list[Path]:
+    """Add one codebase to the project: `.cdec/<name>/` and its line in
+    `.cdec/project.yaml`. Makes the project when there is none. Returns the
+    files written.
+
+    A source folder is written into rules.yaml relative to the folder that holds
+    `.cdec/`. Raises ScaffoldError, and then the project is as it was.
+    """
+    if lang not in SUPPORTED_LANGS:
+        raise ScaffoldError(f"unsupported language: {lang}")
+    if not sources:
+        raise ScaffoldError("a codebase needs one source folder or more")
+    config_dir = cdec_dir / name
+    root = cdec_dir.resolve().parent
+    try:
+        codebases.check_name(name)
+        have = codebases.listing(cdec_dir)
+        if [c.name for c in have] == [""]:
+            raise ScaffoldError(
+                f"{cdec_dir / RULES_FILENAME} exists: the project has one codebase with no name. "
+                f"`cdec codebase add` gives it a name and adds another one."
+            )
+        tree = SourceTree.at([root / from_root(f, root) for f in sources], root, config_dir)
+        known = name in (c.name for c in have)
+        if known and not force:
+            raise ScaffoldError(f"refusing to overwrite {config_dir / RULES_FILENAME} (use force)")
+        if not known:
+            if config_dir.exists():
+                raise ScaffoldError(f"{config_dir} exists and is not a codebase. Use another name.")
+            codebases.register(cdec_dir, name)
+    except ValueError as exc:
+        raise ScaffoldError(str(exc)) from exc
+    try:
+        written = init_cdec_config(
+            config_dir, lang, [Path(from_root(f, root)) for f in sources], force,
+            parse_from=tree, journey=journey,
+        )
+    except BaseException:
+        if not known:
+            codebases.unregister(cdec_dir, name)
+            shutil.rmtree(config_dir, ignore_errors=True)
+        raise
+    return written if known else [codebases.master_file(cdec_dir), *written]
+
+
+def from_root(folder: Path, root: Path) -> str:
+    """The text for `source:`. A folder that is not there stays as the user
+    typed it. A folder on another drive stays absolute."""
+    if not folder.exists():
+        return _posix(folder)
+    try:
+        return _posix(Path(os.path.relpath(folder.resolve(), root)))
+    except ValueError:
+        return _posix(folder.resolve())
+
+
 def init_cdec_config(
     config_dir: Path,
     lang: str,
-    source: Path,
+    source: Path | Sequence[Path],
     force: bool,
     *,
-    parse_from: Path | None = None,
+    parse_from: Source | None = None,
     journey: str | None = None,
 ) -> list[Path]:
-    """Scaffold a `.cdec/` folder and snapshot a reference model from `source`.
+    """Scaffold the folder of one codebase and snapshot a reference model from
+    `source`, which is one folder or a list. `config_dir` is `.cdec/`, or a
+    folder in it (`create_codebase`).
 
     One `rules.yaml` carries the settings and the rules; the exceptions granted
     and the lock ledger are appended to its tool-managed tail as they are
@@ -141,13 +214,20 @@ def init_cdec_config(
 
     config_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
+    listed = [source] if isinstance(source, Path) else list(source)
+    texts = [_posix(f) for f in listed]
+    home = codebases.home(config_dir)
+    # The paths in the texts below start with `.cdec/`.
+    prefix = ".cdec/" if home == config_dir else f".cdec/{config_dir.name}/"
 
     files = [
         (
             config_dir / RULES_FILENAME,
-            _RULES_TEMPLATE.format(lang=lang, source=_posix(source)),
+            _RULES_TEMPLATE.replace(".cdec/", prefix).format(
+                lang=lang, source=_yaml_inline(texts[0] if len(texts) == 1 else texts)
+            ),
         ),
-        (config_dir / "README.md", _README_TEMPLATE),
+        (config_dir / "README.md", _README_TEMPLATE.replace(".cdec/", prefix)),
     ]
     for path, content in files:
         if path.exists() and not force:
@@ -173,8 +253,10 @@ def init_cdec_config(
     # rule needs, and "where does reference.xmi come from" is the first question
     # anybody asks — so scaffolding answers it rather than deferring it.
     reference_path = config_dir / REFERENCE_FILENAME
-    tree = parse_from or source
-    if tree.exists():
+    tree = SourceTree.of(
+        parse_from or (SourceTree.at(listed, codebases.project_root(config_dir)))
+    )
+    if all(f.is_dir() for f in tree.folders):
         from code_constraints import journal
         from code_constraints.core.xmi_writer import write_project
 
@@ -207,8 +289,6 @@ def migrate_cdec_config(config_dir: Path) -> tuple[list[Path], list[Path]]:
     their content has been read back out of the new one, so a failed migration
     leaves the project exactly as it was.
     """
-    import yaml
-
     from code_constraints.core.rulesdoc import load_document
     from code_constraints.lock.store import load_locks, write_locks
     from code_constraints.waivers.store import load_waivers, save_waivers
@@ -344,22 +424,21 @@ def has_shim(lang: str) -> bool:
 
 # ---------- CI/CD script generation ----------
 
-def write_ci_scripts(project_root: Path, lang: str, source: Path) -> list[Path]:
+def write_ci_scripts(project_root: Path) -> list[Path]:
     """Write `cdec-ci.bat` (Windows) and `cdec-ci.sh` (bash) into the project root.
 
     Both are one line of real work: `cdec check` is the whole gate, and its exit
     code is the whole answer."""
-    src = _posix(source)
     bat = project_root / "cdec-ci.bat"
     sh = project_root / "cdec-ci.sh"
-    bat.write_text(_CI_BAT_TEMPLATE.format(lang=lang, source=src), encoding="utf-8")
-    sh.write_text(_CI_SH_TEMPLATE.format(lang=lang, source=src), encoding="utf-8")
+    bat.write_text(_CI_BAT_TEMPLATE, encoding="utf-8")
+    sh.write_text(_CI_SH_TEMPLATE, encoding="utf-8")
     return [bat, sh]
 
 
 # ---------- shared internals ----------
 
-def _parse_project(path: Path, lang: str) -> Project:
+def _parse_project(path: Source, lang: str) -> Project:
     """The model of the tree, as a snapshot: it is the first reference."""
     from code_constraints.core.provenance import stamp_snapshot
     from code_constraints.lint.pipeline import PipelineError, parse_source
@@ -372,6 +451,12 @@ def _parse_project(path: Path, lang: str) -> Project:
 
 def _posix(p: Path) -> str:
     return str(p).replace("\\", "/")
+
+
+def _yaml_inline(value: str | list[str]) -> str:
+    """A value for one line of YAML, with quotes where YAML needs them."""
+    text = yaml.safe_dump(value, default_flow_style=True, width=10_000, allow_unicode=True)
+    return text.removesuffix("...\n").strip()
 
 
 _EMPTY_RULES = "rules: []\n"
@@ -409,9 +494,9 @@ _RULES_TEMPLATE = """\
 # ============================================================================
 
 language: {lang}    # python | csharp | typescript | svelte | odin | lua | julia
-source: {source}    # the source tree that every step reads
+source: {source}    # the code that every step reads: a folder, or a list [src, tools/src]
 
-# Optional: one folder for one step. A step with no entry reads `source`.
+# Optional: one folder, or a list, for one step. A step with no entry reads `source`.
 # The class names come from the folder, so two steps that compare their models
 # (check and snapshots, a proposal and the code) need matching folders.
 # scopes:
@@ -673,6 +758,9 @@ Pre-merge, against the target branch:
 cdec check --base-ref origin/main --json-out lint.json
 ```
 
+With several codebases, use `--format json > lint.json` in place of `--json-out lint.json`,
+and add `--codebase NAME` to each other command of this file.
+
 Against the committed reference:
 
 ```
@@ -686,10 +774,10 @@ Either exits 1 on any violation at or above `--fail-on` severity (default:
 _CI_BAT_TEMPLATE = """\
 @echo off
 REM Architectural CI check. Generated by `cdec`.
-REM One command: every rule in .cdec/rules.yaml, one exit code.
+REM One command: every rule of every codebase, one exit code.
 setlocal
 
-python -m code_constraints.cli check --config .cdec --source {source}
+python -m code_constraints.cli check --config .cdec
 if errorlevel 1 exit /b 1
 
 echo code-constraints checks passed.
@@ -698,10 +786,10 @@ echo code-constraints checks passed.
 _CI_SH_TEMPLATE = """\
 #!/usr/bin/env bash
 # Architectural CI check. Generated by `cdec`.
-# One command: every rule in .cdec/rules.yaml, one exit code.
+# One command: every rule of every codebase, one exit code.
 set -euo pipefail
 
-python -m code_constraints.cli check --config .cdec --source {source}
+python -m code_constraints.cli check --config .cdec
 
 echo "code-constraints checks passed."
 """

@@ -25,6 +25,7 @@ from pathlib import Path
 import tree_sitter_lua
 from tree_sitter import Language, Node, Parser
 
+from code_constraints.core.sources import SourceTree
 from code_constraints.core.ts_fingerprint import digest_members
 from code_constraints.lock.model import LOCK_RULE, LockTarget
 from code_constraints.lua.parser import (
@@ -43,12 +44,11 @@ _PARSER = Parser(_LANG)
 
 
 def collect_lockables(
-    root: str | Path, *, include_docstrings: bool = False
+    root: str | Path | SourceTree, *, include_docstrings: bool = False
 ) -> list[LockTarget]:
-    root_path = Path(root).resolve()
     out: list[LockTarget] = []
 
-    for lua_file in sorted(root_path.rglob("*.lua")):
+    for lua_file, rel, module in SourceTree.of(root).files(".lua"):
         if _should_skip(lua_file):
             continue
         try:
@@ -56,12 +56,11 @@ def collect_lockables(
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = lua_file.relative_to(root_path)
         out.extend(
             _collect_file(
                 tree.root_node,
                 source,
-                _qualified_package_name(rel),
+                _qualified_package_name(module),
                 rel,
                 include_docstrings,
             )

@@ -29,6 +29,7 @@ import tree_sitter_julia
 from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.model import Parameter
+from code_constraints.core.sources import SourceTree
 from code_constraints.core.ts_fingerprint import digest_members
 from code_constraints.julia.parser import (
     _TYPE_DEFINITION_TYPES,
@@ -56,9 +57,8 @@ _PARSER = Parser(_LANG)
 
 
 def collect_lockables(
-    root: str | Path, *, include_docstrings: bool = False
+    root: str | Path | SourceTree, *, include_docstrings: bool = False
 ) -> list[LockTarget]:
-    root_path = Path(root).resolve()
     out: list[LockTarget] = []
     # (package_qn, struct name) -> qualified name.
     struct_index: dict[tuple[str, str], str] = {}
@@ -66,7 +66,7 @@ def collect_lockables(
     functions: list[tuple[Node, bytes, str, str, bool]] = []
     struct_nodes: list[tuple[Node, bytes, str, str, bool]] = []
 
-    for jl_file in sorted(root_path.rglob("*.jl")):
+    for jl_file, rel, module in SourceTree.of(root).files(".jl"):
         if _should_skip(jl_file):
             continue
         try:
@@ -74,12 +74,11 @@ def collect_lockables(
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = jl_file.relative_to(root_path)
         shim = using_has_shim(tree.root_node, source)
         _scan(
             tree.root_node,
             source,
-            _qualified_package_name(rel),
+            _qualified_package_name(module),
             rel.stem,
             rel.as_posix(),
             shim,

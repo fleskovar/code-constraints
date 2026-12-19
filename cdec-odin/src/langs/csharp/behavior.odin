@@ -9,36 +9,48 @@ import "cdec:core"
 @(private = "file")
 BODY_HOLDERS :: []string{"method_declaration", "constructor_declaration", "local_function_statement", "destructor_declaration"}
 
-// The top-level statements of the innermost body that holds the tag region.
-// `require_first` is the activity variant, which skips a body with no
-// statement at all.
+// The statements that a tagged region covers (`csharp/regions.py`): from the
+// innermost method that holds the region, or a block inside its body (a region
+// in a `while` body).
 @(private = "file")
-statements_in_range :: proc(root: Node, start, end: int, require_first: bool) -> [dynamic]Node {
+statements_in_range :: proc(root: Node, start, end: int) -> [dynamic]Node {
 	best: [dynamic]Node
 	best_start := -1
 	for node in core.stack_walk({root}) {
 		if !core.contains_str(BODY_HOLDERS, type_of(node)) do continue
 		body := core.field(node, "body")
 		if core.node_is_null(body) || type_of(body) != "block" do continue
-		if require_first {
-			has := false
-			for c in core.named_children(body) do if type_of(c) != "comment" {has = true;break}
-			if !has do continue
-		}
 		def_line := core.start_line(node)
-		body_end := core.end_line(body)
-		if !(def_line < start && body_end >= start) do continue
-		stmts: [dynamic]Node
-		for c in core.named_children(body) {
-			l := core.start_line(c)
-			if type_of(c) != "comment" && start < l && l < end do append(&stmts, c)
-		}
-		if len(stmts) > 0 && def_line > best_start {
+		if !(best_start < def_line && def_line < start && core.end_line(body) >= start) do continue
+		if stmts := in_block(body, start, end); len(stmts) > 0 {
 			best = stmts
 			best_start = def_line
 		}
 	}
 	return best
+}
+
+@(private = "file")
+in_block :: proc(block: Node, start, end: int) -> [dynamic]Node {
+	direct: [dynamic]Node
+	for c in core.named_children(block) {
+		l := core.start_line(c)
+		if type_of(c) != "comment" && start < l && l < end do append(&direct, c)
+	}
+	if len(direct) > 0 do return direct
+	return nested(block, start, end)
+}
+
+@(private = "file")
+nested :: proc(node: Node, start, end: int) -> [dynamic]Node {
+	for c in core.named_children(node) {
+		if core.contains_str(BODY_HOLDERS, type_of(c)) do continue
+		if !(core.start_line(c) < start && core.end_line(c) >= start) do continue
+		is_block := type_of(c) == "block" || type_of(c) == "switch_section"
+		found := in_block(c, start, end) if is_block else nested(c, start, end)
+		if len(found) > 0 do return found
+	}
+	return {}
 }
 
 // The first non-blank line, stripped and cut at 60 characters.
@@ -89,7 +101,7 @@ build_activity :: proc(tag: core.Tag_Instance, root: Node, src, file: string) ->
 	if tag.name == "" do return nil
 	gran, _ := core.str_map_get(tag.attributes, "granularity")
 	if gran != "control-flow" && gran != "statement" && gran != "calls" do gran = "control-flow"
-	stmts := statements_in_range(root, tag.start_line, tag.end_line, true)
+	stmts := statements_in_range(root, tag.start_line, tag.end_line)
 	if len(stmts) == 0 do return nil
 	b: Builder
 	add_node(&b, core.Activity_Node{id = new_id(&b, "init"), kind = "initial"})
@@ -118,7 +130,7 @@ emit_control_flow :: proc(b: ^Builder, stmt: Node, src: string) {
 	switch type_of(stmt) {
 	case "if_statement":
 		emit_if(b, stmt, src)
-	case "for_statement", "for_each_statement", "while_statement":
+	case "for_statement", "foreach_statement", "while_statement", "do_statement":
 		emit_loop(b, stmt, src)
 	case "return_statement":
 		action(b, short(strings.concatenate({"return ", text(stmt, src)})))
@@ -210,7 +222,7 @@ build_sequence :: proc(tag: core.Tag_Instance, root: Node, src, file: string) ->
 	if tag.name == "" do return nil
 	root_name, has_root := core.str_map_get(tag.attributes, "root")
 	if !has_root do root_name = "this"
-	stmts := statements_in_range(root, tag.start_line, tag.end_line, false)
+	stmts := statements_in_range(root, tag.start_line, tag.end_line)
 	if len(stmts) == 0 do return nil
 	st := Seq_State{root = root_name, src = src}
 	ensure_lifeline(&st, root_name)
@@ -228,9 +240,15 @@ build_sequence :: proc(tag: core.Tag_Instance, root: Node, src, file: string) ->
 emit_messages :: proc(stmts: []Node, guards: []string, st: ^Seq_State) {
 	guard := strings.join(guards, " and ")
 	for stmt in stmts {
+		if core.contains_str(BLOCK_HOLDERS, type_of(stmt)) {
+			emit_blocks(stmt, guards, st)
+			continue
+		}
 		switch type_of(stmt) {
 		case "if_statement":
 			emit_seq_if(stmt, guards, st)
+		case "while_statement", "do_statement", "for_statement", "foreach_statement":
+			emit_seq_loop(stmt, guards, st)
 		case "return_statement":
 			value: Node
 			has_value := false
@@ -279,6 +297,48 @@ branch_stmts :: proc(n: Node) -> [dynamic]Node {
 		append(&out, n)
 	}
 	return out
+}
+
+// Nodes that hold statements and have no fragment of their own.
+@(private = "file")
+BLOCK_HOLDERS :: []string{"block", "using_statement", "lock_statement", "try_statement", "catch_clause", "finally_clause", "switch_statement", "switch_body", "switch_section", "checked_statement", "unsafe_statement", "fixed_statement", "labeled_statement"}
+
+@(private = "file")
+emit_blocks :: proc(node: Node, guards: []string, st: ^Seq_State) {
+	for c in core.named_children(node) {
+		if core.contains_str(BLOCK_HOLDERS, type_of(c)) || strings.has_suffix(type_of(c), "_statement") {
+			emit_messages({c}, guards, st)
+		} else {
+			emit_calls_in(c, strings.join(guards, " and "), st, "")
+		}
+	}
+}
+
+@(private = "file")
+emit_seq_loop :: proc(stmt: Node, guards: []string, st: ^Seq_State) {
+	calls :: proc(stmt: Node, field: string, guards: []string, st: ^Seq_State) {
+		for c, i in core.children(stmt) do if core.child_field_name(stmt, i) == field do emit_calls_in(c, strings.join(guards, " and "), st, "")
+	}
+	body := core.field(stmt, "body")
+	is_do := type_of(stmt) == "do_statement"
+	calls(stmt, "initializer", guards, st) // `for`
+	calls(stmt, "right", guards, st) // `foreach`
+	start := len(st.messages)
+	if !is_do do calls(stmt, "condition", guards, st)
+	if !core.node_is_null(body) do emit_messages(branch_stmts(body)[:], guards, st)
+	if is_do do calls(stmt, "condition", guards, st)
+	calls(stmt, "update", guards, st)
+	last := len(st.messages) - 1
+	if last < start do return
+	label := ""
+	if is_do {
+		label = fmt.aprintf("do while (%s)", strings.trim_space(text(core.field(stmt, "condition"), st.src)))
+	} else {
+		label = text(stmt, st.src)
+		if !core.node_is_null(body) do label = label[:core.start_byte(body) - core.start_byte(stmt)]
+		label = strings.join(strings.fields(label), " ")
+	}
+	append(&st.fragments, core.Fragment{kind = "loop", label = label, start_row = start, end_row = last})
 }
 
 @(private = "file")

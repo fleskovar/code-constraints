@@ -10,13 +10,17 @@ from fastapi.testclient import TestClient
 
 from code_constraints.core.editor_io import project_to_json
 from code_constraints.python import parse_project
+from code_constraints.web import app as web_app
 from code_constraints.web.app import app
 
 FIXTURE = (Path(__file__).parent / "fixtures" / "python_demo").resolve()
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    # The registry is one per process, and other test files push a proposal for
+    # the same fixture: `seq` starts at 1 in a new registry only.
+    monkeypatch.setattr(web_app, "_registry", web_app._Registry())
     return TestClient(app)
 
 

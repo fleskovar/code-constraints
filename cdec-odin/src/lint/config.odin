@@ -50,7 +50,31 @@ find_config_dir :: proc(root: string) -> string {
 	return core.join_path(start, ".cdec")
 }
 
-// A path in the config, relative to the project root (the parent of `.cdec`).
+// The folder that the paths of a config are relative to: the one that holds
+// `.cdec/`. With several codebases, the config is in `.cdec/<name>/` and the
+// master file `.cdec/project.yaml` is next to it (`core/codebases.py`).
+project_root :: proc(config_dir: string) -> string {
+	where_ := core.absolute_path(config_dir)
+	parent := core.parent_dir(where_)
+	master := core.join_path(parent, "project.yaml")
+	if !core.is_file(master) do return parent
+	// Another tool can have a `project.yaml` next to `.cdec/`.
+	doc, err := core.load_document(master)
+	if err != "" do return parent
+	names, _ := core.map_get(doc, "codebases")
+	if list, ok := names.(core.List); ok {
+		for name in list do if core.value_str(name) == core.last_segment(core.to_slash(where_), '/') do return core.parent_dir(parent)
+	}
+	return parent
+}
+
+@(private = "file")
+is_list :: proc(v: core.Value) -> bool {
+	_, ok := v.(core.List)
+	return ok
+}
+
+// A path in the config, relative to the project root.
 @(private = "file")
 resolve_path :: proc(value: string, base: string) -> string {
 	if os.is_absolute_path(value) do return value
@@ -82,11 +106,14 @@ load_project_config :: proc(config_dir: string) -> (cfg: Project_Config, err: st
 	}
 	for k, i in raw.keys do core.map_set(merged, k, raw.values[i])
 	where_ := rules_file if core.is_file(rules_file) else legacy
-	base := core.parent_dir(core.absolute_path(config_dir))
+	base := project_root(config_dir)
 
 	lang := core.get_str_keep(merged, "language")
 	if !core.is_supported_language(lang) {
 		return {}, fmt.aprintf("%s: 'language' must be one of: %s", where_, strings.join(core.SUPPORTED_LANGUAGES[:], ", "))
+	}
+	if sv, _ := core.map_get(merged, "source"); is_list(sv) {
+		return {}, fmt.aprintf("%s: 'source' lists several folders. The Python `cdec` reads them; this binary reads one.", where_)
 	}
 	source := core.get_str(merged, "source")
 	if source == "" do return {}, fmt.aprintf("%s: 'source' is required", where_)
@@ -115,6 +142,9 @@ load_project_config :: proc(config_dir: string) -> (cfg: Project_Config, err: st
 		if len(unknown) > 0 {
 			slice.sort(unknown[:])
 			return {}, fmt.aprintf("%s: unknown step in 'scopes': %s. The steps are: %s", where_, strings.join(unknown[:], ", "), strings.join(SCOPE_STEPS, ", "))
+		}
+		for step, i in scopes.keys {
+			if is_list(scopes.values[i]) do return {}, fmt.aprintf("%s: 'scopes: %s' lists several folders. The Python `cdec` reads them; this binary reads one.", where_, step)
 		}
 		for step, i in scopes.keys do core.str_map_set(&cfg.scopes, step, resolve_path(core.value_str(scopes.values[i]), base))
 	}

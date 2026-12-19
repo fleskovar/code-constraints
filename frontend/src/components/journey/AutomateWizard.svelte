@@ -14,7 +14,22 @@
   let ci = $state<"github" | "gitlab" | "script">("github");
   let notice = $state("");
 
-  const GITHUB = `# .github/workflows/architecture.yml
+  // `--json-out` is for one codebase. With several, the report goes to stdout,
+  // and the log shows it when the check fails.
+  let several = $state(false);
+  $effect(() => {
+    api.start(project.path).then(
+      (site) => (several = site.codebases.length > 1),
+      () => {}, // The text for one codebase stays.
+    );
+  });
+  const report = $derived(
+    several
+      ? "--format json > report.json || { cat report.json; exit 1; }"
+      : "--json-out report.json",
+  );
+
+  const GITHUB = $derived(`# .github/workflows/architecture.yml
 name: architecture
 on: [pull_request]
 
@@ -33,23 +48,23 @@ jobs:
       - run: pip install code-constraints
 
       - name: Architectural constraints
-        run: cdec check --base-ref origin/\${{ github.base_ref }} --json-out report.json
+        run: cdec check --base-ref origin/\${{ github.base_ref }} ${report}
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: constraint-report
-          path: report.json`;
+          path: report.json`);
 
-  const GITLAB = `# .gitlab-ci.yml
+  const GITLAB = $derived(`# .gitlab-ci.yml
 architecture:
   image: python:3.12
   script:
     - pip install code-constraints
-    - cdec check --base-ref origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME --json-out report.json
+    - cdec check --base-ref origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME ${report}
   artifacts:
     when: always
-    paths: [report.json]`;
+    paths: [report.json]`);
 
   const PRE_COMMIT = `# .pre-commit-config.yaml
 repos:

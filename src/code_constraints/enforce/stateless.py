@@ -23,11 +23,11 @@ from __future__ import annotations
 import ast
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from code_constraints.core.annotations import literal_set
 from code_constraints.core.model import Attribute, Class, Project, RuleAnnotation
+from code_constraints.core.sources import Source
 from code_constraints.enforce.model import Finding
 
 if TYPE_CHECKING:
@@ -187,7 +187,7 @@ def _value(rule: RuleAnnotation, name: str) -> str:
 
 
 def check(
-    root: Path,
+    root: Source,
     lang: str,
     project: Project,
     targets: dict[str, StatelessSpec],
@@ -311,7 +311,7 @@ def _enums(project: Project) -> frozenset[str]:
 
 
 def _field_types(
-    root: Path, lang: str, project: Project, qns: list[str]
+    root: Source, lang: str, project: Project, qns: list[str]
 ) -> dict[str, dict[str, str]]:
     """qn -> field -> a type the model does not carry, for every class at once."""
     if lang == "python":
@@ -322,7 +322,7 @@ def _field_types(
 
 
 def _deep(
-    root: Path,
+    root: Source,
     lang: str,
     project: Project,
     targets: dict[str, StatelessSpec],
@@ -396,7 +396,7 @@ def _deep(
 
 
 def _body(
-    root: Path, lang: str, project: Project, targets: dict[str, StatelessSpec]
+    root: Source, lang: str, project: Project, targets: dict[str, StatelessSpec]
 ) -> list[Finding]:
     """The per-language part: what the methods do to the receiver."""
     if lang == "python":
@@ -415,7 +415,7 @@ def _body(
     return []
 
 
-def _member_kinds(root: Path, lang: str, project: Project) -> dict[tuple[str, str], str]:
+def _member_kinds(root: Source, lang: str, project: Project) -> dict[tuple[str, str], str]:
     """Per-language facts about members that the model does not carry."""
     if lang == "csharp":
         from code_constraints.csharp.conformance import member_kinds

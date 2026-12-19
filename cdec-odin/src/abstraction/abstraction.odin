@@ -28,7 +28,7 @@ index_tree :: proc(root: string, lang: string) -> [dynamic]^Unit {
 	for f in source_files(root, p) {
 		data, ok := core.read_bytes(f.abs)
 		if !ok do continue
-		d := parse_doc(p, string(data), f.rel)
+		d := parse_doc(p, string(data), f.rel, f.mod)
 		for u in index_doc(d) {
 			unit := new(Unit)
 			unit^ = u

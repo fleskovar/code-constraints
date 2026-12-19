@@ -20,6 +20,14 @@ Three semantics worth pinning down:
    the body's message rows; the `else` branch gets a sibling fragment with
    the negation. `return X` at the top level emits a self-return on the
    root with label `return X`, giving the diagram an explicit endpoint.
+
+4. **Loops become `loop` fragments.** The fragment covers one pass, and its
+   label is the loop header (`while queue`, `for item in items`). The calls in
+   the condition of a `while` run on each pass, so they are inside the
+   fragment. The iterable of a `for` is evaluated once, before the fragment.
+   An `else` block comes after it. The messages get no guard: the fragment
+   says it. `with`, `try` and `match` have no fragment, but their blocks are
+   walked like any other, so a loop or an `if` in them keeps its own.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ from collections.abc import Iterator
 
 from code_constraints.core.model import Fragment, Lifeline, Message, Sequence, SourceLocation
 from code_constraints.core.tags import TagInstance
+from code_constraints.python.regions import statements_in_range
 
 
 def build_sequence_from_tag(
@@ -38,7 +47,7 @@ def build_sequence_from_tag(
         return None
     root = tag.attributes.get("root", "self")
 
-    stmts = _statements_in_range(tree, tag.start_line, tag.end_line)
+    stmts = statements_in_range(tree, tag.start_line, tag.end_line)
     if not stmts:
         return None
 
@@ -102,6 +111,10 @@ def _emit_messages(
     for stmt in stmts:
         if isinstance(stmt, ast.If):
             _emit_if(stmt, active_guards, state)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+            _emit_loop(stmt, active_guards, state)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match)):
+            _emit_blocks(stmt, active_guards, state)
         elif isinstance(stmt, ast.Return):
             _emit_calls_in(stmt.value, guard_str, state, return_label="")
             value_text = _safe_unparse(stmt.value) if stmt.value is not None else ""
@@ -128,6 +141,40 @@ def _emit_messages(
                 _emit_calls_in(stmt.value, guard_str, state, return_label=target)
         else:
             _emit_calls_in(stmt, guard_str, state, return_label="")
+
+
+def _emit_blocks(node: ast.AST, active_guards: list[str], state: _State) -> None:
+    """A statement with blocks and no fragment of its own, in source order."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.stmt):
+            _emit_messages([child], active_guards, state)
+        elif isinstance(child, (ast.ExceptHandler, ast.match_case)):
+            _emit_blocks(child, active_guards, state)
+        else:
+            _emit_calls_in(child, " and ".join(active_guards), state, return_label="")
+
+
+def _emit_loop(
+    stmt: ast.For | ast.AsyncFor | ast.While, active_guards: list[str], state: _State
+) -> None:
+    guard = " and ".join(active_guards)
+    if isinstance(stmt, ast.While):
+        label = f"while {_safe_unparse(stmt.test)}"
+        start = len(state.messages)
+        _emit_calls_in(stmt.test, guard, state, return_label="")
+    else:
+        label = f"for {_safe_unparse(stmt.target)} in {_safe_unparse(stmt.iter)}"
+        _emit_calls_in(stmt.iter, guard, state, return_label="")
+        start = len(state.messages)
+    _emit_messages(stmt.body, active_guards, state)
+    _add_loop(label, start, state)
+    _emit_messages(stmt.orelse, active_guards, state)
+
+
+def _add_loop(label: str, start: int, state: _State) -> None:
+    end = len(state.messages) - 1
+    if end >= start:
+        state.fragments.append(Fragment(kind="loop", label=label, start_row=start, end_row=end))
 
 
 def _emit_if(stmt: ast.If, active_guards: list[str], state: _State) -> None:
@@ -225,32 +272,6 @@ def _safe_unparse(node: ast.AST) -> str:
         return ast.unparse(node)
     except Exception:  # noqa: BLE001 - a parser never fails on its input
         return ""
-
-
-def _statements_in_range(tree: ast.Module, start: int, end: int) -> list[ast.stmt]:
-    out: list[ast.stmt] = []
-    candidates: list[tuple[int, list[ast.stmt]]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            f_start = getattr(node, "lineno", 0)
-            if not node.body:
-                continue
-            body_end = max(
-                (getattr(s, "end_lineno", getattr(s, "lineno", 0)) or 0)
-                for s in node.body
-            )
-            if f_start < start and body_end >= start:
-                stmts = [s for s in node.body if start < getattr(s, "lineno", 0) < end]
-                if stmts:
-                    candidates.append((f_start, stmts))
-    if candidates:
-        candidates.sort(key=lambda c: c[0])
-        return candidates[-1][1]
-    for stmt in tree.body:
-        s_start = getattr(stmt, "lineno", 0)
-        if start < s_start < end:
-            out.append(stmt)
-    return out
 
 
 def _resolve_call(call: ast.Call, root: str) -> tuple[str, str, str]:

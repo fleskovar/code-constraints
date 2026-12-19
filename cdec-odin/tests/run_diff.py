@@ -40,9 +40,18 @@ CASES = [
     ("lua", "tests/fixtures/lua_demo"),
     ("julia", "examples/julia_demo"),
     ("julia", "tests/fixtures/julia_demo"),
+    ("python", "tests/fixtures/loops/python"),
+    ("csharp", "tests/fixtures/loops/csharp"),
     # The cases of the abstraction engine.
     *((lang, f"tests/fixtures/abstraction/{lang}") for lang in ("python", "csharp", "typescript", "svelte", "odin", "lua", "julia")),
 ]
+
+# The cases with several source folders: `source:` as a list.
+FOLDERS = {
+    f"tests/fixtures/folders/{lang}": ["app", "tools/src", "app/vendor/lib"]
+    for lang in ("python", "csharp", "svelte", "odin", "lua", "julia")
+}
+CASES += [(rel.rsplit("/", 1)[1], rel) for rel in FOLDERS]
 
 FILES = ("model.xmi", "locks.json", "findings.json", "abstractions.json")
 
@@ -67,9 +76,10 @@ def main() -> int:
                 continue
             py_out = Path(tmp) / "py" / rel
             od_out = Path(tmp) / "odin" / rel
+            folders = [str(src / f) for f in FOLDERS.get(rel, [])]
             od_out.mkdir(parents=True, exist_ok=True)
-            subprocess.run([sys.executable, str(HERE / "oracle.py"), str(src), lang, str(py_out)], check=True, timeout=60)
-            subprocess.run([str(DEV), "dump", str(src), lang, str(od_out)], check=True, timeout=60)
+            subprocess.run([sys.executable, str(HERE / "oracle.py"), str(src), lang, str(py_out), *folders], check=True, timeout=60)
+            subprocess.run([str(DEV), "dump", str(src), lang, str(od_out), *folders], check=True, timeout=60)
             for name in FILES:
                 a = (py_out / name).read_bytes()
                 b = (od_out / name).read_bytes()

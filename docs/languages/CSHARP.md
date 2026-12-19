@@ -190,6 +190,12 @@ public void HandleLogin(User u) {
 Open the viewer with `cdec ui` and pick the sequence by name. Class, package,
 activity and sequence diagrams all render on the interactive SvelteFlow canvas.
 
+In a sequence diagram, a `while`, `do`, `for` or `foreach` is a `loop` frame with the header of
+the loop as its label. The calls in the condition of a `while` or a `do`, and in the condition
+and the update of a `for`, are in the frame, because they run on each pass. The collection of a
+`foreach` is before the frame, because it runs one time. An `if` is an `alt` or an `opt` frame.
+A loop in a `using`, `lock` or `try` block keeps its frame.
+
 ---
 
 ## 9. CI

@@ -36,7 +36,7 @@ The skills that use these diagrams for a kind of work:
 | **Execution spine** | One function as a column of steps in program order (calls, awaits, yields, loops, guards, writes), the lanes it touches, the windows in which it waits, its effect signature and its hazards. | `cdec esd <function>` | What one function does, in which order. Where it waits. What can go wrong between a read and a write. |
 | **Component view** | The classes, fields and resources of a scope, and who reads, writes, mutates, emits on, calls, creates and holds whom. Grouped by execution context. | `cdec components --scope <scope>` | Who changes some state. Which parts know each other at run time. Writes that cross a thread or a context. |
 | **Solution architecture** | Services, apps and jobs, the stores, topics and external systems, and the relations between them, derived from the code and the deployment files. | `cdec architecture` | What talks to what across processes. Which relations nobody declared. Who owns a table or a topic. |
-| **UML sequence of a watched function** | A function tagged `@spine` (C# `[Spine]`) as a UML sequence diagram, in the class model. Python and C#. | `cdec ui`, page **Diagrams** | The same loop in the notation of the class model. It takes part in `cdec diff` and in proposals. |
+| **UML sequence of a watched function** | A function tagged `@spine` (C# `[Spine]`) as a UML sequence diagram, in the class model. Python and C#. | `cdec ui`, page **Diagrams** | The same loop in the notation of the class model: each `while`, `for`, `do` and `foreach` is a `loop` frame, each `if` an `opt` or `alt` frame. It takes part in `cdec diff` and in proposals. |
 
 `cdec ui` draws the first three on the **Behaviour** page, with pan, zoom and details on
 click. Each diagram there links to the others: a call in a spine opens the spine of its
@@ -46,7 +46,10 @@ class diagram.
 ## The commands
 
 All of them read the source. Only `cdec architecture --derive` and `--pin` write.
-`SOURCE` and `--lang` default to `.cdec/rules.yaml`.
+`SOURCE` and `--lang` default to `.cdec/rules.yaml`, with all its source folders. In a project
+with several codebases, add `--codebase <name>`: a diagram shows one codebase. `cdec
+architecture` is the exception. It reads the full repository, and `--codebase` only selects the
+`architecture.yaml`.
 
 | Command | What it gives |
 | --- | --- |

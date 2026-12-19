@@ -29,8 +29,9 @@ from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.annotations import literal_set
 from code_constraints.core.model import Project, RuleAnnotation
-from code_constraints.core.traits import function_lookup
 from code_constraints.core.receivers import resolve_owner
+from code_constraints.core.sources import SourceTree
+from code_constraints.core.traits import function_lookup
 from code_constraints.enforce.model import Finding
 from code_constraints.odin.parser import (
     _TYPE_DECL_TYPES,
@@ -53,7 +54,7 @@ IMMUTABLE_RULE = "immutable"
 _ALLOCATORS = frozenset({"new", "make", "new_clone"})
 
 
-def analyze(root: Path, project: Project) -> list[Finding]:
+def analyze(root: Path | SourceTree, project: Project) -> list[Finding]:
     project_classes = {cls.name for cls in project.iter_classes()}
     factory_index = _factory_index(project)
     extra = function_lookup(project)
@@ -65,7 +66,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
     files: list[tuple[Path, bytes, Node, str]] = []
     struct_index: dict[tuple[str, str], str] = {}
 
-    for odin_file in sorted(root.rglob("*.odin")):
+    for odin_file, rel, module in SourceTree.of(root).files(".odin"):
         if _should_skip(odin_file):
             continue
         try:
@@ -73,8 +74,7 @@ def analyze(root: Path, project: Project) -> list[Finding]:
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = odin_file.relative_to(root)
-        package_qn = _package_name(tree.root_node, source, rel)
+        package_qn = _package_name(tree.root_node, source, module)
         files.append((rel, source, tree.root_node, package_qn))
         for child in tree.root_node.named_children:
             if child.type not in _TYPE_DECL_TYPES:
@@ -280,7 +280,7 @@ def _stateless_grammar():
     )
 
 
-def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]:
+def stateless_body(root: Path | SourceTree, project: Project, targets: dict) -> list[Finding]:
     """Writes and in-place calls (`append(&l.lines, …)`) through the receiver
     of the procedures a struct owns, outside its `init`/`make`/`new`/`create`
     procedures."""
@@ -288,7 +288,7 @@ def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]
 
     files: list[tuple[Path, bytes, Node, str]] = []
     struct_index: dict[tuple[str, str], str] = {}
-    for odin_file in sorted(root.rglob("*.odin")):
+    for odin_file, rel, module in SourceTree.of(root).files(".odin"):
         if _should_skip(odin_file):
             continue
         try:
@@ -296,8 +296,7 @@ def stateless_body(root: Path, project: Project, targets: dict) -> list[Finding]
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        rel = odin_file.relative_to(root)
-        package_qn = _package_name(tree.root_node, source, rel)
+        package_qn = _package_name(tree.root_node, source, module)
         files.append((rel, source, tree.root_node, package_qn))
         for child in tree.root_node.named_children:
             if child.type not in _TYPE_DECL_TYPES:

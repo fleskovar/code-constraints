@@ -26,6 +26,8 @@ from typing import Any
 
 from tree_sitter import Language, Node, Parser
 
+from code_constraints.core.sources import SourceFile, SourceTree
+
 Key = tuple[int, int, str]
 Spec = dict[str, Any]
 Sel = str | list[str]
@@ -110,16 +112,25 @@ def _sort_key(rel: str) -> tuple[str, ...]:
     return tuple(p.lower() for p in parts) if sys.platform == "win32" else tuple(parts)
 
 
-def source_files(root: Path, spec: Spec) -> list[tuple[Path, str]]:
-    """The files of the language under `root`, sorted, with their POSIX paths relative
-    to `root`. The skip rules are the rules of the parsers."""
+def source_files(tree: SourceTree, spec: Spec) -> list[SourceFile]:
+    """The files of the language in the folders of `tree`, sorted by location. The
+    skip rules are the rules of the parsers."""
+    found: dict[Path, SourceFile] = {}
+    # The longest path comes last, so the innermost folder wins.
+    for folder in sorted(tree.folders, key=lambda f: len(f.parts)):
+        for path in _folder_files(folder, spec):
+            found[path] = SourceFile(path, path.relative_to(tree.root), path.relative_to(folder))
+    return sorted(found.values(), key=lambda f: _sort_key(f.rel.as_posix()))
+
+
+def _folder_files(root: Path, spec: Spec) -> list[Path]:
     skip_dirs = set(spec.get("skip_dirs", ()))
     if any(part in skip_dirs for part in root.parts):
         return []
     suffixes = tuple(spec["grammar"])
     skip_names = set(spec.get("skip_names", ()))
     skip_suffixes = tuple(spec.get("skip_suffixes", ()))
-    found: list[tuple[Path, str]] = []
+    found: list[Path] = []
     stack = [root]
     while stack:
         folder = stack.pop()
@@ -135,8 +146,8 @@ def source_files(root: Path, spec: Spec) -> list[tuple[Path, str]]:
             name = entry.name.lower() if sys.platform == "win32" else entry.name
             if entry.name in skip_names or not name.endswith(suffixes) or name.endswith(skip_suffixes):
                 continue
-            found.append((entry, entry.relative_to(root).as_posix()))
-    return sorted(found, key=lambda item: _sort_key(item[1]))
+            found.append(entry)
+    return found
 
 
 def grammar_of(spec: Spec, rel: str) -> str:
@@ -478,9 +489,9 @@ class Frontend:
             parser = self._parsers[grammar] = Parser(_grammar(grammar))
         return parser.parse(data).root_node
 
-    def index(self, data: bytes, rel: str) -> list[Unit]:
+    def index(self, data: bytes, rel: str, module_path: str = "") -> list[Unit]:
         root = self.parse(data, grammar_of(self.p, rel))
-        module = rel.rsplit(".", 1)[0].replace("/", ".")
+        module = (module_path or rel).rsplit(".", 1)[0].replace("/", ".")
         if module.endswith("__init__"):
             module = module[: -len("__init__")].rstrip(".")
         prefix = module + "." if self.p.get("module_prefix") and module else ""

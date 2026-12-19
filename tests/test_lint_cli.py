@@ -75,7 +75,7 @@ def test_init_creates_one_rules_file(project_dir):
         cwd=project_dir,
     )
     assert result.exit_code == 0, result.output
-    cdec = project_dir / ".cdec"
+    cdec = project_dir / ".cdec" / "main"
     assert (cdec / "rules.yaml").is_file()
     assert (cdec / "reference.xmi").is_file()
     assert (cdec / "README.md").is_file()
@@ -92,7 +92,7 @@ def test_init_creates_one_rules_file(project_dir):
 def test_init_scaffolds_usable_settings(project_dir):
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
     doc = yaml.safe_load(
-        (project_dir / ".cdec" / "rules.yaml").read_text(encoding="utf-8")
+        (project_dir / ".cdec" / "main" / "rules.yaml").read_text(encoding="utf-8")
     )
     assert doc["language"] == "python"
     assert doc["source"] == "src_tree"
@@ -124,7 +124,7 @@ def test_check_no_violations_on_unchanged_source(project_dir):
 
 def test_check_fires_on_new_class_after_init(project_dir):
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    _set_rules(project_dir / ".cdec", NO_NEW_CLASSES)
+    _set_rules(project_dir / ".cdec" / "main", NO_NEW_CLASSES)
     (project_dir / "src_tree" / "animals" / "cat.py").write_text(
         "class Cat:\n    name: str = ''\n",
         encoding="utf-8",
@@ -139,7 +139,7 @@ def test_check_fires_on_new_class_after_init(project_dir):
 
 def test_fail_on_none_reports_but_passes(project_dir):
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    _set_rules(project_dir / ".cdec", NO_NEW_CLASSES)
+    _set_rules(project_dir / ".cdec" / "main", NO_NEW_CLASSES)
     (project_dir / "src_tree" / "animals" / "cat.py").write_text(
         "class Cat:\n    name: str = ''\n",
         encoding="utf-8",
@@ -153,7 +153,7 @@ def test_automatic_exceptions_reference_resnapshots(project_dir):
     """`--automatic-exceptions reference` replaces `cdec reference update`."""
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
     _set_rules(
-        project_dir / ".cdec",
+        project_dir / ".cdec" / "main",
         NO_NEW_CLASSES
         + "  - id: public-shape-is-frozen\n"
           "    type: reference-architecture\n"
@@ -194,7 +194,7 @@ def test_check_format_json_outputs_json(project_dir):
 def test_automatic_exceptions_rules_grandfathers_violations(project_dir):
     """`--automatic-exceptions rules` replaces `cdec check --update-baseline`."""
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    _set_rules(project_dir / ".cdec", NO_NEW_CLASSES)
+    _set_rules(project_dir / ".cdec" / "main", NO_NEW_CLASSES)
     (project_dir / "src_tree" / "animals" / "cat.py").write_text(
         "class Cat:\n    pass\n",
         encoding="utf-8",
@@ -211,7 +211,7 @@ def test_automatic_exceptions_rules_grandfathers_violations(project_dir):
 def test_grandfathering_does_not_pre_approve_the_next_violation(project_dir):
     """The ratchet: today's violations are accepted, tomorrow's still fail."""
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    _set_rules(project_dir / ".cdec", NO_NEW_CLASSES)
+    _set_rules(project_dir / ".cdec" / "main", NO_NEW_CLASSES)
     (project_dir / "src_tree" / "animals" / "cat.py").write_text(
         "class Cat:\n    pass\n", encoding="utf-8"
     )
@@ -230,13 +230,13 @@ def test_grandfathering_does_not_pre_approve_the_next_violation(project_dir):
 def test_exceptions_are_written_into_rules_yaml(project_dir):
     """The whole point of the layout: one committed file carries the decision."""
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    _set_rules(project_dir / ".cdec", NO_NEW_CLASSES)
+    _set_rules(project_dir / ".cdec" / "main", NO_NEW_CLASSES)
     (project_dir / "src_tree" / "animals" / "cat.py").write_text(
         "class Cat:\n    pass\n", encoding="utf-8"
     )
     _run(["check", "--automatic-exceptions", "rules"], cwd=project_dir)
     doc = yaml.safe_load(
-        (project_dir / ".cdec" / "rules.yaml").read_text(encoding="utf-8")
+        (project_dir / ".cdec" / "main" / "rules.yaml").read_text(encoding="utf-8")
     )
     assert doc["rules"], "the hand-written rules must survive the write"
     assert doc["exceptions"], "the accepted violation must land in the same file"
@@ -246,9 +246,9 @@ def test_exceptions_are_written_into_rules_yaml(project_dir):
 def test_writing_exceptions_preserves_comments_and_messages(project_dir):
     """A tool write must not reflow the file a human maintains."""
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    path = project_dir / ".cdec" / "rules.yaml"
+    path = project_dir / ".cdec" / "main" / "rules.yaml"
     _set_rules(
-        project_dir / ".cdec",
+        project_dir / ".cdec" / "main",
         "# A comment nobody should lose.\n"
         "rules:\n"
         "  - id: no-new-classes\n"
@@ -274,7 +274,7 @@ def test_writing_exceptions_preserves_comments_and_messages(project_dir):
 def test_unknown_rule_type_names_the_known_ones(project_dir):
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
     _set_rules(
-        project_dir / ".cdec",
+        project_dir / ".cdec" / "main",
         "rules:\n  - id: nope\n    type: not-a-real-rule\n    severity: error\n",
     )
     result = _run(["check"], cwd=project_dir)
@@ -384,7 +384,7 @@ def test_check_base_ref_path(tmp_path):
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=proj)
     # Add a new class and DO NOT commit — we want it as working tree.
     (src / "animals" / "cat.py").write_text("class Cat:\n    pass\n", encoding="utf-8")
-    _set_rules(proj / ".cdec", NO_NEW_CLASSES)
+    _set_rules(proj / ".cdec" / "main", NO_NEW_CLASSES)
     # Need to commit the new file so it's parseable from the working tree
     # (cdec check parses the on-disk source). The --base-ref points at HEAD~0
     # before this commit.
@@ -493,7 +493,7 @@ FANOUT_RULES = (
 def _folder_project(project_dir: Path) -> Path:
     """An initialised project whose laws sit in two files under `.cdec/rules/`."""
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    config_dir = project_dir / ".cdec"
+    config_dir = project_dir / ".cdec" / "main"
     _set_rules(config_dir, "")  # settings only: the folder holds the laws
     folder = config_dir / "rules"
     folder.mkdir(exist_ok=True)
@@ -516,7 +516,7 @@ def test_check_runs_every_file_in_the_rules_folder(project_dir):
 def test_a_single_rules_yaml_still_runs_on_its_own(project_dir):
     """The original layout is the whole gate for a project that never splits."""
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=project_dir)
-    _set_rules(project_dir / ".cdec", FANOUT_RULES)
+    _set_rules(project_dir / ".cdec" / "main", FANOUT_RULES)
     result = _run(["check", "--format", "json"], cwd=project_dir)
     assert _violated_rules(result) == {"fanout"}
 
@@ -565,7 +565,7 @@ def test_exception_keys_survive_running_a_subset(project_dir):
     after = _run(["check", "--format", "json", "-R", "shape"], cwd=project_dir)
     assert key not in {v["key"] for v in json.loads(after.output)["violations"]}
     # ...and it was recorded in rules.yaml, the one file the tool writes.
-    assert key in (project_dir / ".cdec" / "rules.yaml").read_text(encoding="utf-8")
+    assert key in (project_dir / ".cdec" / "main" / "rules.yaml").read_text(encoding="utf-8")
 
 
 def test_an_unknown_rules_file_fails_before_parsing(project_dir):

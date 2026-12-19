@@ -9,6 +9,11 @@ flags and file formats see the **[CLI reference](CLI_REFERENCE.md)**. This docum
 catalogue only — what each constraint means, how to configure it, and what passing and
 failing code look like.
 
+> **Paths.** A project has one folder for each codebase: `.cdec/<name>/`. This document writes
+> `.cdec/rules.yaml` for the `rules.yaml` of the codebase, and the same for each other file of
+> `.cdec/`. A project with one codebase and no `.cdec/project.yaml` has these files directly in
+> `.cdec/`. See [Codebases](CLI_REFERENCE.md#30-codebases).
+
 ---
 
 ## Contents

@@ -748,7 +748,7 @@ check_locks :: proc(r: Rule, ctx: ^Context) -> (out: [dynamic]Violation, skipped
 // The reference model of a reference-architecture rule.
 rule_reference_path :: proc(r: Rule, ctx: ^Context) -> (string, string) {
 	if configured := core.get_str(r.options, "reference"); configured != "" {
-		base := core.parent_dir(core.absolute_path(ctx.config_dir)) if ctx.config_dir != "" else "."
+		base := project_root(ctx.config_dir) if ctx.config_dir != "" else "."
 		if os.is_absolute_path(configured) do return configured, ""
 		return core.join_path(base, configured), ""
 	}

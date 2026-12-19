@@ -25,14 +25,14 @@ PYTHON_DEMO_EXAMPLE = Path(__file__).parent.parent / "examples" / "python_demo"
 RULES_NO_NEW_CLASSES = (
     "language: python\n"
     "source: src_tree\n"
-    "reference: .cdec/reference.xmi\n"
+    "reference: .cdec/main/reference.xmi\n"
     "\n"
     "rules:\n  - id: no-new-classes\n    type: no-new-classes\n    severity: error\n"
 )
 
 
 def _rules_file(project) -> Path:
-    return project / ".cdec" / "rules.yaml"
+    return project / ".cdec" / "main" / "rules.yaml"
 
 
 def _run(args, cwd=None):
@@ -54,7 +54,7 @@ def project(tmp_path):
     shutil.copytree(FIXTURE_SRC, root / "src_tree")
     shutil.rmtree(root / "src_tree" / ".cdec", ignore_errors=True)
     _run(["init", "--lang", "python", "--source", "src_tree"], cwd=root)
-    (root / ".cdec" / "rules.yaml").write_text(RULES_NO_NEW_CLASSES, encoding="utf-8")
+    (root / ".cdec" / "main" / "rules.yaml").write_text(RULES_NO_NEW_CLASSES, encoding="utf-8")
     (root / "src_tree" / "animals" / "cat.py").write_text(
         "class Cat:\n    pass\n", encoding="utf-8"
     )

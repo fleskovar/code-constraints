@@ -14,6 +14,7 @@ SKIP_DIRS :: []string{"__pycache__", ".venv", "venv", ".tox", "build", "dist", "
 
 File :: struct {
 	rel:     string,
+	mod:     string,
 	parsed:  core.Parsed,
 	imports: Import_Map,
 	origins: core.Str_Map,
@@ -30,7 +31,7 @@ read_files :: proc(root: string, skip := true) -> [dynamic]File {
 		data, ok := core.read_bytes(f.abs)
 		if !ok do continue
 		p := parse_file(string(data))
-		append(&out, File{rel = f.rel, parsed = p, imports = build_import_map(p.root, p.source), origins = import_origins(p.root, p.source)})
+		append(&out, File{rel = f.rel, mod = f.mod, parsed = p, imports = build_import_map(p.root, p.source), origins = import_origins(p.root, p.source)})
 	}
 	return out
 }
@@ -244,7 +245,7 @@ parse_project :: proc(root: string) -> (^core.Project, string) {
 	project.root_path = core.absolute_path(root)
 	index: map[string]^core.Package
 	for &f in read_files(project.root_path) {
-		pkg_qn := core.package_from_rel(f.rel)
+		pkg_qn := core.package_from_rel(f.mod)
 		pkg := core.ensure_package(project, pkg_qn, &index)
 		src := f.parsed.source
 		for def in definitions(f.parsed.root) {

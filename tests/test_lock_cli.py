@@ -385,3 +385,61 @@ def test_an_unsupported_language_is_reported_as_skipped(tmp_path):
     assert result.exit_code == 0, result.output
     assert "[skipped] frozen-implementations" in result.output
     assert "fingerprinter" in result.output
+
+
+# ---------- `cdec locks`: the read-only view ----------
+
+def test_locks_shows_the_state_of_each_lock(project_dir):
+    before = (project_dir / ".cdec" / "rules.yaml").read_bytes()
+    out = _run(["locks"], cwd=project_dir)
+    assert out.exit_code == 0, out.output
+    assert "Invoice.settle — billing.py:6  [TAGGED, NOT RECORDED]" in out.output
+    assert "Invoice.describe" not in out.output  # only `--all` lists it
+    assert (project_dir / ".cdec" / "rules.yaml").read_bytes() == before
+
+    _baseline(project_dir)
+    assert "Invoice.settle — billing.py:6  [locked]" in _run(["locks"], cwd=project_dir).output
+    assert "Invoice.describe — billing.py:10  [lockable]" in _run(["locks", "--all"], cwd=project_dir).output
+
+    _edit(project_dir, "amount * 0.2", "amount * 0.3")
+    out = _run(["locks"], cwd=project_dir)
+    assert out.exit_code == 0  # `cdec check` is the gate
+    assert "[CHANGED]" in out.output
+
+    _edit(project_dir, "def settle", "def settle_all")
+    assert "STALE    Invoice.settle" in _run(["locks"], cwd=project_dir).output
+
+
+def test_locks_json_and_explicit_source(project_dir):
+    _baseline(project_dir)
+    out = _run(["locks", str(project_dir / "src_tree"), "--lang", "python", "--json"], cwd=project_dir)
+    data = json.loads(out.output)
+    assert [(r["target"], r["state"]) for r in data["targets"]] == [("Invoice.settle", "ok")]
+    assert data["summary"] == {"lockable": 4, "tagged": 1, "baselined": 1, "stale": 0}
+
+
+def test_locks_counts_a_lock_that_rules_yaml_gives(project_dir):
+    _rules(project_dir, LOCK_RULE + "traits:\n  - methods: [Invoice.describe]\n    locked: true\n")
+    assert "Invoice.describe — billing.py:10  [TAGGED, NOT RECORDED]" in _run(["locks"], cwd=project_dir).output
+
+
+@pytest.mark.parametrize("rules, args, text", [
+    (LOCK_RULE, ["--lang", "typescript"], "typescript"),
+    # A file that does not load is an error, not an empty list.
+    ("rules:\n  - id: x\n    type: no-such-rule\n", [], "no-such-rule"),
+    (LOCK_RULE + "traits:\n  - locked: true\n", [], "traits[0]"),
+])
+def test_locks_refuses_what_it_cannot_read(project_dir, rules, args, text):
+    _rules(project_dir, rules)
+    out = _run(["locks", *args], cwd=project_dir)
+    assert out.exit_code == 2
+    assert text in out.output
+
+
+def test_locks_is_not_given_to_the_odin_binary(project_dir, monkeypatch):
+    """The binary has no SOURCE, no `--json` and no state for each digest."""
+    from code_constraints import backend
+
+    monkeypatch.setenv("CDEC_BACKEND", "odin")
+    monkeypatch.chdir(project_dir)
+    assert backend.forwarded_argv(["locks", "--all"]) is None

@@ -29,12 +29,26 @@ lesson that uses the command line, read the [tutorial](TUTORIAL.md).
 1. Open a terminal in the folder of your project.
 2. Run `cdec ui`.
 
-The browser opens the home page at `http://127.0.0.1:8765`. The home page has four ways
-to open something:
+The browser opens `http://127.0.0.1:8765`. If the folder has a `cdec` project, the app opens
+it at once. If the project has several codebases, the app opens the [overview](#37-the-overview).
+
+If the folder has no project, the app asks: "Set up a cdec project in this folder?"
+
+1. Select **Set up**.
+2. Select **Add a folder…** and choose a folder with code. Do it again for each other folder.
+3. Make sure that the language is correct.
+4. Give the codebase a name, for example `backend`.
+5. Select **Set up the project**.
+
+`cdec` writes `.cdec/` in the folder where you started it. It does not change your code. To
+look around first, select **Not now**. The app then stays on the home page, and it does not
+ask again for this folder.
+
+The home page has four ways to open something. Select **Home** at the top to go there.
 
 | Choice | Use it when |
 |---|---|
-| **This folder** | You started `cdec ui` in your project. Select **Open this folder**. |
+| **This folder** | You started `cdec ui` in your project. Select **Open the project** or **Set up this folder…**. |
 | **Open a folder** | The code is in another folder. Type the path, or select **Browse…** and choose the folder. |
 | **Recent folders** | You opened the folder before. Select the path, or one of its saved views. |
 | **Open a model file** | You have a saved diagram (`.xmi` or `.json`) and no source code. |
@@ -59,7 +73,7 @@ A project in `cdec` has four parts. Each part has a page.
 
 | Part | What it is | Page |
 |---|---|---|
-| **The codebase** | The folder with your source code. | **Project** |
+| **The codebase** | The folders with your source code, in one language. A project can have several codebases. | **Project** |
 | **Class diagrams** | Models of the code. A model comes from the code (a snapshot), or you draw it (a target). | **Diagrams** |
 | **Constraints and rules** | What the code must obey. A rule is in `.cdec/rules.yaml`. A constraint tag is in the source code. | **Rules** |
 | **Check reports** | What the rules report on a model, against a baseline. | **Checks** |
@@ -97,6 +111,11 @@ You can show any model, compare any two models, and check any model.
 
 ### 2.3 Files
 
+Each codebase has its own folder in `.cdec/`, for example `.cdec/backend/`. The file
+`.cdec/project.yaml` lists the codebases. This manual writes the paths in the short form: for
+the codebase `backend`, read `.cdec/rules.yaml` as `.cdec/backend/rules.yaml`. An older project
+with one codebase has the files directly in `.cdec/`, and it needs no change.
+
 | File | Content | Who writes it |
 |---|---|---|
 | `.cdec/rules.yaml` (top part) | Settings and rules | You, and the Rules page |
@@ -125,7 +144,7 @@ shows what the project has:
 3. **The journey**: the snapshots, the plans, the rules, the locks and the accepted issues, in
    this order, with arrows between them. Select a box to open its page. **Getting started**
    opens the milestones of your journey. Each milestone shows its state and a button for its step.
-4. **Code folder**: the only folder that cdec analyzes. See below.
+4. **Code folders**: the only folders that cdec analyzes. See below.
 5. **What do you want to do?** One button for each task. A button opens a wizard or a page.
 
 #### The timeline of the project
@@ -145,37 +164,60 @@ drawer. The model menus of the other pages also list the snapshots, under **Snap
 
 After you change the source code, select **Re-parse** at the top of the window.
 
-#### Code folder
+#### Code folders
 
-The `.cdec/` folder can be at the root of the project while the code is in a sub-folder. For
-example, `.cdec/` is in `C:\\project` and the code is in `C:\\project\\app`.
+The `.cdec/` folder can be at the root of the project while the code is in one or more
+sub-folders. For example, `.cdec/` is in `project`, and the code is in `project/src/code` and
+`project/Editor/src`.
 
-1. On the Project page, find **Code folder**.
-2. Select **Change…**, open the folder that holds the code, and select **Use this folder**.
+1. On the Project page, find **Code folders**.
+2. Select **Change…**.
+3. Select **Add a folder…**, open a folder that holds code, and select **Use this folder**.
+4. Do step 3 again for each other folder. To take a folder out of the list, select **Remove**.
+5. Select **Save the folders**.
 
-cdec then analyzes only that folder. Tests, documentation and other folders outside it are
-ignored. The app writes the `source:` setting of `rules.yaml`.
+cdec then analyzes only these folders. In the example, it ignores `project/Editor/misc` and
+`project/misc`. The app writes the `source:` setting of `rules.yaml`.
 
-Class names come from the code folder. After a change, select **Accept the code as the
-reference…**, so the reference has the same names.
+Package names start at each folder. Choose the folder that your imports start from. After a
+change, select **Accept the code as the reference…**, so the reference has the same names.
 
-Four steps read the code. **The folder of each step** shows the folder that each step reads
-now, and whether it is the code folder or a folder of its own. Give a step its own folder only
-when that step must see less code or other code. For example, the check covers one service of a
+> **NOTE:** If two folders have a package of the same name, the model shows one package with
+> the classes of both. If the two packages are not related, make two codebases.
+
+Four steps read the code. **The folders of each step** shows the folders that each step reads
+now, and whether they are the code folders or folders of its own. Give a step its own folders
+only when that step must see less code or other code. For example, the check covers one service of a
 monorepo, and the diagrams show every service.
 
-| Step | What it does with its folder |
+| Step | What it does with its folders |
 |---|---|
 | **Diagrams** | Shows the diagrams of the code on the Diagrams page. **Open in editor** and **Reveal** find the files here. |
 | **Snapshots** | Parses the code for **Take a snapshot**, the checkpoints, and **Accept the code as the reference**. |
 | **Plans** | Gives the code that a plan or a proposal is compared with. Green is what this code must still build. |
 | **Check** | Gives the code that `cdec check` and the Checks page analyze: the rules, the tags and the locks. |
 
-Select **Change…** to give a step its own folder, and **Reset** to go back to the code folder.
+Select **Change…** to give a step its own folders, and **Reset** to go back to the code folders.
 The app writes the `scopes:` setting of `rules.yaml`.
 
-Class names come from the folder. If **Check** and **Snapshots** read different folders, the
+Class names come from the folders. If **Check** and **Snapshots** read different folders, the
 check can report every class as changed. The page shows a warning in that case.
+
+#### Several codebases
+
+A project can hold several codebases, for example a backend in Python and a frontend in
+Svelte, or one for each service. Each codebase has its own language, code folders, rules,
+reference, accepted issues, locks and timeline.
+
+1. On the Project page, in the panel on the right, select **Add a codebase…**.
+2. Choose the folders with its code, the language and a name.
+3. If the project has one codebase with no name, give that codebase a name too. Its files move
+   to their own folder in `.cdec/`. Its rules, accepted issues, locks and history stay the same.
+4. Select **Add the codebase**.
+
+The app opens the new codebase. A list at the top of the window shows the codebase that the
+pages show. Choose another codebase in this list to see the same page for it. Select **All
+codebases…** to open the [overview](#37-the-overview).
 
 #### Proposals to review
 
@@ -426,6 +468,16 @@ A wizard is a short dialog with steps. Use **Back** and **Next** to move between
 `cdec` never edits your source code. When a task needs a change in the code, the wizard
 gives you the exact text to paste.
 
+### 3.7 The overview
+
+The overview is the first page of a project with several codebases. It has one row for each
+codebase: the language, the code folders, the number of classes and the result of the check.
+The app checks one codebase after the other, so the results come in one at a time.
+
+- Select the name of a codebase or **Open** to go to its Project page.
+- Select **Open the check** to see its report.
+- Select **Add a codebase…** to add one.
+
 ---
 
 ## 4. Choose your path
@@ -455,10 +507,11 @@ Both paths use the same four ideas:
 
 ### Step 1. Open the folder and create the project config
 
-1. Run `cdec ui` in the folder of the project.
-2. Select **Open this folder**.
-3. On the Project page, select **Adopt an existing codebase**.
-4. Select **Create the project config**.
+1. Run `cdec ui` in the folder of the project. The app asks to set up the project.
+2. Select **Set up**.
+3. Add the folders with the code, and give the codebase a name.
+4. In **Start**, choose **Adopt the code that exists**.
+5. Select **Set up the project**.
 
 The app writes three things:
 
@@ -564,10 +617,12 @@ On the Project page, select **Run the check automatically**. See [section 7.9](#
 
 ### Step 1. Open the folder and create the project config
 
-1. Run `cdec ui` in the folder of the project. An empty folder is correct.
-2. If the folder has no code, choose the language in **Open a folder**. Then select **Open the folder**.
-3. On the Project page, select **Start a new design**.
-4. Select **Create the project config**.
+1. Run `cdec ui` in the folder of the project. The app asks to set up the project. An empty
+   folder is correct.
+2. Select **Set up**.
+3. Add the folder where the code will be. Choose the language, and give the codebase a name.
+4. In **Start**, choose **Start a new design**.
+5. Select **Set up the project**.
 
 ### Step 2. Draw the target model
 
@@ -882,7 +937,10 @@ The three answers to a failed check:
 | Problem | Cause | Action |
 |---|---|---|
 | The home page has no **This folder** card. | You opened the app from another machine. | Open the app at `127.0.0.1` on the machine that runs `cdec ui`. |
-| **Open this folder** is not there. | The folder has no source code that the app knows. | Choose the language in **Open a folder**, then open the folder. |
+| The app does not ask to set up the project. | You selected **Not now** before. | On the home page, select **Set up this folder…**. |
+| The app opens a project, and you want another folder. | `cdec ui` opens the project of the folder where you start it. | Select **Home**, then **Open a folder**. |
+| A class is missing from the diagram. | Its file is not in the code folders. | Add the folder in **Code folders**, then select **Re-parse**. |
+| The app reports an error in `.cdec/project.yaml`. | The file lists a codebase that has no folder. | Correct the list, or put the folder back. |
 | The app does not show a new feature. | The `cdec` on your path is old. | Run `.venv/Scripts/python.exe -m code_constraints.cli ui`. |
 | The browser does not open a page. | Another program uses port 8765. | Run `cdec ui --port 8790`. |
 | The diagram does not show a change in the code. | The app shows the last parse. | Select **Re-parse**. |
@@ -904,11 +962,14 @@ The three answers to a failed check:
 | Task | Page |
 |---|---|
 | Open a folder, a recent project or a model file | Home |
-| Set up a project | Project |
+| Set up a project | The question at the start, or Home, **Set up this folder…** |
+| Add a codebase | Project or the overview, **Add a codebase…** |
+| Go to another codebase | The list at the top of the window |
+| See the check of every codebase | The list at the top, **All codebases…** |
 | Find the next step, start any task | Project |
 | See what the project has, open a diagram or a file | Project, **Timeline**, or Diagrams, **Open…** |
 | Review a proposal of an agent | The notice at the top, or Project |
-| Choose the folder of the code | Project, **Code folder** |
+| Choose the folders with the code | Project, **Code folders** |
 | See the code as a diagram | Diagrams |
 | Compare two models | Diagrams, **Original** and **New** |
 | Draw or change the target | Diagrams, **Edit**, **Set as goal…** |

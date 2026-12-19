@@ -8,10 +8,22 @@ export type Lang =
   | "lua"
   | "julia";
 
+export const LANG_LABELS: Record<Lang, string> = {
+  python: "Python",
+  csharp: "C#",
+  typescript: "TypeScript",
+  svelte: "Svelte 5",
+  odin: "Odin",
+  lua: "Lua",
+  julia: "Julia",
+};
+
 export interface ProjectInfo {
   id: string;
   path: string;
   lang: Lang;
+  /** The name of the codebase. Then `path` is the folder that holds `.cdec/`. */
+  codebase: string;
 }
 
 export interface XmiInfo {
@@ -466,6 +478,7 @@ export interface RecentPath {
   id: string;
   path: string;
   lang: Lang;
+  codebase: string;
   last_used: number;
   /** False when the folder is gone from the disk. */
   exists: boolean;
@@ -824,14 +837,42 @@ export interface CheckResult {
   finished: string;
 }
 
-/** The folder that `cdec ui` ran in: the first choice of the home page. */
+/** One codebase of a project, and how to open it. */
+export interface CodebaseInfo {
+  /** Empty for a project with no `project.yaml`: it has one codebase. */
+  name: string;
+  path: string;
+  /** Empty when its rules.yaml has a fault (`error`). */
+  lang: Lang | "";
+  folders: string[];
+  error: string;
+}
+
+/** The project that holds a folder. With no folder asked for: the one that
+ *  `cdec ui` ran in. */
 export interface StartInfo {
   cwd: string;
-  /** The source folder to open. */
-  path: string;
+  /** The folder that holds `.cdec/`, or the folder that was asked for. */
+  root: string;
+  /** The language that the files show, when there is no project. */
   lang: Lang | null;
-  /** True when the folder has a `.cdec/rules.yaml`. */
+  /** True when the folder is in a cdec project. */
   configured: boolean;
+  codebases: CodebaseInfo[];
+  /** A fault in `.cdec/project.yaml`. */
+  error: string;
+}
+
+/** `cdec init` and `cdec codebase add`. */
+export interface NewCodebase {
+  root: string;
+  name: string;
+  lang: Lang;
+  sources: string[];
+  /** Empty: the server decides from the code. */
+  journey: Journey | "";
+  /** The name for the codebase of a project that has no `project.yaml`. */
+  first: string;
 }
 
 export interface FolderListing {
@@ -879,8 +920,8 @@ export interface PendingProposal {
 /** The folder of one step. `source` is the default of every step. */
 export interface ScopeRow {
   step: "source" | "diagrams" | "snapshots" | "proposals" | "check";
-  folder: string;
-  /** False: the step reads the default folder. */
+  folders: string[];
+  /** False: the step reads the default folders. */
   own: boolean;
 }
 
@@ -977,8 +1018,8 @@ export interface JourneyStatus {
   language: string | null;
   source: string | null;
   scopes: ScopeRow[];
-  /** The folder that the Diagrams page reads now. */
-  diagrams_folder: string;
+  /** The folders that the Diagrams page reads now. */
+  diagrams_folders: string[];
   journey: Journey | "";
   reference: boolean;
   /** Rules that are on. */
@@ -1132,13 +1173,12 @@ export const api = {
   journey(projectId: string): Promise<JourneyStatus> {
     return jsonFetch(`/api/projects/${projectId}/journey`);
   },
-  /** `cdec init` for the open project. */
-  journeyInit(projectId: string, journey: Journey, source = ""): Promise<JourneyStatus> {
-    return postJson(`/api/projects/${projectId}/journey/init`, { journey, source });
+  addCodebase(body: NewCodebase): Promise<ProjectInfo> {
+    return postJson("/api/codebases", body);
   },
-  /** Set the folder of one step. An empty folder: the step reads the default. */
-  setScope(projectId: string, step: string, folder: string): Promise<JourneyStatus> {
-    return postJson(`/api/projects/${projectId}/scope`, { step, folder }, "PUT");
+  /** Set the folders of one step. No folder: the step reads the default. */
+  setScope(projectId: string, step: string, folders: string[]): Promise<JourneyStatus> {
+    return postJson(`/api/projects/${projectId}/scope`, { step, folders }, "PUT");
   },
   /** `cdec set --backend`: the engine that parses and analyzes the code. */
   setBackend(projectId: string, backend: Backend): Promise<JourneyStatus> {
@@ -1172,8 +1212,8 @@ export const api = {
     const q = new URLSearchParams({ subject, baseline });
     return jsonFetch(`/api/projects/${projectId}/rules?${q}`);
   },
-  start(): Promise<StartInfo> {
-    return jsonFetch("/api/start");
+  start(path = ""): Promise<StartInfo> {
+    return jsonFetch(`/api/start?path=${encodeURIComponent(path)}`);
   },
   folders(path = ""): Promise<FolderListing> {
     return jsonFetch(`/api/fs?path=${encodeURIComponent(path)}`);
@@ -1406,11 +1446,11 @@ export const api = {
   setAgentHook(projectId: string, on: boolean): Promise<TimelineInfo> {
     return postJson(`/api/projects/${projectId}/agent-hook`, { on }, "PUT");
   },
-  registerProject(path: string, lang: Lang): Promise<ProjectInfo> {
+  registerProject(path: string, lang: Lang, codebase = ""): Promise<ProjectInfo> {
     return jsonFetch("/api/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ path, lang }),
+      body: JSON.stringify({ path, lang, codebase }),
     });
   },
   listProjects(): Promise<ProjectInfo[]> {

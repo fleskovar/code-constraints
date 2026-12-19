@@ -37,6 +37,7 @@ configuration, and a passing *and* failing example — see the
    - [The behaviour model](#29-the-behaviour-model-cdec-esd-cdec-effects) — execution spine diagrams, effect queries and traces
    - [The solution architecture](#210-the-solution-architecture-cdec-architecture) — containers, stores, topics and their relations
 3. [`.cdec/rules.yaml`](#3-cdecrulesyaml)
+   - [Codebases](#30-codebases) — several codebases in one project
    - [Settings](#31-settings)
    - [`rules:`](#32-rules)
    - [`exceptions:`](#33-exceptions)
@@ -59,7 +60,10 @@ code-constraints parses a source tree into a language-agnostic UML model, serial
 **XMI 2.1** as the on-disk source of truth. From there it can diagram the code in the
 browser, diff two snapshots, and enforce architectural constraints.
 
-**One file, one command.** Everything a project commits lives in `.cdec/rules.yaml`, and
+A project is a collection of **codebases**. Each codebase has one language, one or more
+source folders, and its own rules in `.cdec/<name>/` ([§3.0](#30-codebases)).
+
+**One file, one command.** The rules of a codebase live in its `rules.yaml`, and
 `cdec check` is the whole gate. Four kinds of rule run inside it. They share a rule
 catalogue but no logic, and they answer different questions:
 
@@ -175,19 +179,59 @@ directory. Every subcommand below is non-interactive and CI-safe.
 
 #### `cdec init`
 
-Scaffold a `.cdec/` folder (config, rule templates, baseline, README) and snapshot an
-initial `reference.xmi` from the source.
+Set up a project. The command writes `.cdec/project.yaml` (the list of codebases) and
+`.cdec/<name>/` with the `rules.yaml` and the first `reference.xmi` of one codebase.
 
 ```
-cdec init [--config .cdec] [--lang python] [--source .] [--force]
+cdec init [--config .cdec] [--lang python] [--source DIR]... [--name main] [--force]
 ```
 
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `--config` | `.cdec` | Directory to create. |
 | `--lang` | `python` | `python \| csharp \| odin \| lua \| julia \| typescript \| svelte`. |
-| `--source` | `.` | Source tree that `cdec check` will parse; also snapshotted into `reference.xmi`. |
+| `--source` | `.` | A folder with the code. Repeat it for several folders. |
+| `--name` | `main` | The name of the codebase, and of its folder in `.cdec/`. |
 | `--force` | off | Overwrite existing files instead of refusing. |
+| `--migrate` | off | Fold the files of an older `cdec` into `rules.yaml` and delete them. |
+
+For code in two folders, with nothing else in the analysis:
+
+```bash
+cdec init --lang csharp --source src/code --source Editor/src
+```
+
+A project that already has `.cdec/rules.yaml` keeps that layout.
+
+#### `cdec codebase`
+
+List the codebases of the project, or add one:
+
+```
+cdec codebase list
+cdec codebase add NAME --lang L --source DIR [--source DIR]... [--first NAME] [--yes]
+```
+
+```bash
+cdec codebase add frontend --lang svelte --source frontend/src
+```
+
+A project with `.cdec/rules.yaml` has one codebase with no name. The first
+`cdec codebase add` gives it the name of `--first` (default `main`) and moves its files to
+`.cdec/<first>/`. The command asks before the move; `--yes` skips the question. The rules, the
+issue keys, the exceptions, the locks and the history stay valid.
+
+#### `--codebase NAME`
+
+Every command that reads the project config accepts `--codebase NAME`, for example
+`cdec exceptions list --codebase backend`. A project with one codebase does not need it. In a project
+with several codebases:
+
+- `cdec check` runs on every codebase.
+- `cdec init`, `cdec codebase`, `cdec update-assets` and `cdec agent-hook` work on the project.
+- Each other command needs the option. Without it, the command stops and lists the names.
+
+`--config .cdec/backend` has the same effect as `--codebase backend`.
 
 #### `cdec set`
 
@@ -202,7 +246,7 @@ cdec set --backend python    # the Python engines (the default)
 The command writes `backend:` into `.cdec/rules.yaml` and keeps every other byte. With
 `backend: odin`:
 
-- `cdec parse`, `convert`, `diff`, `diff-vs-xmi`, `diff-xmi`, `check`, `exceptions` and `locks`
+- `cdec parse`, `convert`, `diff`, `diff-vs-xmi`, `diff-xmi`, `check` and `exceptions`
   run in the Odin binary. `cdec check -A reference` and `-A all` stay in Python, because the
   Python side records the checkpoint in the project history.
 - Every other command, the web viewer and the MCP tools stay in Python. They parse the code,
@@ -284,6 +328,12 @@ Both commands need the `apm` command on `PATH`. If an apm command fails, they ex
 exit code of apm. Git does not track `.cdec_cache/`. Thus on a new clone, run
 `cdec apm install`, not `apm install`.
 
+To update the agent files of a project, upgrade code-constraints, then run `cdec apm install`
+in the project. Commit the changed files and `apm.lock.yaml`. APM keeps a deployed file that
+you changed by hand, and it names the file in the output. To get the new version of that file,
+move your copy to another folder and run the command again. If the project uses the shim, also
+run `cdec update-assets --no-agents`.
+
 ### 2.2 Parsing, rendering & diffing
 
 #### `cdec parse`
@@ -358,8 +408,9 @@ cdec check [--config .cdec] [--source DIR] [--lang L] [--rules-file NAME] \
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `--config` | `.cdec` | Folder holding `rules.yaml`. |
-| `--source` | from `rules.yaml` | Override the source tree. |
+| `--codebase` | every codebase | Check one codebase of the project. |
+| `--config` | `.cdec` | The `.cdec/` folder, or the folder of one codebase. |
+| `--source` | from `rules.yaml` | Override the source folders with one folder. |
 | `--lang` | from `rules.yaml` | Override the language. |
 | `--rules-file` | all of them | Run only the rules in these files from `.cdec/rules/`. Repeatable, or comma-separated. Short form `-R`. Needs the folder layout — see below. |
 | `--reference` | from `rules.yaml` / `.cdec/reference.xmi` | Baseline model for `scope: diff` rules and for `reference-architecture`. |
@@ -379,6 +430,20 @@ Baseline resolution order: `--base-ref` → `--reference` → the `reference:` s
 `rules.yaml` → `.cdec/reference.xmi`. Rules declared `scope: diff` are **skipped** (not
 failed) when no baseline is available, and the report says so — a rule that could not run
 must never look like one that passed.
+
+#### A project with several codebases
+
+`cdec check` runs on every codebase and prints one section for each. The exit code is the
+worst one. `--format json` gives one report for each codebase:
+
+```json
+{"codebases": {"backend": {"summary": {}}, "frontend": {"summary": {}}}}
+```
+
+With one codebase, the output has no sections and no `codebases` key. The options that name
+one model or one file need `--codebase` when there are several: `--source`, `--lang`,
+`--reference`, `--rules-file`, `--json-out` and `--log-out`. The settings `output.json` and
+`output.log` of each `rules.yaml` also work: each codebase then writes its own file.
 
 #### Two rule layouts, and `--rules-file`
 
@@ -538,6 +603,8 @@ cdec locks [SOURCE] [--lang L] [--config .cdec] [--all] [--json]
 
 Read-only. Shows what is frozen and whether each entry still matches; `--all` also lists
 every *lockable* element, so you can see what you could freeze before you tag it.
+The exit code is 0 also when a lock does not match. It is 2 for a language with no lock
+support and for a `rules.yaml` that does not load.
 Verification is `cdec check`; recording is `cdec check --automatic-exceptions locks`.
 
 #### Finding code that does the same job
@@ -778,11 +845,21 @@ views, not your code.
 > Port 8000 is reserved by Windows `http.sys` on some machines; 8765 is the default for
 > that reason. Change with `--port`.
 
-`cdec ui` needs no argument. The home page offers four ways to start:
+`cdec ui` needs no argument. What opens depends on the folder that you start it in:
+
+| The folder | The viewer opens |
+|---|---|
+| A cdec project with one codebase | The **Project** page. |
+| A cdec project with several codebases | The overview: each codebase with its folders, its number of classes and the result of its check. |
+| No cdec project | The home page, with the question "Set up a cdec project in this folder?". |
+
+A sub-folder of a project opens the project. The list at the top of the window goes to another
+codebase, and **All codebases…** goes back to the overview. **Home** opens the home page. It
+offers four ways to start:
 
 | Choice | Result |
 |---|---|
-| **This folder** | The folder that the command ran in. For a cdec project, the viewer reads the source folder and the language from `rules.yaml`. |
+| **This folder** | The folder that the command ran in: **Open the project**, or **Set up this folder…**. The setup asks for the folders with the code, the language and a name. |
 | **Open a folder** | A path that you type, or choose with **Browse…**. The viewer detects the language. |
 | **Recent folders** | The folders that the viewer opened before, each with its saved views. |
 | **Open a model file** | A `.xmi` or `.json` model file, with no source code. A second file gives a comparison. |
@@ -821,7 +898,10 @@ Each task of the CLI has a place in the viewer:
 |---|---|---|
 | Open a project | Home: **This folder**, **Open a folder** (with **Browse…**), **Recent folders** | `cdec ui parse PATH` |
 | Open a model file, or compare two model files | Home: **Open a model file** | `cdec diff-xmi` |
-| Set up a project | **Project** | `cdec init` |
+| Set up a project | The question at the start, or Home: **Set up this folder…** | `cdec init` |
+| Choose the folders with the code | **Project**, **Code folders**, **Change…** | an edit of `source:` and `scopes:` |
+| Add a codebase | **Project** or the overview, **Add a codebase…** | `cdec codebase add` |
+| See the state of every codebase | The list at the top, **All codebases…** | `cdec check`, `cdec codebase list` |
 | Choose the analysis backend | **Project**, **Analysis backend** | `cdec set --backend odin` |
 | Fold the files of an older cdec into `rules.yaml` | **Project** | `cdec init --migrate` |
 | Add a rule | **Add a rule** wizard: choose, fill in a form, try it on the code of today, turn it on | an edit of `rules:`, then `cdec exceptions allow` for the issues that you accept |
@@ -883,7 +963,7 @@ auto-detected when `--lang` is omitted. The viewer continues the view that the p
 last seen in. A path that is new to this folder gets the view `Untitled 1`.
 
 ```
-cdec ui parse [PATH] [--lang L] [--host 127.0.0.1] [--port 8765]
+cdec ui parse [PATH] [--lang L] [--codebase NAME] [--host 127.0.0.1] [--port 8765]
 ```
 
 #### `cdec propose`
@@ -1189,12 +1269,43 @@ Created by `cdec init`. Commit everything except `cache/`.
 
 ```
 .cdec/
-├── rules.yaml       # settings, rules, exceptions, lock digests — the whole contract
-├── reference.xmi    # committed reference snapshot
-├── README.md        # human notes (generated)
-├── .gitignore       # ignores cache/
-└── cache/           # transient parse artefacts (gitignored)
+├── project.yaml         # the list of the codebases
+├── backend/             # one folder for each codebase
+│   ├── rules.yaml       # settings, rules, exceptions, lock digests — the whole contract
+│   ├── reference.xmi    # committed reference snapshot
+│   ├── history/         # the decision log
+│   ├── snapshots/       # the Timeline
+│   ├── proposals/       # the plans that wait for a review
+│   ├── README.md        # human notes (generated)
+│   ├── .gitignore       # ignores cache/
+│   └── cache/           # transient parse artefacts (gitignored)
+└── frontend/
+    └── …
 ```
+
+### 3.0 Codebases
+
+`.cdec/project.yaml` is the master file. Each name in it is a folder next to it:
+
+```yaml
+codebases:
+  - backend
+  - frontend
+```
+
+The codebases are independent. Each one has its own language, folders, rules, reference,
+exceptions, locks and Timeline. A rule of one codebase does not see the classes of another.
+
+- A name has letters, digits, `-` and `_`. The names of the folders that cdec uses, for
+  example `rules` and `history`, are not permitted.
+- A name in the list with no folder is a configuration error (exit code 2).
+- Paths in `rules.yaml` are relative to the project root: the folder that holds `.cdec/`.
+
+**The layout with one file.** A project with no `project.yaml` has one codebase, and its files
+are directly in `.cdec/`: `.cdec/rules.yaml`, `.cdec/reference.xmi`, `.cdec/history/`. This
+layout stays valid. This document and the other guides write the paths in this short form. For
+a named codebase, read `.cdec/rules.yaml` as `.cdec/<name>/rules.yaml`, and the same for each
+other file.
 
 `rules.yaml` has four top-level parts. You write the first two; the tool writes the last
 two, into a marked section at the end of the file:
@@ -1223,7 +1334,7 @@ locks:                            # approved digests — §3.4
 regenerates only what is below it, so the comments and `message:` blocks that make a failed
 build teach something are never reflowed or deleted.
 
-> **Upgrading?** Older versions split the same content across `config.yaml`,
+> **Upgrading from an older version?** Older versions split the same content across `config.yaml`,
 > `baseline.yaml` and `locks.yaml`. All three are still read when present, so nothing
 > breaks on upgrade, and `cdec init --migrate` folds them into `rules.yaml` and deletes
 > them. `cdec check` prints a one-line note while they remain.
@@ -1234,9 +1345,9 @@ Top-level keys that say what to check and where.
 
 ```yaml
 language: python                 # python | csharp | odin | lua | julia | typescript | svelte
-source: .                        # source tree, relative to the project root
-scopes:                          # optional: one folder for one step
-  snapshots: src/app
+source: [src/code, Editor/src]   # one folder or a list, relative to the project root
+scopes:                          # optional: other folders for one step
+  snapshots: src/code
 reference: .cdec/reference.xmi   # default baseline model; omit to require --base-ref
 output:
   json: null                     # optional default for --json-out
@@ -1246,14 +1357,33 @@ output:
 | Key | Required | Meaning |
 |-----|----------|---------|
 | `language` | yes | Parser to use: `python`, `csharp`, `odin`, `lua`, `julia`, `typescript` or `svelte`. |
-| `source` | yes | The code folder: cdec analyzes this folder and ignores the rest of the project. It is resolved relative to the project root. |
-| `scopes` | no | One folder for one step: `diagrams` (the code in the viewer), `snapshots` (`-A reference`, `cdec history add`), `proposals` (`cdec propose`, `cdec design --from code`), `check` (`cdec check`, `cdec exceptions`). A step with no entry reads `source`. Another key is an error. `--source` overrides both. |
+| `source` | yes | The code folders: one path or a list of paths, relative to the project root. cdec analyzes these folders and ignores the rest of the project. See below. |
+| `scopes` | no | Other folders (one path or a list) for one step: `diagrams` (the code in the viewer), `snapshots` (`-A reference`, `cdec history add`), `proposals` (`cdec propose`, `cdec design --from code`), `check` (`cdec check`, `cdec exceptions`). A step with no entry reads `source`. Another key is an error. `--source` overrides both. |
 | `reference` | no | Default baseline model. Omit it and `scope: diff` rules need `--base-ref`. |
 | `output.json` | no | Default path for the JSON report (`--json-out` overrides). |
 | `output.log` | no | Default path for the teed human log (`--log-out` overrides). |
 | `backend` | no | `python` (default) or `odin`: the engine that parses and analyzes the code (`cdec set --backend`). `CDEC_BACKEND` overrides it. |
 
-Class names come from the parsed folder. Two steps that compare their models need matching
+#### Several source folders
+
+```yaml
+source:
+  - src/code
+  - Editor/src
+```
+
+cdec reads `src/code` and `Editor/src`. It does not read `Editor/misc` or `misc`, because they
+are not in the list. No `exclude:` setting is necessary.
+
+- **Package names start at each folder.** `Editor/src/panels/main.py` is in the package
+  `panels`, not in `Editor.src.panels`. List the folder that your imports start from.
+- **The folders are one model.** A class in one folder can extend a class in another one.
+- **A file belongs to one folder.** If one folder is in another, the file belongs to the inner
+  one. cdec reads it one time.
+- **Equal package names merge.** If two folders each have a package `utils`, the model has one
+  package `utils`. If the two are not related, make them two [codebases](#30-codebases).
+
+Class names come from the folders. Two steps that compare their models need matching
 folders: `check` with `snapshots`, and `proposals` with the folder that the proposal was
 written for.
 
@@ -1906,7 +2036,7 @@ session. They are one line of real work, because the gate is one command:
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-python -m code_constraints.cli check --config .cdec --source .
+python -m code_constraints.cli check --config .cdec
 echo "code-constraints checks passed."
 ```
 
@@ -1938,6 +2068,13 @@ jobs:
 
 `fetch-depth: 0` matters whenever you use `--base-ref` — the runner needs the baseline
 commit in history. Drop `--base-ref` to gate against the committed `reference.xmi` instead.
+
+With several codebases, `--json-out` needs `--codebase`. Use this command instead. It writes one
+report for all codebases, and it shows the report in the log when the check fails:
+
+```bash
+cdec check --format json > report.json || { cat report.json; exit 1; }
+```
 
 When a change is intentional, the author accepts it locally — `cdec exceptions allow` for a
 single issue, or `cdec check --automatic-exceptions reference` for an approved
@@ -1980,7 +2117,7 @@ repos:
 ### 7.7 Rejecting bypassed runs
 
 A `--bypass-locks` run passes on purpose, so a protected branch has to reject it
-explicitly:
+explicitly. With several codebases, test the `summary` of each report in `codebases`:
 
 ```bash
 cdec check --json-out report.json

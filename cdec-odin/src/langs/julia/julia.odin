@@ -40,7 +40,7 @@ read_files :: proc(root: string) -> [dynamic]File {
 		data, ok := core.read_bytes(f.abs)
 		if !ok do continue
 		p := core.parse_with(ts_julia.tree_sitter_julia(), string(data))
-		append(&out, File{rel = f.rel, parsed = p, pkg = core.package_from_rel(f.rel), shim = using_has_shim(p.root, p.source)})
+		append(&out, File{rel = f.rel, parsed = p, pkg = core.package_from_rel(f.mod), shim = using_has_shim(p.root, p.source)})
 	}
 	return out
 }

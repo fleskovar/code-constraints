@@ -12,11 +12,11 @@ The method is in docs/ABSTRACTION_CANDIDATES.md.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import Any
 
 from code_constraints.abstraction.compare import KINDS, VERDICTS, Match, find_matches
 from code_constraints.abstraction.frontend import Frontend, Unit, languages, profile, source_files
+from code_constraints.core.sources import Source, SourceTree
 
 DEFAULT_THRESHOLD = 0.8
 DEFAULT_MIN_TOKENS = 40
@@ -30,18 +30,18 @@ def hint(verdict: str) -> str:
     return hints[verdict]
 
 
-def index_tree(root: Path, lang: str) -> list[Unit]:
+def index_tree(root: Source, lang: str) -> list[Unit]:
     """Index each function, method and class of a source tree. A file that cannot be
     read is skipped with a message on stderr."""
     fe = Frontend(lang)
     units: list[Unit] = []
-    for path, rel in source_files(root, fe.p):
+    for path, rel, module in source_files(SourceTree.of(root), fe.p):
         try:
             data = path.read_bytes()
         except OSError as exc:
-            print(f"cdec abstractions: skip {rel}: {exc}", file=sys.stderr)
+            print(f"cdec abstractions: skip {rel.as_posix()}: {exc}", file=sys.stderr)
             continue
-        units += fe.index(data, rel)
+        units += fe.index(data, rel.as_posix(), module.as_posix())
     return units
 
 
@@ -62,7 +62,7 @@ def _row(match: Match) -> dict[str, Any]:
 
 
 def find_candidates(
-    root: str | Path,
+    root: str | Source,
     lang: str,
     threshold: float = DEFAULT_THRESHOLD,
     min_tokens: int = DEFAULT_MIN_TOKENS,
@@ -77,7 +77,7 @@ def find_candidates(
         except backend.EngineError as exc:
             raise ValueError(str(exc)) from exc
         return rows
-    units = index_tree(Path(root).resolve(), lang)
+    units = index_tree(SourceTree.of(root), lang)
     return [_row(m) for m in find_matches(units, threshold, min_tokens)]
 
 

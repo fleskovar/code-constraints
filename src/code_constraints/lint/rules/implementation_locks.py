@@ -24,9 +24,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from code_constraints.core.model import SourceLocation
+from code_constraints.core.sources import Source
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, RuleSkipped, Violation
 
@@ -39,7 +40,7 @@ LOCKABLE_LANGUAGES = ("python", "csharp", "odin", "lua", "julia")
 
 
 def yaml_locked(
-    source: Path, language: str, config_dir: Path | None, project: Project | None = None
+    source: Source, language: str, config_dir: Path | None, project: Project | None = None
 ) -> list[str]:
     """The classes and methods that a `locked:` trait in rules.yaml freezes.
 
@@ -61,6 +62,73 @@ def yaml_locked(
 
         project = parse_source(source, language, config_dir)
     return locked_targets(project)
+
+
+def lock_overview(source: Source, language: str, config_dir: Path) -> dict[str, Any]:
+    """Every lockable element with the state of its lock, for `cdec locks` and the
+    `cdec_locks` MCP tool. Read-only.
+
+    `state` is `lockable`, `ok`, or the kind of the lock violation that
+    `cdec check` reports (`missing`, `changed`, `unlocked`, `algo-mismatch`).
+    """
+    from code_constraints.core.rulesdoc import RULES_FILENAME
+    from code_constraints.core.traits import TraitsError
+    from code_constraints.lint.config import ConfigError, load_rules
+    from code_constraints.lint.pipeline import PipelineError
+    from code_constraints.lock import (
+        LockOptions,
+        check_locks,
+        collect_targets,
+        is_locked_target,
+        load_locks,
+    )
+
+    try:
+        rules = load_rules(config_dir).of_type("implementation-locks")
+    except ConfigError:
+        if (config_dir / RULES_FILENAME).is_file():
+            raise
+        rules = []  # no configuration: the tags in the source still count
+    rule = next((r for r in rules if isinstance(r, ImplementationLocks)), None)
+    # The targets come first: they refuse a language with no fingerprinter.
+    options = rule.lock_options() if rule else LockOptions()
+    targets = collect_targets(source, language, options)
+    if rule:
+        try:
+            options = rule.lock_options(yaml_locked(source, language, config_dir))
+        except (TraitsError, PipelineError) as exc:
+            raise ConfigError(str(exc)) from exc
+    entries = load_locks(config_dir)
+    problems = {v.target: v.kind for v in check_locks(source, language, entries, options).violations}
+
+    rows = []
+    for t in targets:
+        entry = entries.get(t.target)
+        rows.append(
+            {
+                "target": t.target,
+                "kind": t.kind,
+                "file": t.file,
+                "line": t.line,
+                "tagged": is_locked_target(t, options.patterns),
+                "baselined": entry is not None,
+                "digest": entry.digest if entry else None,
+                "state": problems.get(t.target, "ok" if entry else "lockable"),
+            }
+        )
+    names = {t.target for t in targets}
+    stale = [name for name in entries if name not in names]
+    return {
+        "rule_configured": rule is not None,
+        "targets": rows,
+        "stale_entries": stale,
+        "summary": {
+            "lockable": len(rows),
+            "tagged": sum(1 for r in rows if r["tagged"]),
+            "baselined": sum(1 for r in rows if r["baselined"]),
+            "stale": len(stale),
+        },
+    }
 
 
 @register("implementation-locks")
@@ -88,7 +156,7 @@ class ImplementationLocks(Rule):
             patterns=[str(t) for t in targets] + list(locked),
         )
 
-    def _resolve(self, ctx: RuleContext) -> tuple[Path, str, Path]:
+    def _resolve(self, ctx: RuleContext) -> tuple[Source, str, Path]:
         """(source, language, config_dir), or `RuleSkipped` explaining why not.
 
         Returns the values rather than just validating them so the caller — and

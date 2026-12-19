@@ -20,7 +20,8 @@ evidence, and what they must decide. You work in a project that uses code-constr
 ## Procedure
 
 1. **Fix the base.** The target branch of the pull request, a snapshot, a tag. If it is
-   not clear, ask. Run `git fetch` before you use a remote branch.
+   not clear, ask. Run `git fetch` before you use a remote branch. Run `cdec codebase list`,
+   and review each codebase that has changed files.
 2. **Collect the evidence** with the `cdec-change-review` skill: the gate against the base,
    the structure, `cdec spines --against`, `cdec esd --against` for each changed function
    with effects, `cdec components --against` for each changed subsystem, `cdec

@@ -114,7 +114,8 @@ def tick(self, dt: float) -> None: ...
 
 - `name` is the name of the planned sequence. The parser makes a UML sequence of the code
   with that name, so `cdec ui` can show the plan and the code side by side on the
-  **Diagrams** page.
+  **Diagrams** page. Plan the `while` or `for` of the loop as a `loop` frame: see "Frames" in
+  `model-format.md` of the `cdec-architecture-loop` skill.
 - `allow` is the state the plan lets it touch. `forbid` is the hazards it must not have.
 - `locked=True` freezes the steps after the first approved version. Add it when the loop
   is built, not before: an unbuilt loop has nothing to freeze.

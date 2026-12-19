@@ -42,6 +42,7 @@ from code_constraints.core.model import (
     SourceLocation,
     Visibility,
 )
+from code_constraints.core.sources import SourceFile, SourceTree
 from code_constraints.typescript import (
     parse_project as _ts_parse_project,  # noqa: F401  (kept for clarity)
 )
@@ -71,24 +72,22 @@ _COMPONENT_TAG_RE = re.compile(r"<([A-Z][A-Za-z0-9_$.]*)\b")
 _SVELTE_SUFFIX = ".svelte"
 
 
-def parse_project(root: str | Path) -> Project:
-    root_path = Path(root).resolve()
-    if not root_path.is_dir():
-        raise ValueError(f"not a directory: {root_path}")
+def parse_project(root: str | Path | SourceTree) -> Project:
+    tree = SourceTree.of(root).require()
 
-    project = Project(source_language="svelte", root_path=str(root_path))
+    project = Project(source_language="svelte", root_path=str(tree.root))
     package_index: dict[str, Package] = {}
 
     # First, parse every plain .ts / .tsx file so component imports can
     # resolve to project classes regardless of file order.
-    for ts_file in sorted(_iter_ts_files(root_path)):
-        _parse_ts_file(ts_file, root_path, project, package_index)
+    for ts_file in _iter_ts_files(tree):
+        _parse_ts_file(ts_file, project, package_index)
 
     # Then ingest .svelte files.
-    for svelte_file in sorted(root_path.rglob(f"*{_SVELTE_SUFFIX}")):
-        if _should_skip(svelte_file):
+    for svelte_file in tree.files(_SVELTE_SUFFIX):
+        if _should_skip(svelte_file.path):
             continue
-        _parse_svelte_file(svelte_file, root_path, project, package_index)
+        _parse_svelte_file(svelte_file, tree, project, package_index)
 
     return project
 
@@ -97,19 +96,17 @@ def parse_project(root: str | Path) -> Project:
 
 
 def _parse_ts_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
     project: Project,
     package_index: dict[str, Package],
 ) -> None:
-    source_bytes = file.read_bytes()
-    tree = _PARSER_TS.parse(source_bytes)
-    rel = file.relative_to(root)
-    file_str = rel.as_posix()
-    package_qn = _qualified_package_name(rel)
+    source_bytes = src.path.read_bytes()
+    ts_tree = _PARSER_TS.parse(source_bytes)
+    file_str = src.rel.as_posix()
+    package_qn = _qualified_package_name(src.module)
     _ensure_package(project, package_qn, package_index)
     parse_module_body(
-        tree.root_node,
+        ts_tree.root_node,
         source_bytes,
         package_qn=package_qn,
         project=project,
@@ -122,14 +119,14 @@ def _parse_ts_file(
 
 
 def _parse_svelte_file(
-    file: Path,
-    root: Path,
+    src: SourceFile,
+    tree: SourceTree,
     project: Project,
     package_index: dict[str, Package],
 ) -> None:
-    rel = file.relative_to(root)
-    file_str = rel.as_posix()
-    package_qn = _qualified_package_name(rel)
+    file = src.path
+    file_str = src.rel.as_posix()
+    package_qn = _qualified_package_name(src.module)
     pkg = _ensure_package(project, package_qn, package_index)
 
     text = file.read_text(encoding="utf-8", errors="replace")
@@ -164,9 +161,9 @@ def _parse_svelte_file(
         # Pad with newlines so script tree-sitter line numbers don't end up
         # confusingly close to the markup ones if we ever surface them.
         script_bytes = script_body.encode("utf-8")
-        tree = _PARSER_TS.parse(script_bytes)
+        ts_tree = _PARSER_TS.parse(script_bytes)
         desc = _ingest_script(
-            tree.root_node,
+            ts_tree.root_node,
             script_bytes,
             component=component,
             package_qn=package_qn,
@@ -199,7 +196,7 @@ def _parse_svelte_file(
     for ref_name in referenced:
         head = ref_name.split(".")[0]
         target_module = imports[head]
-        target_qn = _resolve_component_qn(target_module, file, root, ref_name)
+        target_qn = _resolve_component_qn(target_module, file, tree, ref_name)
         # Surface the dependency as an attribute. `resolve_association`
         # matches by the trailing identifier so a value like
         # `target_qn = "app.components.Foo"` will edge-link to that class
@@ -228,7 +225,7 @@ def _component_name_from(file: Path) -> str:
 
 
 def _resolve_component_qn(
-    module_path: str, importer: Path, root: Path, ref_name: str
+    module_path: str, importer: Path, tree: SourceTree, ref_name: str
 ) -> str:
     """Resolve a `from "..."` module path to a project-qualified class name.
 
@@ -253,11 +250,10 @@ def _resolve_component_qn(
     ]
     for c in candidates:
         if c.exists() and c.is_file():
-            try:
-                rel = c.relative_to(root)
-            except ValueError:
+            module = tree.module_of(c)
+            if module is None:
                 continue
-            package_qn = _qualified_package_name(rel)
+            package_qn = _qualified_package_name(module)
             if c.suffix == _SVELTE_SUFFIX:
                 stem = c.stem
                 if stem.lower() in ("index", "+page", "+layout"):

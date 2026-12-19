@@ -20,6 +20,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.effects.model import (
     CallSite,
     Construction,
@@ -50,7 +51,7 @@ def cache_dir(config_dir: Path | None) -> Path | None:
     return Path(config_dir).resolve() / "cache" / "behaviour"
 
 
-def cache_key(source: Path, language: str, library: EffectsConfig, project: Project) -> str:
+def cache_key(source: Source, language: str, library: EffectsConfig, project: Project) -> str:
     from code_constraints.csharp.effects import WALKER_VERSION as CS_VERSION
     from code_constraints.python.effects import WALKER_VERSION as PY_VERSION
     from code_constraints.typescript.effects import WALKER_VERSION as TS_VERSION
@@ -64,12 +65,12 @@ def cache_key(source: Path, language: str, library: EffectsConfig, project: Proj
                        [(o.name, o.return_type, o.is_abstract,
                          [(p.name, p.type) for p in o.parameters]) for o in cls.operations])
                       ).encode())
-    for path in sorted(source.rglob("*")):
-        if path.suffix not in _SUFFIXES.get(language, ()) or not path.is_file():
+    for path, rel, module in SourceTree.of(source).files(*_SUFFIXES.get(language, ())):
+        if not path.is_file() or any(part in _SKIP for part in module.parts):
             continue
-        if any(part in _SKIP for part in path.relative_to(source).parts):
-            continue
-        h.update(path.relative_to(source).as_posix().encode())
+        h.update(rel.as_posix().encode())
+        if module != rel:
+            h.update(module.as_posix().encode())  # it gives the package name
         h.update(hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()[:32]
 

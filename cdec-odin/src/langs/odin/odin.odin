@@ -36,7 +36,7 @@ read_files :: proc(root: string) -> [dynamic]File {
 		data, ok := core.read_bytes(f.abs)
 		if !ok do continue
 		p := core.parse_with(ts_odin.tree_sitter_odin(), string(data))
-		append(&out, File{rel = f.rel, parsed = p, pkg = package_name(p.root, p.source, f.rel)})
+		append(&out, File{rel = f.rel, parsed = p, pkg = package_name(p.root, p.source, f.mod)})
 	}
 	return out
 }

@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from code_constraints.core.model import Project
+from code_constraints.core.sources import Source, SourceTree
 from code_constraints.enforce.model import Finding
 
 SEALED_RULE = "sealed"
@@ -27,7 +28,7 @@ ANALYSES = ("heuristic", "effects")
 
 
 def enforce(
-    root: str | Path,
+    root: str | Source,
     lang: str,
     *,
     analysis: str = "heuristic",
@@ -49,13 +50,13 @@ def enforce(
         return _enforce_heuristic(root, lang)
     from code_constraints.core.traits import views
 
-    root_path = Path(root).resolve()
-    project = _parse(root_path, lang, config_dir)
+    tree = SourceTree.of(root)
+    project = _parse(tree, lang, config_dir)
     # A trait that the code and rules.yaml declare differently is checked both
     # ways (one view each), so a conflict never lets anything through.
     found: list[Finding] = []
     for view in views(project):
-        found.extend(_enforce_project(root_path, lang, view, analysis, config_dir))
+        found.extend(_enforce_project(tree, lang, view, analysis, config_dir))
     return _unique(found)
 
 
@@ -71,7 +72,7 @@ def _unique(findings: list[Finding]) -> list[Finding]:
 
 
 def _enforce_project(
-    root_path: Path, lang: str, project: Project, analysis: str, config_dir: Path | None
+    root_path: SourceTree, lang: str, project: Project, analysis: str, config_dir: Path | None
 ) -> list[Finding]:
     findings = _heuristic_findings(root_path, lang, project)
     from code_constraints.effects import EFFECT_LANGUAGES
@@ -102,7 +103,7 @@ def _enforce_project(
     return findings
 
 
-def _free_function_tags(root: Path, lang: str) -> bool:
+def _free_function_tags(root: SourceTree, lang: str) -> bool:
     """TypeScript free functions are not in the UML model, so a tag on one
     (`//@cdec spine`) is found by a cheap scan of the sources."""
     if lang != "typescript":
@@ -110,7 +111,7 @@ def _free_function_tags(root: Path, lang: str) -> bool:
     from code_constraints.effects.conformance import EFFECT_TAGS
 
     marks = tuple(f"@cdec {t}" for t in EFFECT_TAGS)
-    for path in root.rglob("*.ts"):
+    for path, _, _ in root.files(".ts"):
         if "node_modules" in path.parts:
             continue
         try:
@@ -122,7 +123,7 @@ def _free_function_tags(root: Path, lang: str) -> bool:
     return False
 
 
-def _enforce_heuristic(root: str | Path, lang: str) -> list[Finding]:
+def _enforce_heuristic(root: str | Source, lang: str) -> list[Finding]:
     from code_constraints import backend
 
     if backend.uses_odin(root):
@@ -132,11 +133,11 @@ def _enforce_heuristic(root: str | Path, lang: str) -> list[Finding]:
         except backend.EngineError as exc:
             raise ValueError(str(exc)) from exc
         return found
-    root_path = Path(root).resolve()
-    return _heuristic_findings(root_path, lang, _parse(root_path, lang))
+    tree = SourceTree.of(root)
+    return _heuristic_findings(tree, lang, _parse(tree, lang))
 
 
-def _heuristic_findings(root_path: Path, lang: str, project: Project) -> list[Finding]:
+def _heuristic_findings(root_path: SourceTree, lang: str, project: Project) -> list[Finding]:
     findings: list[Finding] = []
     findings.extend(_check_sealed(project))
     findings.extend(_analyze_bodies(root_path, lang, project))
@@ -145,7 +146,7 @@ def _heuristic_findings(root_path: Path, lang: str, project: Project) -> list[Fi
 
 
 def _check_stateless(
-    root: Path, lang: str, project: Project, *, model: object | None = None
+    root: SourceTree, lang: str, project: Project, *, model: object | None = None
 ) -> list[Finding]:
     """`@stateless`: the attributes, the bodies and (deep) the held types. With
     a behaviour model, the writes come from effect summaries."""
@@ -200,7 +201,7 @@ def _check_sealed(project: Project) -> list[Finding]:
     return findings
 
 
-def _analyze_bodies(root: Path, lang: str, project: Project) -> list[Finding]:
+def _analyze_bodies(root: SourceTree, lang: str, project: Project) -> list[Finding]:
     if lang == "python":
         from code_constraints.python.conformance import analyze
 
@@ -225,14 +226,14 @@ def _analyze_bodies(root: Path, lang: str, project: Project) -> list[Finding]:
     return []
 
 
-def _parse(root: Path, lang: str, config_dir: Path | None = None) -> Project:
+def _parse(root: SourceTree, lang: str, config_dir: Path | None = None) -> Project:
     """The model of `root`, with the traits of its `rules.yaml` added."""
     from code_constraints.core.traits import overlay_source
 
     return overlay_source(_parse_code(root, lang), root, lang, config_dir)
 
 
-def _parse_code(root: Path, lang: str) -> Project:
+def _parse_code(root: SourceTree, lang: str) -> Project:
     if lang == "python":
         from code_constraints.python import parse_project
 

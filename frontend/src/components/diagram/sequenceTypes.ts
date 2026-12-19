@@ -2,9 +2,10 @@ import type { Node } from "@xyflow/svelte";
 import type { SequenceLifeline } from "../../lib/api";
 
 export type LifelineNodeData = SequenceLifeline & {
-  rowCount: number;
   headerH: number;
-  rowH: number;
+  /** The place of each message row, from the top of the line. */
+  rowMiddles: number[];
+  lineH: number;
 } & Record<string, unknown>;
 
 export type LifelineFlowNode = Node<LifelineNodeData, "lifeline">;

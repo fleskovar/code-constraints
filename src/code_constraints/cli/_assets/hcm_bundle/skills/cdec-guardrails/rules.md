@@ -38,6 +38,9 @@ Class A refers to class B when one of these resolves to B:
 A package refers to a package when one of its classes refers to a class of the other
 package. There is no separate import graph.
 
+A rule sees one codebase. A reference to a class of another codebase resolves to no class. See
+`./codebases.md`.
+
 ---
 
 ## Structural drift

@@ -102,7 +102,7 @@ at run time. It comes from a shim file. Copy the shim into the project:
 cdec update-assets --no-agents     # for Python, writes cdec_rules.py
 ```
 
-The command reads the language from `.cdec/rules.yaml`. Before `cdec init`, give it
+The command reads the language of each codebase from its `rules.yaml`. Before `cdec init`, give it
 `--lang <language>`.
 
 | Language | Shim file | The import that makes the tags valid |

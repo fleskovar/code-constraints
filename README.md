@@ -101,7 +101,19 @@ source code ──► parser ──► UML model (XMI 2.1) ──► JSON graph 
                                       └─ reference-architecture R- keys
 ```
 
-A project commits one folder:
+A project is a collection of **codebases**: for example a backend in Python and a frontend in
+Svelte. Each codebase has its own language, source folders, rules and reference, in its own
+folder of `.cdec/`. One `cdec check` covers all of them.
+
+```
+.cdec/
+  project.yaml      # codebases: [backend, frontend]
+  backend/          # rules.yaml, reference.xmi, history/, snapshots/, proposals/, views/
+  frontend/
+```
+
+This document writes `.cdec/rules.yaml` for the file of a codebase. A project with one codebase
+can also have its files directly in `.cdec/`.
 
 | File | What it holds | Who writes it |
 |---|---|---|
@@ -158,15 +170,15 @@ See [install/README.md](install/README.md) for the configuration and the uninsta
 cdec ui
 ```
 
-The browser opens on the home page at http://127.0.0.1:8765. Select **Open this folder**, or
-choose another folder with **Browse…**. The app detects the language. Every task has a page
-or a wizard, so you need no other command.
+Run it in the folder of your project. If the folder has a `cdec` project, the browser opens it.
+If not, the app asks to set one up: choose the folders with the code, the language and a name.
+Every task has a page or a wizard, so you need no other command.
 
-A folder with no `.cdec/` opens on the **Project** page. Choose a journey there:
+The setup also asks how you start:
 
 - **Start a new design** (greenfield). Draw the target model first, set it as the goal,
   and turn on the rules that keep the code in the plan.
-- **Adopt an existing codebase** (brownfield). Record the code as it is, then turn rules
+- **Adopt the code that exists** (brownfield). Record the code as it is, then turn rules
   on one at a time.
 
 The [user manual](docs/USER_MANUAL.md) gives each step of both journeys.
@@ -183,8 +195,9 @@ root of the repository. For other languages, change `--lang` and read the
 cdec ui parse src
 ```
 
-**2. Create the project config.** This writes `.cdec/rules.yaml` and a reference snapshot
-of the code (`.cdec/reference.xmi`). Commit the `.cdec/` folder.
+**2. Create the project config.** This writes `.cdec/main/rules.yaml` and a reference snapshot
+of the code (`.cdec/main/reference.xmi`). Commit the `.cdec/` folder. If the code is in several
+folders, repeat `--source`.
 
 ```bash
 cdec init --lang python --source src
@@ -292,6 +305,9 @@ Remove `--base-ref` to compare with the committed `reference.xmi` instead. The
 generated `cdec-ci.sh` / `cdec-ci.bat` scripts, and a check that rejects a run with
 bypassed locks. In the web app, the **Run the check automatically** wizard gives the same
 texts.
+
+With several codebases, use `--format json > report.json` in place of `--json-out report.json`:
+the file then has one report for each codebase.
 
 ### Before the push
 
@@ -584,6 +600,9 @@ public void HandleLogin(User u) {
 // </uml-sequence>
 ```
 
+A loop in the region is a `loop` frame in the sequence diagram, and an `if` is an `alt` or an
+`opt` frame.
+
 The tags are `<uml-class />`, `<uml-activity name="..." granularity="control-flow|statement|calls">`
 and `<uml-sequence name="..." root="...">`.
 
@@ -628,10 +647,13 @@ cdec set --backend python    # the default
 the Odin port and `py-ast/1` in Python. After a change of backend, a Python lock reports
 `algo-mismatch`. Confirm that the body did not change, then run `cdec check -A locks --force`.
 
-### Folders and rule sets
+### Codebases, folders and rule sets
 
-- `source:` in `rules.yaml` is the code folder. `cdec` analyses nothing outside it.
-- `scopes:` gives one step its own folder: `diagrams`, `snapshots`, `proposals` or `check`.
+- `source:` in `rules.yaml` is the folder with the code, or a list of folders:
+  `source: [src/code, Editor/src]`. `cdec` analyses nothing outside them.
+- `cdec codebase add frontend --lang svelte --source frontend/src` adds a codebase to the
+  project. `cdec check` checks every codebase. `--codebase NAME` limits a command to one.
+- `scopes:` gives one step its own folders: `diagrams`, `snapshots`, `proposals` or `check`.
 - The `rules:` list can go in `.cdec/rules/*.yaml` instead, one file for each rule set.
   `cdec check --rules-file NAME` runs a subset. Use one layout or the other, not both.
 
@@ -735,7 +757,8 @@ starts an interactive session.
 | Command | What it does |
 | --- | --- |
 | `cdec ui` / `cdec ui parse [PATH]` | Start the web app / open the class diagram of a codebase. `--no-browser` starts the server only. |
-| `cdec init` | Create `.cdec/rules.yaml` and a reference snapshot. `--migrate` folds the files of an older `cdec` in. |
+| `cdec init` | Set up a project: `.cdec/project.yaml`, and a `rules.yaml` and a reference snapshot for its first codebase. `--migrate` folds the files of an older `cdec` in. |
+| `cdec codebase list\|add` | List the codebases of the project / add one with its language and folders. |
 | `cdec set --backend python\|odin` | Choose the analysis backend. |
 | `cdec check` | The gate: run every rule, exit non-zero on a violation. `--base-ref`, `--reference`, `--rules-file`, `--json-out`, `--format json`. |
 | `cdec check -A rules\|locks\|effects\|spines\|reference\|all` | Accept the current state instead of a failure. `--force` and `--target GLOB` for locks, effects and spines. |

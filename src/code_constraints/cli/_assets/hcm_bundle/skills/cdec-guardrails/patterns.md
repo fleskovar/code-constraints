@@ -719,8 +719,8 @@ A `.cdec/rules.yaml` for a Python service with ports and adapters:
 
 ```yaml
 language: python
-source: src
-reference: .cdec/reference.xmi
+source: src                          # or a list: [src, tools/src]
+reference: .cdec/reference.xmi       # for the codebase `main`: .cdec/main/reference.xmi
 
 rules:
   - id: layering

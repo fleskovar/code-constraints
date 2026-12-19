@@ -129,10 +129,10 @@ def test_parse_design_reference_info_chain(tmp_path: Path, monkeypatch: pytest.M
     (root / "plan.json").write_text(json.dumps(plan_json), encoding="utf-8")
     assert run.invoke(cli, ["reference", "set", "plan.json"]).exit_code == 0
 
-    ref = load_model(root / ".cdec" / "reference.xmi").info
+    ref = load_model(root / ".cdec" / "main" / "reference.xmi").info
     assert ref is not None and ref.id == plan_json["info"]["id"] and ref.kind == "design"
     assert ref.notes == {"shop.Invoice": "billing leaves orders"}
-    goal = journal.entries(root / ".cdec")[-1]
+    goal = journal.entries(root / ".cdec" / "main")[-1]
     assert (goal.kind, goal.title, goal.note) == ("goal", "Billing", "orders must not price")
 
     out = run.invoke(cli, ["info", "reference", "--format", "json"])
@@ -143,8 +143,8 @@ def test_parse_design_reference_info_chain(tmp_path: Path, monkeypatch: pytest.M
 
     # A checkpoint is a snapshot, so the history alternates the two kinds.
     assert run.invoke(cli, ["history", "add", "After"]).exit_code == 0
-    last = journal.entries(root / ".cdec")[-1]
-    checkpoint = journal.load_model(root / ".cdec", last.id).info
+    last = journal.entries(root / ".cdec" / "main")[-1]
+    checkpoint = journal.load_model(root / ".cdec" / "main", last.id).info
     assert checkpoint is not None and checkpoint.kind == "snapshot"
 
 

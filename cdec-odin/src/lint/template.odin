@@ -24,9 +24,9 @@ RULES_TEMPLATE :: `# ===========================================================
 # ============================================================================
 
 language: {lang}    # python | csharp | typescript | svelte | odin | lua | julia
-source: {source}    # the source tree that every step reads
+source: {source}    # the code that every step reads: a folder, or a list [src, tools/src]
 
-# Optional: one folder for one step. A step with no entry reads ` + "`" + `source` + "`" + `.
+# Optional: one folder, or a list, for one step. A step with no entry reads ` + "`" + `source` + "`" + `.
 # The class names come from the folder, so two steps that compare their models
 # (check and snapshots, a proposal and the code) need matching folders.
 # scopes:

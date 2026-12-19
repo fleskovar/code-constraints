@@ -3,6 +3,15 @@
 This project uses code-constraints (`cdec`) to gate its architecture. The contract is
 `.cdec/rules.yaml` and `.cdec/reference.xmi`. The gate is `cdec check`.
 
+- **Find the files of the codebase.** A project has one or more codebases, listed in
+  `.cdec/project.yaml`. Each codebase has its files in `.cdec/<name>/`. The skills write
+  `.cdec/rules.yaml`, `.cdec/reference.xmi` and `.cdec/proposals/` for these files: read
+  `.cdec/rules.yaml` as `.cdec/<name>/rules.yaml`. With no `.cdec/project.yaml`, the files are
+  directly in `.cdec/`. `cdec codebase list` shows the names, the languages and the folders.
+  `codebases.md` in the `cdec-guardrails` skill has the details.
+- **Name the codebase.** With several codebases, `cdec check` checks all of them. Add
+  `--codebase <name>` to each other `cdec` command, and to `cdec check` with `--log-out`,
+  `--json-out` or `--rules-file`.
 - **Plan the architecture first.** Use the `cdec-architecture-first` skill before you write
   a work plan, and before you add, remove, rename or move a class, a public member or a
   dependency. The first step of each plan is the analysis of the class hierarchy and of

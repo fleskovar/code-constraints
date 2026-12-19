@@ -19,6 +19,7 @@ import tree_sitter_c_sharp
 from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.model import Project
+from code_constraints.core.sources import SourceTree
 from code_constraints.csharp.conformance import _iter_classes, _text, _type_name
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
 from code_constraints.effects.effects_file import (
@@ -98,19 +99,19 @@ class _File:
 
 
 def collect_facts(
-    root: Path, project: Project, env: TypeEnv, lib: EffectsConfig
+    root: Path | SourceTree, project: Project, env: TypeEnv, lib: EffectsConfig
 ) -> tuple[dict[str, FunctionFacts], list[Unresolved]]:
     facts: dict[str, FunctionFacts] = {}
     unresolved: list[Unresolved] = []
-    for cs_file in sorted(root.rglob("*.cs")):
-        if any(part in _SKIP_DIR_NAMES for part in cs_file.relative_to(root).parts):
+    for cs_file, rel, module in SourceTree.of(root).files(".cs"):
+        if any(part in _SKIP_DIR_NAMES for part in module.parts):
             continue
         try:
             source = cs_file.read_bytes()
         except OSError:
             continue
         tree = _PARSER.parse(source)
-        f = _File(cs_file.relative_to(root).as_posix(), source, _usings(tree.root_node, source),
+        f = _File(rel.as_posix(), source, _usings(tree.root_node, source),
                   using_has_shim(tree.root_node, source))
         for cls_node, cls_qn, _short in _iter_classes(tree.root_node, source):
             body = cls_node.child_by_field_name("body")

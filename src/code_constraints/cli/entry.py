@@ -1,7 +1,7 @@
 """The `cdec` console script.
 
 With `backend: odin` in the project's rules.yaml, a command that the Odin
-binary implements end to end runs there (`backend.forwarded_command`). Every
+binary implements end to end runs there (`backend.forwarded_argv`). Every
 other command, and every command of a Python project, runs the Typer app. The
 check is first, before the app and its dependencies are imported.
 """
@@ -16,9 +16,8 @@ def forward(argv: list[str]) -> int | None:
     from code_constraints import backend
 
     try:
-        if not backend.forwarded_command(argv):
-            return None
-        return backend.run_forwarded(argv)
+        forwarded = backend.forwarded_argv(argv)
+        return None if forwarded is None else backend.run_forwarded(forwarded)
     except backend.BackendError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

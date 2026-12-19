@@ -30,6 +30,8 @@ from typing import Any
 
 import yaml
 
+from code_constraints.core.codebases import project_root
+
 ARCHITECTURE_FILE = "architecture.yaml"
 BASELINE_FILE = "architecture.json"
 RELATION_KINDS = ("R", "W", "E", "calls")
@@ -128,7 +130,7 @@ def resolve_root(declared: Declared, config_dir: Path | None, fallback: Path | N
     project root); without one, the project root; without a config folder, the
     fallback (a source tree)."""
     if config_dir is not None:
-        base = Path(config_dir).resolve().parent
+        base = project_root(Path(config_dir).resolve())
         if declared.root:
             p = Path(declared.root)
             return p if p.is_absolute() else (base / p).resolve()

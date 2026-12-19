@@ -1,4 +1,4 @@
-// `cdec-dev dump SOURCE LANG OUT_DIR`: the Odin side of the differential test
+// `cdec-dev dump SOURCE LANG OUT_DIR [FOLDER ...]`: the Odin side of the differential test
 // (see tests/oracle.py and tests/run_diff.py).
 package main
 
@@ -17,11 +17,12 @@ main :: proc() {
 		core.debug_tree(p.root, p.source)
 		return
 	}
-	if len(args) != 5 || args[1] != "dump" {
-		fmt.eprintln("usage: cdec-dev dump SOURCE LANG OUT_DIR")
+	if len(args) < 5 || args[1] != "dump" {
+		fmt.eprintln("usage: cdec-dev dump SOURCE LANG OUT_DIR [FOLDER ...]")
 		os.exit(2)
 	}
 	source, lang, out := args[2], args[3], args[4]
+	core.source_folders = args[5:]
 	project, err := langs.parse_source(source, lang)
 	if err != "" {
 		fmt.eprintln(err)
