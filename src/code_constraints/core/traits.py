@@ -611,6 +611,17 @@ def function_lookup(project: Project):  # -> Callable[[str, str], dict[str, Rule
     return lookup
 
 
+def spine_title(rule: RuleAnnotation, taken: set[str], *fallbacks: str) -> str | None:
+    """The name of the sequence of a spine that `rules.yaml` declares: its
+    `name`, or the first fallback that is free. One entry can select several
+    functions, and each gets its own diagram. None when every name is taken."""
+    text = next((v for k, v in rule.kwargs.items() if k.lower() == "name"), "") or (
+        rule.args[0] if rule.args else ""
+    )
+    names = (_plain(text).strip() if text else "", *fallbacks)
+    return next((n for n in names if n and n not in taken), None)
+
+
 def overlay_function_tags(facts: dict[str, Any], project: Project) -> dict[str, Any]:
     """The effects engine's function facts with the traits from rules.yaml
     merged into their tags. Returns new facts for the functions that change;

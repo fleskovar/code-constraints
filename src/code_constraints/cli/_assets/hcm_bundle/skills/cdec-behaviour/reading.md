@@ -142,6 +142,7 @@ nothing over both. Run `cdec esd` on it.
 ## The UML sequence of a watched function
 
 A function tagged `@spine` (C# `[Spine]`) becomes a sequence diagram in the class model.
+A `spine` entry of `traits:` in `rules.yaml` has the same effect. This is for Python and C#.
 Lifelines are the receiver and its collaborators. Messages are the calls, in order, with
 the guard of a branch as `[condition]`. A frame with the title `loop` holds the messages that
 repeat, and its label is the header of the loop. A frame in a frame is a nested loop or branch.

@@ -281,6 +281,19 @@ def _type_name(type_node: Node | None, source: bytes) -> str:
     return text.rsplit(".", 1)[-1].strip()
 
 
+_CREATIONS = ("object_creation_expression", "implicit_object_creation_expression")
+
+
+def is_member_init(n: Node) -> bool:
+    """`A = x` in `new T { A = x }`, also nested: `A` is a member of the new
+    object, whatever the class that holds the code declares with that name. In an
+    array initializer, `{ a = x }` is a real assignment."""
+    holder = n.parent
+    if holder is None or holder.type != "initializer_expression" or holder.parent is None:
+        return False
+    return holder.parent.type in (*_CREATIONS, "assignment_expression")
+
+
 def _field_assignments(
     body_nodes: list[Node], field_names: set[str], source: bytes
 ) -> list[tuple[str, int]]:
@@ -288,7 +301,7 @@ def _field_assignments(
     stack = list(body_nodes)
     while stack:
         n = stack.pop()
-        if n.type == "assignment_expression":
+        if n.type == "assignment_expression" and not is_member_init(n):
             field = _assign_target_field(n.child_by_field_name("left"), field_names, source)
             if field:
                 out.append((field, n.start_point[0] + 1))
@@ -552,7 +565,7 @@ def _member_writes(
     while stack:
         n = stack.pop()
         line = n.start_point[0] + 1
-        if n.type == "assignment_expression":
+        if n.type == "assignment_expression" and not is_member_init(n):
             add(n.child_by_field_name("left"), line, "writes")
         elif n.type in ("prefix_unary_expression", "postfix_unary_expression"):
             text = _text(n, source)

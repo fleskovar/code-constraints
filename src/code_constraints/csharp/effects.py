@@ -20,7 +20,7 @@ from tree_sitter import Language, Node, Parser
 
 from code_constraints.core.model import Project
 from code_constraints.core.sources import SourceTree
-from code_constraints.csharp.conformance import _iter_classes, _text, _type_name
+from code_constraints.csharp.conformance import _iter_classes, _text, _type_name, is_member_init
 from code_constraints.csharp.rules_extract import extract_rules, using_has_shim
 from code_constraints.effects.effects_file import (
     EffectsConfig,
@@ -569,6 +569,10 @@ class _Walker:
         op = next((self.t(c) for c in n.children if not c.is_named), "=")
         value = self.expr(right)
         if left is None:
+            return value
+        if is_member_init(n):
+            if left.type == "element_binding_expression":
+                self.expr(left)  # `[key] = value` reads the key
             return value
         if left.type == "identifier" and self.t(left) in self.locals:
             if op == "=":

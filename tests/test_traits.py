@@ -958,3 +958,79 @@ def test_behaviour_page_sees_an_edited_traits_entry(tmp_path: Path, monkeypatch:
     later = path.stat().st_mtime + 5
     os.utime(path, (later, later))
     assert run_traits() == ["locked"]
+
+
+# ---------------------------------------------------------------- spines as UML sequences
+
+SPINE_SOURCES = {
+    "python": {"app/game.py": """\
+        class World:
+            def step(self) -> None: ...
+
+        class Game:
+            def __init__(self, world: World) -> None:
+                self.world = world
+
+            def tick(self) -> None:
+                self.world.step()
+
+            def draw(self) -> None:
+                self.world.step()
+
+        def boot() -> None:
+            Game(World()).tick()
+        """},
+    "csharp": {"Game.cs": """\
+        namespace app;
+        public class World { public void step() { } }
+        public class Game {
+            private World _world;
+            public void tick() { _world.step(); }
+            public void draw() { _world.step(); }
+        }
+        """},
+}
+
+
+@pytest.mark.parametrize("lang", ["python", "csharp"])
+def test_yaml_spines_get_a_uml_sequence(tmp_path: Path, lang: str) -> None:
+    write(tmp_path, SPINE_SOURCES[lang] | {".cdec/rules.yaml": """\
+        traits:
+          - methods: ["app.Game.tick"]
+            spine: {name: "Loop \N{EM DASH} one tick"}
+        """})
+    (seq,) = parsed(tmp_path, lang).sequences
+    assert seq.name == "Loop \N{EM DASH} one tick"
+    assert seq.lifelines[0].name == "Game"
+    assert [m.label for m in seq.messages if not m.is_return] == ["step()"]
+
+
+@pytest.mark.parametrize("lang", ["python", "csharp"])
+def test_each_function_of_one_spine_entry_gets_its_sequence(tmp_path: Path, lang: str) -> None:
+    write(tmp_path, SPINE_SOURCES[lang] | {".cdec/rules.yaml": """\
+        traits:
+          - methods: ["app.Game.tick", "app.Game.draw"]
+            spine: {name: Loop}
+        """})
+    assert [s.name for s in parsed(tmp_path, lang).sequences] == ["Loop", "Game.draw"]
+
+
+def test_yaml_spine_on_a_free_function(tmp_path: Path) -> None:
+    write(tmp_path, SPINE_SOURCES["python"] | {
+        ".cdec/rules.yaml": 'traits:\n  - methods: ["app.game.boot"]\n    spine: true\n'})
+    assert [s.name for s in parsed(tmp_path).sequences] == ["boot"]
+
+
+def test_spine_in_code_and_yaml_is_drawn_once(tmp_path: Path) -> None:
+    write(tmp_path, {
+        "app/game.py": """\
+            from cdec_rules import spine
+
+            class Game:
+                @spine(name="Code")
+                def tick(self) -> None:
+                    self.step()
+            """,
+        ".cdec/rules.yaml": 'traits:\n  - methods: ["app.Game.tick"]\n    spine: {name: Yaml}\n',
+    })
+    assert [s.name for s in parsed(tmp_path).sequences] == ["Code"]

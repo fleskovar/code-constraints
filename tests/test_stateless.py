@@ -1560,3 +1560,26 @@ def test_python_deep_parses_the_tree_a_fixed_number_of_times(tmp_path: Path, mon
         return count
 
     assert calls_for(1) == calls_for(6)
+
+
+def test_csharp_object_initializer_is_not_a_write(tmp_path: Path) -> None:
+    root = write(
+        tmp_path,
+        {
+            "Svc.cs": """\
+                using CodeConstraints.Rules;
+                namespace App {
+                    public class Event { public int Budget; }
+                    [Stateless(Mode = "init")]
+                    public class Svc {
+                        private readonly int Budget;
+                        private int _hits;
+                        public Event Make() { return new Event { Budget = Budget }; }
+                        public void Hit() { _hits = 1; }
+                    }
+                }
+                """
+        },
+    )
+    assert not any("Budget" in d for d in details(stateless_findings(root, "csharp")))
+    assert any("_hits" in d for d in details(stateless_findings(root, "csharp")))

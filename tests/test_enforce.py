@@ -14,6 +14,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from code_constraints import backend
 from code_constraints.enforce import enforce
 
 PY_RULES = Path(__file__).parent / "fixtures" / "python_rules"
@@ -164,3 +167,30 @@ def test_python_untagged_code_has_no_findings(tmp_path):
 def test_csharp_untagged_code_has_no_findings(tmp_path):
     root = _write(tmp_path, "M.cs", CS_CLEAN)
     assert enforce(root, "csharp") == []
+
+
+# ---------- an object initializer names the members of the new object ----------
+
+CS_INITIALIZER = """\
+using CodeConstraints.Rules;
+namespace App
+{
+    [Immutable]
+    public class Money
+    {
+        public int Amount;
+        public Money Copy() { return new Money { Amount = Amount }; }
+        public void Set() { Amount = 3; }
+    }
+}
+"""
+
+
+@pytest.mark.parametrize("engine", ["python", "odin"])
+def test_csharp_object_initializer_is_not_a_write(tmp_path, monkeypatch, engine):
+    if engine not in backend.available():
+        pytest.skip("no Odin binary for this platform")
+    monkeypatch.setenv(backend.ENV, engine)
+    root = _write(tmp_path, "M.cs", CS_INITIALIZER)
+    found = _rules(enforce(root, "csharp"), "immutable")
+    assert [f.line for f in found] == [9]  # only `Set`

@@ -2948,6 +2948,9 @@ simulation. It is the function a team wants to follow from one version to the ne
 - In Python and C#, the parser draws it as a **UML sequence** (named after `name`, or
   `Class.method`), so it is on the **Diagrams** page, in the XMI, and in `cdec diff` and
   proposals. TypeScript functions get the execution spine, not a UML sequence.
+- A `spine` entry of `traits:` in `rules.yaml` gives the same sequence as the tag. When one
+  entry selects several functions, the first gets `name` and each other one gets
+  `Class.method`. When the code has the tag too, the tag gives the name.
 - Every snapshot records its execution spine (`<id>.diagrams.json`), so a snapshot can be
   compared with the code of now.
 

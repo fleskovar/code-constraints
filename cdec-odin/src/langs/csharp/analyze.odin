@@ -210,11 +210,26 @@ constructions :: proc(body: []Node, src: string) -> [dynamic]Named_Line {
 	return out
 }
 
+// `A = x` in `new T { A = x }`, also nested: `A` is a member of the new object.
+// In an array initializer, `{ a = x }` is a real assignment.
+@(private = "file")
+is_member_init :: proc(n: core.Node) -> bool {
+	holder := core.node_parent(n)
+	if core.node_is_null(holder) || type_of(holder) != "initializer_expression" do return false
+	owner := core.node_parent(holder)
+	if core.node_is_null(owner) do return false
+	switch type_of(owner) {
+	case "object_creation_expression", "implicit_object_creation_expression", "assignment_expression":
+		return true
+	}
+	return false
+}
+
 @(private = "file")
 field_assignments :: proc(body: []Node, fields: []string, src: string) -> [dynamic]Named_Line {
 	out: [dynamic]Named_Line
 	for n in core.stack_walk(body) {
-		if type_of(n) != "assignment_expression" do continue
+		if type_of(n) != "assignment_expression" || is_member_init(n) do continue
 		left := core.field(n, "left")
 		if core.node_is_null(left) do continue
 		switch type_of(left) {

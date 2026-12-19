@@ -41,9 +41,27 @@ def parse_source(path: Source, lang: str, config_dir: Path | None = None) -> Pro
 
     project = _parse_code(path, lang)
     try:
-        return overlay_source(project, path, lang, config_dir)
+        project = overlay_source(project, path, lang, config_dir)
     except TraitsError as exc:
         raise PipelineError(str(exc)) from exc
+    _draw_declared_spines(project, SourceTree.of(path), lang)
+    return project
+
+
+def _draw_declared_spines(project: Project, tree: SourceTree, lang: str) -> None:
+    """The sequences of the `spine` traits of `rules.yaml`. The parsers draw the
+    spines that the code tags; these are known only after the overlay."""
+    from code_constraints.core.traits import declares_function_traits
+
+    if not declares_function_traits(project, {"spine"}):
+        return
+    if lang == "python":
+        from code_constraints.python.parser import add_declared_spines
+    elif lang == "csharp":
+        from code_constraints.csharp.parser import add_declared_spines
+    else:
+        return
+    add_declared_spines(project, tree)
 
 
 def _parse_code(path: Source, lang: str) -> Project:

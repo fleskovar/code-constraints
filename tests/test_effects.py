@@ -290,6 +290,37 @@ def test_csharp_static_property_and_target_typed_new(tmp_path: Path) -> None:
     assert [c.type_qn for c in built] == ["Shop.Receipt"]
 
 
+def test_csharp_object_initializer_does_not_write_own_members(tmp_path: Path) -> None:
+    m = _model(
+        tmp_path,
+        {"Sim/BuffIndex.cs": """
+            using System.Collections.Generic;
+            namespace Sim;
+            public class Inner { public int SoftBudget; }
+            public class Event { public int SoftBudget; public int Other; public Inner Inner; }
+            public class BuffIndex
+            {
+                public const int SoftBudget = 8;
+                private int _n;
+                private string _key;
+                public Event Make() { return new Event { SoftBudget = SoftBudget }; }
+                public Event Short() { Event e = new() { SoftBudget = 1 }; return e; }
+                public Event Nested() { return new Event { Inner = { SoftBudget = 2 } }; }
+                public object Keyed() { return new Dictionary<string, int> { [_key] = _n }; }
+                public Event Value() { return new Event { SoftBudget = _n++ }; }
+                public int[] Array() { return new int[] { _n = 3 }; }
+            }
+        """},
+        language="csharp",
+    )
+    assert m.who_writes("*SoftBudget*") == []
+    reads = {r.target for r in m.summaries["Sim.BuffIndex.Keyed"].facts.reads}
+    assert reads == {"_key", "_n"}
+    # A write in a value, or in an array initializer, is a write of this object.
+    writers = {qn for qn, _lane, _ev in m.who_writes("*_n")}
+    assert writers == {"Sim.BuffIndex.Value", "Sim.BuffIndex.Array"}
+
+
 def test_csharp_interface_dispatch(tmp_path: Path) -> None:
     m = _model(
         tmp_path,

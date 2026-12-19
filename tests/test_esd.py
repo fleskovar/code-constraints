@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -319,3 +321,15 @@ def test_effect_lock_requires_targets() -> None:
     with pytest.raises((ValueError, ConfigError), match="targets"):
         build_rule({"id": "x", "type": "effect-signature-lock"})
 
+
+
+@pytest.mark.parametrize("entry", [
+    ["-m", "code_constraints.cli"],
+    ["-c", "from code_constraints.cli.entry import main; main()"],
+])
+def test_help_prints_on_a_windows_code_page(entry: list[str]) -> None:
+    """A pipe on Windows has the ANSI code page, which cannot encode the marks."""
+    done = subprocess.run([sys.executable, *entry, "esd", "--help"], capture_output=True,
+                          env={**os.environ, "PYTHONIOENCODING": "cp1252"}, check=False)
+    assert done.returncode == 0, done.stderr.decode("cp1252")
+    assert b"--against" in done.stdout

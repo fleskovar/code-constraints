@@ -17,8 +17,8 @@ default value.
 ## Sequence
 
 A sequence is a UML sequence diagram. `cdec parse` writes one for each region tagged
-`<uml-sequence>` and for each function tagged `@spine` (C# `[Spine]`), named after the
-`name` of the tag. Sequences match on `name` in a diff, so a planned sequence with the
+`<uml-sequence>` and for each function tagged `@spine` (C# `[Spine]`) or by a `spine`
+entry of `traits:` in `rules.yaml`, named after the `name` of the tag. Sequences match on `name` in a diff, so a planned sequence with the
 name of a `@spine` tag is compared with the code: `cdec propose` shows the planned calls
 that the code does not make yet in green, and the calls that the plan removes in red.
 

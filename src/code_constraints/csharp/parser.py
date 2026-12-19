@@ -143,6 +143,47 @@ def _spine_sequences(root: Node, source: bytes, project: Project, file: str) -> 
             project.sequences.append(seq)
 
 
+def add_declared_spines(project: Project, root: SourceTree) -> None:
+    """The sequences of the methods that only `rules.yaml` marks as spines."""
+    from code_constraints.core.traits import member_rules, spine_title
+    from code_constraints.csharp.conformance import _iter_classes
+    from code_constraints.csharp.sequence import build_sequence_from_method
+
+    # By class and file: a partial class is one `Class` for each of its parts.
+    spines = {
+        (cls.location.file, cls.qualified_name, op.name): rule
+        for cls in project.iter_classes() if cls.location is not None
+        for op in cls.operations
+        if (rule := member_rules(cls, op.name).get("spine")) is not None
+    }
+    files = {file for file, _, _ in spines}
+    taken = {s.name for s in project.sequences}
+    for src in root.files(".cs"):
+        file = src.rel.as_posix()
+        if file not in files:
+            continue
+        source = src.path.read_bytes()
+        cu = _PARSER.parse(source).root_node
+        shim = using_has_shim(cu, source)
+        for cls_node, cls_qn, cls_name in _iter_classes(cu, source):
+            body = cls_node.child_by_field_name("body")
+            for node in body.named_children if body is not None else ():
+                if node.type not in ("method_declaration", "constructor_declaration"):
+                    continue
+                name_node = node.child_by_field_name("name")
+                method = _text(name_node, source) if name_node is not None else cls_name
+                rule = spines.get((file, cls_qn, method))
+                if rule is None or any(r.name == "spine" for r in extract_rules(node, source, shim)):
+                    continue  # not a spine, or the parse drew it from the tag in the code
+                name = spine_title(rule, taken, f"{cls_name}.{method}", f"{cls_qn}.{method}")
+                if name is None:
+                    continue
+                seq = build_sequence_from_method(node, source, name=name, root=cls_name, file=file)
+                if seq is not None:
+                    taken.add(name)
+                    project.sequences.append(seq)
+
+
 _CLASS_LIKE_TYPES = {
     "class_declaration",
     "interface_declaration",

@@ -8,6 +8,7 @@ check is first, before the app and its dependencies are imported.
 
 from __future__ import annotations
 
+import io
 import sys
 
 
@@ -24,6 +25,11 @@ def forward(argv: list[str]) -> int | None:
 
 
 def main() -> None:
+    # Windows gives a pipe or a file the ANSI code page, which has no `◉` or `→`:
+    # escape such a character, as Python does on stderr, and do not crash.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
     code = forward(sys.argv[1:])
     if code is not None:
         sys.exit(code)

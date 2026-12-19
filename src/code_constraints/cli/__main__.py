@@ -3363,11 +3363,6 @@ def _resolve_baseline_and_diff(
 
 
 if __name__ == "__main__":
-    import sys
+    from code_constraints.cli.entry import main
 
-    from code_constraints.cli.entry import forward
-
-    _code = forward(sys.argv[1:])
-    if _code is not None:
-        sys.exit(_code)
-    app()
+    main()

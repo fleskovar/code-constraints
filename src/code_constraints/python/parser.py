@@ -124,6 +124,50 @@ def _spine_sequences(tree: ast.Module, import_map: ImportMap, project: Project, 
                 project.sequences.append(seq)
 
 
+def add_declared_spines(project: Project, root: SourceTree) -> None:
+    """The sequences of the functions that only `rules.yaml` marks as spines."""
+    from code_constraints.core.traits import function_lookup, spine_title
+    from code_constraints.python.sequence import build_sequence_from_function
+
+    lookup = function_lookup(project)
+    taken = {s.name for s in project.sequences}
+    # ponytail: parses every file a second time, only when a spine is declared;
+    # give the traits to `parse_project` if that gets slow.
+    for src in root.files(".py"):
+        if _should_skip(src.path):
+            continue
+        try:
+            tree = ast.parse(src.path.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        import_map = build_import_map(tree)
+        package = ".".join(src.module.parts[:-1])
+        stem = "" if src.module.stem == "__init__" else src.module.stem
+        holders: list[tuple[str, str, list[ast.stmt]]] = [
+            ("", ".".join(p for p in (package, stem) if p), tree.body)
+        ]
+        holders += [
+            (n.name, f"{package}.{n.name}" if package else n.name, n.body)
+            for n in tree.body if isinstance(n, ast.ClassDef)
+        ]
+        for owner, owner_qn, body in holders:
+            for fn in body:
+                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                rule = lookup(owner_qn, fn.name).get("spine")
+                if rule is None or _spine_name(extract_rules(fn.decorator_list, import_map), "x"):
+                    continue  # not a spine, or the parse drew it from the tag in the code
+                label = f"{owner}.{fn.name}" if owner else fn.name
+                name = spine_title(rule, taken, label, f"{owner_qn}.{fn.name}")
+                if name is None:
+                    continue
+                seq = build_sequence_from_function(
+                    fn, name=name, root=owner or "module", file=src.rel.as_posix())
+                if seq is not None:
+                    taken.add(name)
+                    project.sequences.append(seq)
+
+
 def _qualified_package_name(rel_file: Path) -> str:
     parts = list(rel_file.parts[:-1])  # drop the file itself
     if not parts:
