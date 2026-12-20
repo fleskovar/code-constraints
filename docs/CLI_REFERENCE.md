@@ -1172,7 +1172,7 @@ word: a class, a file, the id of a snapshot, a part of the text, of the code or 
 `open` opens a browser tab on one. `NAME` is the id, or its part after the time. The app makes the
 diagrams from the models of `.cdec/`, with no git history and no parse of the code. **Open the full
 model** shows the same classes on the Diagrams page. **Compare with the code of today** shows what
-changed since then. If somebody removed a model by hand, the step keeps its text and its code, and
+changed since then. Both open a new tab with a link back to the step. If somebody removed a model by hand, the step keeps its text and its code, and
 says what is missing.
 
 ### 2.7 The project history (`cdec history`)

@@ -143,6 +143,7 @@ def build_class_graph(project: Project) -> dict[str, Any]:
         multiplicity: str,
         status_val: str,
         member: dict[str, str] | None,
+        holds: bool,
     ) -> None:
         if source_id == target_id:
             return
@@ -161,9 +162,13 @@ def build_class_graph(project: Project) -> dict[str, Any]:
                 "multiplicity": multiplicity,
                 "status": status_val,
                 "members": [],
+                # True: a field holds the target (a UML association, a solid line).
+                # False: only methods use it (a UML dependency, a dashed line).
+                "holds": False,
             }
             assoc_edge_by_pair[pair] = edge
             edges.append(edge)
+        edge["holds"] = edge["holds"] or holds
         if member is not None and member not in edge["members"]:
             edge["members"].append(member)
 
@@ -181,6 +186,7 @@ def build_class_graph(project: Project) -> dict[str, Any]:
                 multiplicity,
                 attr.status.value,
                 {"kind": "attribute", "signature": attr.signature()},
+                True,
             )
 
     # Associations implied by *usage*: method parameter / return types and types
@@ -200,7 +206,7 @@ def build_class_graph(project: Project) -> dict[str, Any]:
         target_id = qname_to_id.get(target_qn)
         if target_id is None:
             return
-        _record_assoc(source_id, target_id, multiplicity, status_val, member)
+        _record_assoc(source_id, target_id, multiplicity, status_val, member, False)
 
     for cls in classes:
         source_id = cls.stable_id()
@@ -227,7 +233,7 @@ def build_class_graph(project: Project) -> dict[str, Any]:
         if assoc_source is None or assoc_target is None:
             continue
         multiplicity = assoc.target_multiplicity or assoc.source_multiplicity or ""
-        _record_assoc(assoc_source, assoc_target, multiplicity, assoc.status.value, None)
+        _record_assoc(assoc_source, assoc_target, multiplicity, assoc.status.value, None, True)
 
     return {
         "nodes": nodes,

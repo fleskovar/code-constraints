@@ -69,7 +69,10 @@
   let fitted = "";
   $effect(() => {
     const step = review.step;
-    const pane = root?.closest(".flow-wrap");
+    // Watch the canvas that `fit` measures: a strip under it (the key of the
+    // lines) makes the canvas smaller while the frame keeps its size.
+    const wrap = root?.closest(".flow-wrap");
+    const pane = wrap?.querySelector(".svelte-flow") ?? wrap;
     if (!ready.current || !pane) return;
     // The first call comes at once.
     const size = new ResizeObserver(([{ contentRect: r }]) => {

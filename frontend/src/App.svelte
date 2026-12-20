@@ -42,6 +42,15 @@
     stepOf,
   } from "./lib/state/review.svelte";
   import { applyWorkspaceState } from "./lib/views";
+  import {
+    exploreLink,
+    fromQuery,
+    parseExplore,
+    parseFrom,
+    readingLink,
+    type Explore,
+    type From,
+  } from "./lib/links";
 
   // One page for each part of a project: the codebase (`guide`, shown as
   // "Project"), the diagrams (`browse`), the constraints and rules (`rules`),
@@ -206,6 +215,13 @@
     step?: number;
   };
   const savedState = history.state as NavState | null;
+  // A tab that "Explore this diagram" opened names its walkthrough and step in its
+  // URL (`from`, `from_step`). It keeps them for its life, and shows a link back.
+  // The query that opened the tab. Read once: the address changes with the page.
+  const startQuery = new URLSearchParams(window.location.search);
+  const backTo: From | null = parseFrom(startQuery);
+  const explored: Explore | null = backTo && parseExplore(startQuery);
+  let exploredKey = ""; // the entry that the explore link opened
   // True while the app goes to an entry of the history: it must not push one.
   // A reload starts in it: the entry names a project that is not open yet.
   let restoring = $state(!!(savedState?.project || savedState?.root));
@@ -224,13 +240,34 @@
         ? { page: "overview", root: site.root }
         : { page: "home" };
 
+  // The address of an entry. A walkthrough names itself and its step, so the
+  // address can be shared, reloaded or opened again. An explore tab keeps `from`.
+  const where = (p: ProjectInfo) => ({ path: p.path, lang: p.lang, codebase: p.codebase });
+  const readingFrom = (): From => ({
+    from: review.doc ? `walkthrough:${review.doc.record.id}` : "review",
+    step: review.step,
+  });
+  // An explore tab keeps its explore link while it shows that diagram; on
+  // another page it keeps the project and the way back.
+  const addressOf = (now: NavState): string => {
+    const base = window.location.pathname;
+    if (!project || isSynthetic) return base;
+    if (reading) return base + readingLink(where(project), readingFrom());
+    if (!backTo) return base;
+    if (explored && navKey(now) === exploredKey) return `${base}?${startQuery}`;
+    return `${base}?${new URLSearchParams(where(project))}&${fromQuery(backTo)}`;
+  };
+
   $effect(() => {
     const now = navState();
     // While the drawer selects a step from another page, the page is in between: no entry.
     if (restoring || landing || timelineStart || editorOnly || autoloading) return;
-    if (navKey(history.state) !== navKey(now)) history.pushState(now, "");
+    const address = addressOf(now);
+    if (navKey(history.state) !== navKey(now)) history.pushState(now, "", address);
     // A reload and Back go to the step that the user read.
-    else if (now.step && now.step !== history.state.step) history.replaceState(now, "");
+    // Before a project is open, the address is still the deep link that opens it.
+    else if ((now.step && now.step !== history.state.step) || (now.project && address !== window.location.pathname + window.location.search))
+      history.replaceState(now, "", address);
   });
 
   async function onPopState(e: PopStateEvent) {
@@ -471,7 +508,8 @@
   // document is something to read to the end: a banner offers the review then.
   function onReviewPush() {
     if (!review.data) return;
-    if (editorState.mode === "edit" || wizards.active || review.doc) review.missed = true;
+    // An explore tab stays on its diagram: the walkthrough has its own tab.
+    if (editorState.mode === "edit" || wizards.active || review.doc || (backTo && !reading)) review.missed = true;
     else void openReview();
   }
 
@@ -489,14 +527,27 @@
   }
   let walkthroughError = $state("");
 
-  // From a step to the page with all the tools: the same classes, in the full model.
-  async function explore(step: ReviewStep, show: string, vs: string) {
-    const { diagram, target } = step;
+  // "Explore this diagram": a new tab with the page that has all the tools, and a
+  // link back to this step. The walkthrough stays open in its own tab.
+  function exploreHref(step: ReviewStep, show: string, vs: string): string {
+    const ask: Explore = {
+      diagram: step.diagram ?? "class",
+      target: step.target ?? "",
+      show,
+      against: vs,
+      focus: step.diagram === "class" ? step.focus : [],
+    };
+    return project ? window.location.pathname + exploreLink(where(project), ask, readingFrom()) : "#";
+  }
+
+  // The same classes, in the full model, on the page with all the tools.
+  async function exploreNow(ask: Explore) {
+    const { diagram, target, show, against: vs } = ask;
     if (diagram === "spine" || diagram === "components" || diagram === "architecture") {
       const key = { spine: "fn", components: "scope", architecture: "focusFile" }[diagram];
       return openBehaviour({ tab: diagram, [key]: target, against: vs });
     }
-    setPendingFocus(diagram === "class" ? step.focus : null);
+    setPendingFocus(diagram === "class" ? ask.focus : null);
     diagramState.pendingDiagram = { diagram, ...(target ? { name: target } : {}) };
     await selectModels(show, vs, true, true);
     if (modelError) {
@@ -506,6 +557,14 @@
     }
     go("browse");
     applyWorkspaceState(null);
+  }
+
+  // The link of an explore tab back to its step. In this tab: no new load.
+  function backToWalkthrough(e: MouseEvent) {
+    if (!backTo || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; // a new tab: the browser
+    e.preventDefault();
+    if (backTo.from === "review") void openReview(backTo.step);
+    else void openWalkthrough(backTo.from.slice("walkthrough:".length), backTo.step);
   }
 
   function openDecision(d: Seen) {
@@ -723,7 +782,7 @@
   // Deep-link entry: `cdec ui parse` opens /?path=<dir>&lang=<lang>. Run the
   // same register+parse flow HomePage uses, then land on the class diagram.
   onMount(async () => {
-    const q = new URLSearchParams(window.location.search);
+    const q = startQuery;
     const path = q.get("path");
     const lang = q.get("lang");
     // The home page shows the folder that `cdec ui` ran in. A remote client
@@ -772,13 +831,21 @@
       // `cdec show` opens a tab with &review=1: the project, then its review.
       const isReview = q.get("review") === "1";
       const saved = q.get("walkthrough"); // `cdec walkthrough open`
+      const ask = parseExplore(q); // "Explore this diagram" of a walkthrough
+      const step = Number(q.get("step")) || 0;
       const target = { path, lang, codebase: q.get("codebase") ?? "" };
-      if ((await openPath(target, isReview || saved ? "project" : "diagram", true)) && saved) {
+      if (ask) restoring = true; // The diagram is the first entry of the new tab, not the Project page.
+      // An explore link keeps its address while the project loads: a reload then opens it again.
+      if ((await openPath(target, isReview || saved || ask ? "project" : "diagram", !ask)) && saved) {
         restoring = true; // The document is the first entry, so Back leaves the app.
-        await openWalkthrough(saved, Number(q.get("step")) || 1);
+        await openWalkthrough(saved, step || 1);
         history.replaceState(navState(), "");
       } else if (isReview && project) {
-        await openReview();
+        await openReview(step);
+      } else if (ask && project) {
+        await exploreNow(ask);
+        history.replaceState(navState(), "");
+        exploredKey = navKey(navState());
       }
     }
     // A new tab in a cdec project opens the project. The Home button writes an
@@ -935,6 +1002,16 @@
       <button onclick={() => (hiddenNotice = noticeKey)}>Later</button>
     </div>
   {/if}
+  {#if backTo && project && !reading}
+    <div class="review-notice back-to" role="navigation">
+      <a
+        href={window.location.pathname + readingLink(where(project), backTo)}
+        onclick={backToWalkthrough}
+        >← Back to the walkthrough{review.data && backTo.from === "review" ? `: ${review.data.title}` : ""}, step {backTo.step}</a
+      >
+      <span class="grow muted">This tab opened from the walkthrough. The walkthrough is still open in its own tab.</span>
+    </div>
+  {/if}
   {#if review.missed && review.data}
     <div class="review-notice" role="status">
       <Icon name="bell" />
@@ -988,7 +1065,7 @@
         data={(review.doc ?? review.data)!}
         drawings={review.doc?.drawings}
         onsee={openDecision}
-        onexplore={explore}
+        explore={exploreHref}
         onclose={() => go(behind)}
       />
     {:else if mode === "browse"}
@@ -1267,6 +1344,13 @@
     color: #1e3a8a;
     border-bottom: 1px solid #bfdbfe;
     font-size: 0.875rem;
+  }
+  .back-to a {
+    color: inherit;
+    font-weight: 600;
+  }
+  .back-to .muted {
+    opacity: 0.75;
   }
   .review-notice .grow {
     flex: 1;

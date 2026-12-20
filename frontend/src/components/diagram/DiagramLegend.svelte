@@ -2,6 +2,7 @@
   import { KIND_ORDER, KIND_PRESENTATION } from "../../lib/kinds";
   import { diagramState, toggleLegend } from "../../lib/state/diagram.svelte";
   import { CONFLICT_COLOR } from "../../lib/rules";
+  import LineKey from "./LineKey.svelte";
 
   // Don't let clicks on the legend pan the canvas.
   function stop(e: Event) {
@@ -12,7 +13,7 @@
 <div class="legend" onpointerdown={stop} role="presentation">
   {#if diagramState.legendOpen}
     <div class="head">
-      <span class="title">Kinds</span>
+      <span class="title">Lines</span>
       <button
         type="button"
         class="toggle"
@@ -20,6 +21,8 @@
         onclick={toggleLegend}>✕</button
       >
     </div>
+    <LineKey />
+    <div class="head sub"><span class="title">Kinds</span></div>
     <ul>
       {#each KIND_ORDER as k (k)}
         <li>

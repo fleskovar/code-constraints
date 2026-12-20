@@ -1799,7 +1799,10 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
         Each step is checked. One fault refuses the call and names what exists, so
         the user never sees a diagram that is not there. Correct the `warnings` and
-        call again: they name what a reader cannot follow. Also returns the `url`,
+        call again: they name what a reader cannot follow. One warning is advice
+        only: a class step with mostly "uses" lines can be clearer as a sequence, a
+        spine or a components diagram. Keep the class diagram when the reader needs
+        the classes themselves. Also returns the `url`,
         `tab_opened` / `tab_updated`, and the comments that the user wrote so far.
         """
         registration = _viewer_project(config_dir)

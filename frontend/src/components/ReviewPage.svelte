@@ -38,7 +38,7 @@
     data,
     drawings: given = null,
     onsee,
-    onexplore,
+    explore,
     onclose,
   }: {
     project: ProjectInfo;
@@ -47,8 +47,9 @@
     drawings?: Drawing[] | null;
     /** Open an earlier decision. */
     onsee: (seen: Seen) => void;
-    /** Leave the review, to the page with all the tools for this diagram. */
-    onexplore: (step: ReviewStep, show: string, against: string) => void;
+    /** The link of a new tab that opens this diagram on the page with all the tools,
+     *  and that links back to this step (`lib/links.ts`). */
+    explore: (step: ReviewStep, show: string, against: string) => string;
     onclose: () => void;
   } = $props();
 
@@ -339,14 +340,17 @@
             {/if}
             {#if drawing && !(record && behaviour)}
               <span class="end">
-                <button
+                <!-- A new tab: the explanation stays open here, and the new tab links back to this step. -->
+                <a
                   class="link"
-                  title="Leave the review, and open this diagram on the page with all the tools"
-                  onclick={() => onexplore(step, step.model, step.against ?? "")}
-                  >{record ? "Open the full model" : "Explore this diagram"}</button
+                  target="_blank"
+                  href={explore(step, step.model, step.against ?? "")}
+                  title="Open this diagram in a new tab, with all the tools. This page stays open."
+                  >{record ? "Open the full model" : "Explore this diagram"} ↗</a
                 >
                 {#if record}
-                  <button class="link" onclick={() => onexplore(step, "code", step.model)}>Compare with the code of today</button>
+                  <a class="link" target="_blank" href={explore(step, "code", step.model)}
+                    title="Open the comparison in a new tab. This page stays open.">Compare with the code of today ↗</a>
                 {/if}
               </span>
             {/if}
@@ -698,6 +702,9 @@
     color: var(--accent);
     font-size: inherit;
     text-align: left;
+  }
+  a.link {
+    text-decoration: none;
   }
   .link:hover:not(:disabled) {
     background: none;

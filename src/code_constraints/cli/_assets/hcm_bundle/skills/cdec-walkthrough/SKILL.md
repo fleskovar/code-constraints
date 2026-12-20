@@ -88,6 +88,23 @@ the screen, or must read about it in that step.
   and its problem.
 - Remove classes from `focus` when the story goes to another part.
 
+**Pick the diagram for the relation that the step explains.** The class diagram has three lines:
+"inherits from" (solid, with a triangle), "has a field of" (solid, with an arrow) and "uses" (dashed:
+only methods use the class). It is the best diagram for what a class is, what it inherits and what it
+holds. When the point of a step is who calls whom, and in what order, another diagram is usually
+better:
+
+| The step explains | Show |
+| --- | --- |
+| What a class is, what it inherits, what it holds | `class` |
+| The order of the calls in a plan | `sequence`: put it in the model of the plan |
+| The order of the calls in one function of the code | `spine` |
+| Who calls, reads and writes whom in the code | `components` |
+| Which part may depend on which | `package` |
+
+This is advice, not a rule. A class step can show some "uses" lines. When most of its lines are
+"uses" lines, `cdec show` says so: then think again about the diagram of that step.
+
 **A step is one part of the story. It is not one class and not one change.** Put together what the
 reader must see together: the class that loses a job and the class that gets it. Keep apart what the
 reader can understand alone. Test each step with one question: why does the reader need this now? If
@@ -360,7 +377,9 @@ Read the file from the first step, as a person who sees this code for the first 
 
 `cdec show` checks a part of this. It gives a warning for a class that the text names in common
 words, and for a marked element that the text does not name. It also gives one for a removed or new
-element that no text explains. Correct each warning before you tell the reader to look.
+element that no text explains. Correct each of these warnings before you tell the reader to look.
+The warning about "uses" lines is advice: change the diagram, or keep it when the reader needs the
+classes themselves.
 
 ## Show it and read the answers
 

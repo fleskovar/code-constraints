@@ -58,6 +58,9 @@
   import ReadingFit, { READING } from "./ReadingFit.svelte";
   import NodeContextMenu from "./NodeContextMenu.svelte";
   import DiagramLegend from "./DiagramLegend.svelte";
+  import LineKey from "./LineKey.svelte";
+  import { LINE_KINDS, lineKind, lineStyle, type LineKind } from "../../lib/lines";
+  import { focused } from "../../lib/walkthrough";
   import { sizeOfClass, type ClassFlowNode, type ClassNodeData } from "./types";
   import {
     setEdgeFocusGraph,
@@ -102,6 +105,10 @@
   // Class nodes, and the namespace nodes or areas of `namespaceMode`.
   let nodes = $state<Node[]>([]);
   let edges = $state<Edge[]>([]);
+  // The kinds of line on the screen, for the key of a walkthrough.
+  const shownLines = $derived(
+    LINE_KINDS.filter((k) => edges.some((e) => e.data?.line === k)),
+  );
 
   const HEADER_HEIGHT = 40;
   const sizeOf = (c: ClassGraphNode) =>
@@ -356,7 +363,7 @@
       if (color === null) continue;
       visibleE.push(
         color
-          ? { ...e, style: `stroke:${color};stroke-width:2`, markerEnd: { type: MarkerType.Arrow, color } }
+          ? { ...e, style: lineStyle((e.data?.line ?? "holds") as LineKind, color, 2), markerEnd: { type: MarkerType.Arrow, color } }
           : e,
       );
     }
@@ -367,7 +374,7 @@
       ...nsEdges,
       ...(source ? visibleE : upward(visibleE, placed)).map((e) =>
         e.id === selEdge
-          ? { ...e, style: "stroke:#2563eb;stroke-width:3", zIndex: 1000 }
+          ? { ...e, style: lineStyle((e.data?.line ?? "holds") as LineKind, "#2563eb", 3), zIndex: 1000 }
           : e,
       ),
     ];
@@ -436,10 +443,9 @@
         // a focus list from an older proposal survives model drift.
         const pending = diagramState.pendingFocusQnames;
         if (pending && pending.length > 0) {
-          const wanted = new Set(pending);
-          const ids = g.nodes
-            .filter((n) => wanted.has(n.qualifiedName) || wanted.has(n.name))
-            .map((n) => n.id);
+          // A walkthrough focus can name a member (`pkg.Class.member`): it shows the class.
+          const hit = focused(g, pending);
+          const ids = hit === g ? [] : hit.nodes.map((n) => n.id);
           if (ids.length > 0) {
             setVisibleSet(ids);
             if (ids.length === 1) setSelected(ids[0]);
@@ -454,6 +460,7 @@
         }
         allEdges = g.edges.map<Edge>((e) => {
           const inheritance = e.kind === "inheritance";
+          const line = lineKind(e.kind, e.holds);
           return {
             id: e.id,
             // Inheritance renders base→derived so the base node's bottom
@@ -462,16 +469,14 @@
             source: inheritance ? e.target : e.source,
             target: inheritance ? e.source : e.target,
             label: e.multiplicity || undefined,
-            data: { kind: e.kind },
+            data: { kind: e.kind, line },
             // UML generalization: a hollow triangle at the base end (start),
             // no marker at the derived end.
             markerStart: inheritance ? "uml-inheritance" : undefined,
             markerEnd: inheritance
               ? undefined
               : { type: MarkerType.Arrow, color: "#94a3b8" },
-            style: inheritance
-              ? "stroke:#475569;stroke-width:1.5"
-              : "stroke:#94a3b8;stroke-width:1",
+            style: lineStyle(line),
           };
         });
   }
@@ -570,12 +575,13 @@
           <path
             d="M0,0 L11,5 L0,10 z"
             fill="#ffffff"
-            stroke="#475569"
+            stroke="#334155"
             stroke-width="1"
           />
         </marker>
       </defs>
     </svg>
+    <div class="flow-area">
     <SvelteFlowProvider>
       <SvelteFlow
         bind:nodes
@@ -640,14 +646,32 @@
       />
       {/if}
     </SvelteFlowProvider>
-    {#if !given}<DiagramLegend />{/if}
+    </div>
+    {#if !given}<DiagramLegend />{:else if shownLines.length}
+      <!-- The reader of a walkthrough has no legend: this key names the lines on the
+           screen, in a row under the canvas, so it never covers a box. -->
+      <div class="line-key"><LineKey kinds={shownLines} row /></div>
+    {/if}
   </div>
 {/if}
 
 <style>
+  .line-key {
+    flex: none;
+    font-size: 0.72rem;
+    color: #475569;
+    border-top: 1px solid var(--border, #e5e7eb);
+  }
   .flow-wrap {
     height: 100%;
     width: 100%;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .flow-area {
+    flex: 1;
+    min-height: 0;
     position: relative;
   }
   .error {

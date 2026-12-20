@@ -307,6 +307,9 @@ export interface ClassGraphEdge {
   kind: "inheritance" | "association";
   multiplicity: string;
   status: DiffStatus;
+  /** An association: true when a field holds the target (solid line), false when only
+   *  methods use it (a dependency, dashed line). Absent on older payloads. */
+  holds?: boolean;
   /** Source-class members that contribute this edge. Absent on older payloads. */
   members?: ClassGraphEdgeMember[];
 }

@@ -1066,3 +1066,30 @@ def test_the_cli_and_the_mcp_tools_keep_a_walkthrough(project, port, opened, mon
     assert "replaced by" in cdec("list") and "no saved walkthrough has" in cdec("list", "nope")
     assert f"on commit {sha[:10]}" in cdec("open", "tax", "--step", "9", "--port", str(port))
     assert len(opened) == 1 and opened[0].endswith(f"&walkthrough={saved['id']}&step=1")
+
+
+def test_a_class_step_about_calls_gets_the_advice_of_another_diagram() -> None:
+    """Advice, not a fault: most lines "uses" lines -> a sequence, a spine or components."""
+    from code_constraints.core.graph_model import build_class_graph
+    from code_constraints.core.model import Attribute, Class, Operation, Package, Parameter, Project
+
+    def classes(*, fields: bool) -> list[Class]:
+        others = [Class(name=n, qualified_name=f"g.{n}") for n in ("A", "B", "C")]
+        if fields:
+            hub = Class(name="Hub", qualified_name="g.Hub",
+                        attributes=[Attribute(name=n.lower(), type=n) for n in ("A", "B", "C")])
+        else:
+            hub = Class(name="Hub", qualified_name="g.Hub", operations=[
+                Operation(name="run", parameters=[Parameter(name=n.lower(), type=n) for n in ("A", "B", "C")])])
+        return [*others, hub]
+
+    def advice(*, fields: bool, focus: list[str]) -> list[str]:
+        graph = build_class_graph(Project(source_language="python", packages=[
+            Package(name="g", qualified_name="g", classes=classes(fields=fields))]))
+        step = review.ShownStep(diagram="class", focus=focus, drawing=0)
+        return review._mostly_uses([step], [graph])
+
+    [hint] = advice(fields=False, focus=[])
+    assert hint.startswith("step 1: 3 of the 3 lines") and "`sequence`" in hint and "`spine`" in hint
+    assert advice(fields=True, focus=[]) == []  # fields: the class diagram is the right one
+    assert advice(fields=False, focus=["g.Hub", "g.A"]) == []  # one line on the screen

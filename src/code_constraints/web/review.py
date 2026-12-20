@@ -77,6 +77,9 @@ MAX_TINTS = 5
 # A reader cannot take in more classes at once. A class diagram with more of them
 # and no `focus` gets one (`_give_focus`).
 MAX_CLASSES = 20
+# A class step with this many "uses" lines, and more of them than of the other lines,
+# gets the advice to show the calls in a sequence or a spine (`_mostly_uses`).
+MIN_USES = 2
 # Above this width or height (pixels), the page cannot show a drawing in full with a
 # text that a person can read.
 MAX_DRAWING = 2000
@@ -591,6 +594,7 @@ def _checked(
     for number, step in enumerate(out, 1):
         warnings += [f"step {number}: {w}" for w in _read(step, names)]
     warnings += _unexplained(out, drawings)
+    warnings += _mostly_uses(out, drawings)
     if len(steps) > MAX_STEPS:
         warnings.append(f"{len(steps)} steps are too many to read in one go. Make two reviews.")
     if "code" in sources.diagrams and ("code", "diagrams") not in full:
@@ -831,6 +835,30 @@ def _unexplained(steps: list[ShownStep], drawings: list[dict[str, Any]]) -> list
             out.append(
                 f"the diagrams show these as {what}: {', '.join(missing[:10])}{more}. "
                 "Explain them, or keep them out of `focus`."
+            )
+    return out
+
+
+def _mostly_uses(steps: list[ShownStep], drawings: list[dict[str, Any]]) -> list[str]:
+    """Advice, not a fault: a class diagram whose lines are mostly "uses" lines (only
+    methods use the target) tells a story of calls. A sequence, a spine or a map of
+    components shows who calls whom, and in what order, better."""
+    out: list[str] = []
+    for _, group in groupby(enumerate(steps, 1), key=lambda pair: _view(pair[1])):
+        numbers, about = zip(*group, strict=True)
+        step = about[0]
+        if step.diagram != "class" or step.drawing is None:
+            continue
+        graph = drawings[step.drawing]
+        shown = {n["id"] for n in graph["nodes"] if _shown_members(n, step.focus) != set()}
+        lines = [e for e in graph["edges"] if e["source"] in shown and e["target"] in shown]
+        uses = sum(1 for e in lines if e["kind"] == "association" and not e.get("holds", True))
+        if uses >= MIN_USES and uses * 2 > len(lines):
+            out.append(
+                f"step {numbers[0]}: {uses} of the {len(lines)} lines of this class diagram are \"uses\" lines "
+                "(only methods use the class). When the point is who calls whom, and in what order, a "
+                "`sequence` (in a plan), a `spine` or a `components` diagram (of the code) shows it better. "
+                "Keep the class diagram when the reader needs what the classes are, inherit and hold."
             )
     return out
 

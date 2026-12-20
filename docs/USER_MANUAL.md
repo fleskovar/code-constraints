@@ -262,8 +262,10 @@ You can also answer in the chat only. When the agent shows a new version, the op
 your comments stay. If you edit a diagram at that time, a
 notice shows and your draft stays.
 
-To use all the tools on a diagram, select **Explore this diagram**. The browser goes back to the step with
-its Back button. **Close** leaves the review, and **Review** at the top opens it again. Your answers do
+To use all the tools on a diagram, select **Explore this diagram**. The diagram opens in a new tab, and
+the review stays open in its own tab. In the new tab, **← Back to the walkthrough** at the top opens the
+step again. The address of the review names the step (`review=1&step=2`), so a reload or a bookmark
+opens that step. **Close** leaves the review, and **Review** at the top opens it again. Your answers do
 not accept a proposal: use **Set as goal…** for that.
 
 #### Keep a walkthrough, and open it later
@@ -288,7 +290,9 @@ Commit them and select **save again**, so that the document names the commit tha
 The **Walkthroughs** card on the Project page lists the saved ones. The field finds the ones about a
 class, a file or a word. Select one to open it. It has the same page as a review, with the date, the
 author and the commit at the top. Above a diagram, **Open the full model** shows the same classes on the
-Diagrams page, and **Compare with the code of today** shows what changed. **Close** goes back to the
+Diagrams page, and **Compare with the code of today** shows what changed. Both open a new tab with a
+link back to the step. The address names the walkthrough and the step (`walkthrough=<id>&step=2`).
+**Close** goes back to the
 project of today.
 
 A walkthrough can name earlier ones. Select a name after **Builds on** to open that decision.
@@ -342,6 +346,15 @@ The class diagram has the same controls in **View** and in **Edit**: the side pa
 search, the layers and the class tree, the **Explore** tools, the **Visibility**
 card (with **Re-layout**), the **Inspector** and the keys. In edit mode, the nodes are editable, and a line drawn from
 one class to another adds a relation.
+
+The class diagram has three kinds of line, in UML notation. The **Legend** shows them, and a
+walkthrough shows a key with the lines of its diagram:
+
+| Line | Meaning |
+|---|---|
+| Solid and dark, with a hollow triangle at one end | The class inherits from the class (or the interface) at the triangle. |
+| Solid and grey, with an arrow | A field of the class has the type at the arrow. |
+| Dashed and grey, with an arrow | Only methods use the type at the arrow: a parameter, a return value or the body. |
 
 To select more than one class, hold Shift and select the classes, or hold Shift and drag a box
 around them. In edit mode, the right-click menus change the draft:

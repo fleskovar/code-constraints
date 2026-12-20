@@ -526,3 +526,23 @@ def test_class_graph_finds_a_generic_base() -> None:
     graph = build_class_graph(proj)
     assert not [n for n in graph["nodes"] if n.get("kind") == "external"]
     assert {("Chase", "IState", "inheritance"), ("Hold", "IState", "inheritance")} <= _edge_pairs(graph)
+
+
+def test_a_reference_line_says_if_a_field_holds_the_class_or_methods_only_use_it() -> None:
+    """The canvas draws `holds: true` solid (a UML association) and `holds: false`
+    dashed (a dependency). A field wins over a use of the same class."""
+    target = Class(name="Order", qualified_name="shop.Order")
+    used = Class(name="Clock", qualified_name="shop.Clock")
+    both = Class(name="Tax", qualified_name="shop.Tax")
+    cart = Class(
+        name="Cart",
+        qualified_name="shop.Cart",
+        attributes=[Attribute(name="order", type="Order"), Attribute(name="tax", type="Tax")],
+        operations=[Operation(name="settle", parameters=[Parameter(name="t", type="Tax")], return_type="Clock")],
+    )
+    proj = Project(source_language="python", packages=[
+        Package(name="shop", qualified_name="shop", classes=[target, used, both, cart])])
+    graph = build_class_graph(proj)
+    names = {n["id"]: n["name"] for n in graph["nodes"]}
+    holds = {names[e["target"]]: e["holds"] for e in graph["edges"] if e["kind"] == "association"}
+    assert holds == {"Order": True, "Tax": True, "Clock": False}
