@@ -1307,6 +1307,7 @@ hcm update                                     # after an upgrade of code-constr
 |---|---|
 | `cdec-architecture-first` (skill) | The work-plan procedure: analyse the class hierarchy and its constraints, propose the change as a UML JSON model, wait for a senior developer's approval, then implement. |
 | `cdec-architecture-loop` (skill) | The propose → review → lock loop and the JSON model format. |
+| `cdec-walkthrough` (skill) | Explaining a design or a part of the code step by step with `cdec show`, using the answers, and saving the result as a document that keeps the code of that time and names the full models. |
 | `cdec-guardrails` (skill) | Every rule type and tag, with a cookbook of patterns. |
 | `cdec-gate` (skill) | Running `cdec check` and resolving a failure without weakening a rule. |
 | `cdec-greenfield` (skill) | Starting a new codebase with a strict starter rule set. |

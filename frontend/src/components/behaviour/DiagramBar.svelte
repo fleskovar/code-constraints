@@ -4,7 +4,7 @@
   //   Compare with   an older version of the diagram on screen: the copy a
   //                  view recorded, a snapshot, a commit, any git revision.
   //   Save to view   add the diagram to a shared view of `.cdec/views/` (a new
-  //                  one, or one that exists), with a copy of it as it is now.
+  //                  one, or one that exists). The view names a snapshot of the code of now.
   //   Views          open a view: its diagrams, one click each, compared with
   //                  what the view recorded.
   import {
@@ -28,7 +28,7 @@
     against?: string;
     /** The view whose diagrams are listed (its file name). */
     activeView?: string;
-    /** Open one diagram of a view, compared with the view's copy. */
+    /** Open one diagram of a view, compared with the snapshot of the view. */
     onopen: (d: ViewDiagram, view: string) => void;
   } = $props();
 
@@ -66,7 +66,7 @@
   });
 
   const same = (d: ViewDiagram) => !!current && d.kind === current.kind && d.target === current.target;
-  // The views that hold the diagram on screen: those can compare with their copy.
+  // The views that hold the diagram on screen: those can compare with their snapshot.
   const holding = $derived((versions?.views ?? []).filter((v) => v.diagrams.some(same)));
   const withDiagrams = $derived((versions?.views ?? []).filter((v) => v.diagrams.length));
   const shown = $derived<ViewSummary | undefined>((versions?.views ?? []).find((v) => v.filename === activeView));
@@ -143,7 +143,7 @@
       <select bind:value={against} disabled={!current}>
         <option value="">— nothing —</option>
         {#if holding.length}
-          <optgroup label="The copy a view recorded">
+          <optgroup label="The snapshot of a view">
             {#each holding as v (v.filename)}
               <option value={`view:${v.filename}`}>{v.name}{recordedOf(v)}</option>
             {/each}
@@ -164,7 +164,7 @@
           </optgroup>
         {/if}
         {#if against && !against.startsWith("view:") && !against.startsWith("snapshot:") && !versions?.commits.some((c) => `rev:${c.ref}` === against)}
-          <option value={against}>{against}</option>
+          <option value={against}>{against.replace(/^rev:([0-9a-f]{7})[0-9a-f]{33,}$/, "commit $1")}</option>
         {/if}
       </select>
     </label>
@@ -175,7 +175,7 @@
     <span class="grow"></span>
     <div class="save">
       <button disabled={!current || saving} onclick={() => (saveOpen = !saveOpen)}
-        title="Keep this diagram in a shared view of .cdec/views/, with a copy of it as it is now">
+        title="Keep this diagram in a shared view of .cdec/views/. The view names a snapshot of the code of now">
         Save to view ▾
       </button>
       {#if saveOpen}
@@ -197,7 +197,7 @@
         </div>
       {/if}
     </div>
-    <label title="A shared view: its diagrams, each compared with the copy it recorded">
+    <label title="A shared view: its diagrams, each compared with the snapshot it names">
       View
       <select bind:value={activeView}>
         <option value="">—</option>

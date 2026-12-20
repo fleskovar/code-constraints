@@ -101,10 +101,15 @@ are marked `◉`, and a hazard that a run demonstrated is `observed`.
 
 1. On the **Behaviour** page, save each diagram of the tour in one shared view with
    **Save to view**, named after the area: `Tour: checkout`. The file goes to
-   `.cdec/views/`. Each diagram keeps a copy of today.
+   `.cdec/views/`. Each diagram names the snapshot of today.
 2. Write the behaviour map (below) to the file that the user asks for. A good default is
    `docs/behaviour/<area>.md`. Link each claim to the command that shows it.
 3. Run `cdec snapshot take "Tour of <area>"`.
+4. To explain the main flow to a person, make a walkthrough. Follow one real case from its start to
+   its end. Show the extracts of the code that call each other between the paragraphs, and link each
+   call to the part that it calls. Then offer to save
+   it with `cdec walkthrough save`, so that the next developer can open it. The
+   `cdec-walkthrough` skill tells how.
 
 ## Step 6 — Propose what to watch
 

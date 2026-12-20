@@ -122,6 +122,7 @@ with one codebase has the files directly in `.cdec/`, and it needs no change.
 | `.cdec/rules.yaml` (below the marker line) | Exceptions and lock digests | The tool |
 | `.cdec/reference.xmi` | The reference model | The tool |
 | `.cdec/history/` | One model and one note for each step of the timeline | The tool |
+| `.cdec/walkthroughs/` | One file for each saved walkthrough | The tool, when you save one |
 | `.cdec/snapshots/` | The snapshot collection: one model and one note for each snapshot | The Project page |
 
 Commit all of these files. They are the record of your decisions. The snapshot collection is
@@ -231,6 +232,67 @@ seconds.
 3. Select **Set as goal…** to make it the target, or **Dismiss** to set it aside.
 
 Both decisions move the file to `.cdec/proposals/reviewed/`, so the file stays in the project.
+
+#### Discuss diagrams with an agent
+
+During a chat, an agent can open the browser on the parts of the project that you talk about. The agent
+uses `cdec show` or the MCP tool `cdec_show`. The review fills the window, and it shows one step at a
+time. The story is on the left: paragraphs, with the code that they talk about between them. The diagram is on
+the right, and it stays in view while you read.
+
+- A name of the code has one colour in the text, on the diagram and in the code.
+- The diagram grows with the story. The classes that you know already keep their place. A class can show
+  only the members that the text is about, with the number of the other ones.
+- **planned** marks code that does not exist yet.
+- The diagram starts with these elements in view. Drag the canvas or turn the wheel to look around.
+- Drag a class, a package or a step of an activity to move it. It stays there while the review is open.
+- **Reset the view** puts the boxes and the view back.
+- A text in the code with a number, for example ①, uses the extract that has the same number.
+- Select **⋯ N lines** to open hidden lines. Select the file name to open the file in your editor.
+
+1. Read the step. Then select **Next**, or press **→**. **Back** and **←** go back, and the list at the top
+   goes to each step.
+2. To comment, write in the field at the bottom and press Enter (Shift + Enter starts a new line). To point
+   at an element of the diagram, select it first. To point at the code, select a line number (Shift + click
+   selects a range). A text that you did not add yet is added when you go on.
+3. After the last step, the page **Your answer** shows your comments. Write there what you think of the whole.
+4. Select **Send to the agent**. If the agent does not continue, tell it in the chat to read your comments.
+
+You can also answer in the chat only. When the agent shows a new version, the open tab refreshes and
+your comments stay. If you edit a diagram at that time, a
+notice shows and your draft stays.
+
+To use all the tools on a diagram, select **Explore this diagram**. The browser goes back to the step with
+its Back button. **Close** leaves the review, and **Review** at the top opens it again. Your answers do
+not accept a proposal: use **Set as goal…** for that.
+
+#### Keep a walkthrough, and open it later
+
+When you are happy with the explanation, keep it as a document of the project:
+
+1. Commit the code that the steps show.
+2. On the last page of the review, select **Save as a document**, or ask the agent to save it.
+3. Commit the files that the page names.
+
+The document in `.cdec/walkthroughs/` keeps the text, the code that you saw and your comments,
+with your git name and the commit. It does not copy a diagram. Each step names a full model, a
+snapshot of the Timeline or a plan, and the classes to show of it. If the Timeline has no snapshot of
+that code, the save adds one.
+
+The code of the project changes later, and the document does not. The app does not delete a snapshot or
+a plan that a walkthrough shows. It names the walkthrough.
+
+If you save before you commit the code, the page names the files that are different in the commit.
+Commit them and select **save again**, so that the document names the commit that has this code.
+
+The **Walkthroughs** card on the Project page lists the saved ones. The field finds the ones about a
+class, a file or a word. Select one to open it. It has the same page as a review, with the date, the
+author and the commit at the top. Above a diagram, **Open the full model** shows the same classes on the
+Diagrams page, and **Compare with the code of today** shows what changed. **Close** goes back to the
+project of today.
+
+A walkthrough can name earlier ones. Select a name after **Builds on** to open that decision.
+**Replaces** and "A later decision replaces this one" connect an old decision with the one that followed it.
 
 ### 3.2 Diagrams
 

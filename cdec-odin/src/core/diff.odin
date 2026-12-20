@@ -361,6 +361,24 @@ build_class_index :: proc(project: ^Project) -> ^map[string]string {
 	return index
 }
 
+// The class of a base as the code writes it, without the generic arguments:
+// `IState<Npc, Context>` is `IState`, `Generic[T]` is `Generic`
+// (`core/associations.py::base_name`).
+base_name :: proc(base: string) -> string {
+	cut := strings.index_any(base, "<[")
+	return strings.trim_space(base if cut < 0 else base[:cut])
+}
+
+// The project class of a base: by its qualified name, else by a short name
+// that only one class has. "" for a base outside the project.
+resolve_base :: proc(base: string, project: ^Project) -> string {
+	plain := base_name(base)
+	index := build_class_index(project)
+	if t, ok := index[plain]; ok do return t
+	if t, ok := index[last_segment(plain)]; ok do return t
+	return ""
+}
+
 // (target qualified name, multiplicity) for an attribute type, or ("", "")
 // when it does not reference a project class.
 resolve_association :: proc(raw_type: string, project: ^Project) -> (target: string, multiplicity: string) {

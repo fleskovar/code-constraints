@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from code_constraints.core.associations import base_name
 from code_constraints.core.model import DiffStatus
 from code_constraints.lint.rules import register
 from code_constraints.lint.rules.base import Rule, RuleContext, Violation, match_any_glob
@@ -52,8 +53,8 @@ class SubclassNaming(Rule):
             # "myapp.factories.IFactory".
             matched = False
             for base in cls.bases:
-                short = base.split(".")[-1]
-                if match_any_glob(base, base_globs) or match_any_glob(short, base_globs):
+                plain = base_name(base)  # `IFactory<Order>` is `IFactory`
+                if any(match_any_glob(t, base_globs) for t in (base, plain, plain.split(".")[-1])):
                     matched = True
                     break
             if not matched:

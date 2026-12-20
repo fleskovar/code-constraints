@@ -12,21 +12,25 @@ evolves, it must also exist for an older version (`older`). Four kinds of
 older version exist, named by a spec:
 
     rev:<git ref>     the tree of a commit, parsed again (`rev:HEAD~3`, `rev:main`)
-    snapshot:<id>     the copy recorded when the snapshot was taken
-    view:<file>       the copy recorded in a shared view of `.cdec/views/`
+    snapshot:<id>     the diagrams recorded in the snapshot
+    view:<file>       the snapshot that a shared view of `.cdec/views/` names
     <path>.json       a document written by `cdec esd --format json` & co.
 
 **Views.** A shared view (`.cdec/views/<name>.json`, schema `view@2`) names the
-classes of a class diagram. It may also list behaviour diagrams, each with the
-copy recorded when it was added or last recorded, the commit of that moment,
-and a title:
+classes of a class diagram. It may also list behaviour diagrams. Each one names
+the snapshot of the moment when it was added or last recorded:
 
     "diagrams": [{"kind": "spine", "target": "Game.Loop.Tick", "title": "Game loop",
-                  "recorded": {"at": "...", "commit": "3f2a9c1", "dirty": false,
-                               "doc": {...}}}]
+                  "snapshot": "20261119-101500-3f2a9c1b"}]
 
-Opening the view later shows the same diagrams for the code of then, and each
-can be compared with the recorded copy, a snapshot or a revision.
+A view keeps no copy of a diagram. The snapshot has the model and the diagram
+(`<id>.diagrams.json`), and it gives the time and the commit. So one moment has
+one source of truth. A snapshot that a view names cannot be deleted
+(`view_users`). Opening the view later shows each diagram against that snapshot,
+another snapshot or a revision.
+
+An entry of 0.1.3 and before has `recorded.doc`, a copy. It is a legacy read
+path: the next "record" of the view replaces it with a snapshot.
 
 **Snapshots.** A snapshot records the diagrams that the project watches: the
 spine of every `@spine` function, and every diagram of every shared view. They
@@ -43,7 +47,6 @@ import json
 import re
 import tempfile
 import threading
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -229,9 +232,14 @@ def older(spec: str, kind: str, target: str, *, cfg: Path | None, source: Source
         entry = find_entry(view, kind, target)
         if entry is None:
             raise DiagramError(f"view {view.get('name', filename)!r} has no {kind} {target!r}")
-        rec = entry.get("recorded") or {}
+        rec = recorded_of(cfg, entry)
         when = str(rec.get("at", ""))[:10]
-        return rec.get("doc"), f"view {view.get('name', filename)}" + (f" ({when})" if when else "")
+        label = f"view {view.get('name', filename)}" + (f" ({when})" if when else "")
+        if entry.get("snapshot"):
+            doc = (snapshot_diagrams(cfg, str(entry["snapshot"])) or {}).get(kind, {}).get(target)
+        else:
+            doc = (entry.get("recorded") or {}).get("doc")  # legacy: a copy of 0.1.3
+        return doc, label
     path = Path(spec)
     if path.suffix == ".json" and path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -309,25 +317,33 @@ def find_entry(view: dict[str, Any], kind: str, target: str) -> dict[str, Any] |
                  if d.get("kind") == kind and (d.get("target") or "") == target), None)
 
 
-def recording(doc: dict[str, Any] | None, root: Path | None) -> dict[str, Any]:
-    """A recorded copy: the document, when, and the commit of that moment."""
-    from code_constraints.core.provenance import snapshot_info
+def recorded_of(cfg: Path | None, entry: dict[str, Any]) -> dict[str, Any]:
+    """When an entry of a view was recorded: the snapshot, its time and its
+    commit. They are read from the snapshot, never stored in the view."""
+    sid = str(entry.get("snapshot") or "")
+    if not sid:  # legacy: a copy of 0.1.3
+        return {k: v for k, v in (entry.get("recorded") or {}).items() if k != "doc"}
+    from code_constraints import snapshots
 
-    info = snapshot_info(root) if root is not None else None
-    return {
-        "at": datetime.now(UTC).replace(microsecond=0).isoformat(),
-        "commit": (info.commit[:12] if info and info.commit else ""),
-        "branch": info.branch if info else "",
-        "dirty": bool(info.dirty) if info else False,
-        "doc": doc,
-    }
+    snap = snapshots.find(cfg, sid) if cfg is not None else None
+    if snap is None:
+        return {"snapshot": sid, "missing": True}
+    return {"snapshot": sid, "at": snap.created, "commit": snap.commit[:12],
+            "branch": snap.branch, "dirty": snap.dirty}
 
 
-def add_to_view(cfg: Path, filename: str, kind: str, target: str, *, doc: dict[str, Any] | None,
-                root: Path | None, title: str = "", name: str = "",
+def view_users(cfg: Path, snapshot_id: str) -> list[str]:
+    """The shared views that name the snapshot."""
+    return [filename for filename, view in all_views(cfg)
+            if any(d.get("snapshot") == snapshot_id for d in view.get("diagrams") or [])]
+
+
+def add_to_view(cfg: Path, filename: str, kind: str, target: str, *, snapshot_id: str,
+                title: str = "", name: str = "",
                 visible: list[str] | None = None) -> dict[str, Any]:
     """Add a diagram to a view, or record it again when it is there already.
-    A view that does not exist is created, named `name`."""
+    The entry names `snapshot_id`, which has the diagram. A view that does
+    not exist is created, named `name`."""
     if kind not in KINDS:
         raise DiagramError(f"unknown diagram kind {kind!r}")
     path = views_dir(cfg) / filename
@@ -345,7 +361,8 @@ def add_to_view(cfg: Path, filename: str, kind: str, target: str, *, doc: dict[s
         entries.append(entry)
     if title.strip():
         entry["title"] = title.strip()
-    entry["recorded"] = recording(doc, root)
+    entry.pop("recorded", None)  # a legacy copy goes: the snapshot has the diagram
+    entry["snapshot"] = snapshot_id
     view["diagrams"] = entries
     if visible:
         view["visible"] = sorted(set(view.get("visible") or []) | set(visible))
@@ -361,15 +378,15 @@ def remove_from_view(cfg: Path, filename: str, kind: str, target: str) -> dict[s
     return view
 
 
-def summarize_view(filename: str, view: dict[str, Any]) -> dict[str, Any]:
-    """A view without its recorded documents: for lists."""
+def summarize_view(filename: str, view: dict[str, Any], cfg: Path | None) -> dict[str, Any]:
+    """A view for lists, with the snapshot of each diagram (`recorded_of`)."""
     return {
         "filename": filename,
         "name": view.get("name") or filename[:-5],
         "classes": len(view.get("visible") or []),
         "diagrams": [
             {"kind": d.get("kind"), "target": d.get("target") or "", "title": d.get("title", ""),
-             "recorded": {k: v for k, v in (d.get("recorded") or {}).items() if k != "doc"}}
+             "recorded": recorded_of(cfg, d)}
             for d in view.get("diagrams") or []
         ],
     }
@@ -485,7 +502,7 @@ __all__ = [
     "normalize",
     "older",
     "record_for_snapshot",
-    "recording",
+    "recorded_of",
     "remove_from_view",
     "render",
     "safe_view_filename",
@@ -494,5 +511,6 @@ __all__ = [
     "snapshot_path",
     "summarize_view",
     "view_filename",
+    "view_users",
     "watched",
 ]

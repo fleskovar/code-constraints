@@ -512,3 +512,17 @@ def test_package_graph_tolerates_external_nodes() -> None:
     # Should not raise (external node id has no owning package).
     pkg_graph = build_package_graph(proj)
     assert pkg_graph["nodes"]
+
+
+def test_class_graph_finds_a_generic_base() -> None:
+    """`IState<Npc, m.Context>` is the project class `IState`, not an external one."""
+    base = Class(name="IState", qualified_name="m.IState", kind="interface")
+    by_name = Class(name="Chase", qualified_name="m.Chase", bases=["IState<Npc, m.Context>"])
+    by_qname = Class(name="Hold", qualified_name="m.Hold", bases=["m.IState[Npc]"])
+    proj = Project(
+        source_language="csharp",
+        packages=[Package(name="m", qualified_name="m", classes=[base, by_name, by_qname])],
+    )
+    graph = build_class_graph(proj)
+    assert not [n for n in graph["nodes"] if n.get("kind") == "external"]
+    assert {("Chase", "IState", "inheritance"), ("Hold", "IState", "inheritance")} <= _edge_pairs(graph)

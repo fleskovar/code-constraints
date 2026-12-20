@@ -108,7 +108,7 @@ folder of `.cdec/`. One `cdec check` covers all of them.
 ```
 .cdec/
   project.yaml      # codebases: [backend, frontend]
-  backend/          # rules.yaml, reference.xmi, history/, snapshots/, proposals/, views/
+  backend/          # rules.yaml, reference.xmi, history/, snapshots/, proposals/, views/, walkthroughs/
   frontend/
 ```
 
@@ -123,6 +123,7 @@ can also have its files directly in `.cdec/`.
 | `.cdec/snapshots/` | The Timeline: the model of the code at each step, with the rules and locks in force. | `cdec snapshot take`, the web app. |
 | `.cdec/proposals/` | The plans that wait for a review, and the decided ones in `reviewed/`. | `cdec propose`, the web app, the MCP server. |
 | `.cdec/views/` | Shared diagram views, saved by name. | The web app. |
+| `.cdec/walkthroughs/` | The saved walkthroughs: the reasons of the decisions, with the code of that time and links to the full models that they show. | `cdec walkthrough save`, the web app, the MCP server. |
 
 The `.cdec_cache/` folder holds the parse cache and your local diagram views. It ignores
 itself in git.
@@ -361,7 +362,10 @@ reports before it turns the rule on, and it can accept those issues in the same 
 1. Start a design from the code: `cdec design target.json --title "Split billing"`. Or
    select **Edit** on the **Diagrams** page.
 2. Edit the model. Show it as a diff against the code: `cdec propose target.json`. The
-   open browser tab refreshes on each push.
+   open browser tab refreshes on each push. To discuss it with an agent, let the agent open the
+   diagrams with `cdec show`. You read one step at a time, write comments, and the agent reads the
+   answers. To keep the explanation, select **Save as a document**: it becomes a document in `.cdec/walkthroughs/`. The
+   document keeps the code that you saw, and its diagrams are views of the snapshots and the plans.
 3. When the team agrees, set the plan as the goal: `cdec reference set target.json`.
 4. Turn on the rules that keep the code in the plan, for example `frozen-rules` or
    `reference-architecture`.
@@ -629,8 +633,9 @@ public void Tick(float dt) { _input.Poll(); _world.Step(dt); _renderer.Draw(_wor
 In `cdec ui`, right-click a method on the class diagram for its execution spine or the
 components around it. Right-click a class for its component diagram, its place in the
 solution architecture, or the spines of its methods. **Save to view** keeps any of these
-diagrams in a shared view of `.cdec/views/`, with a copy of it as it is now.
-**Compare with** marks what changed since that copy, a snapshot or a git revision.
+diagrams in a shared view of `.cdec/views/`. The view names a snapshot of the code of now,
+and the snapshot keeps the diagram. **Compare with** marks what changed since that
+snapshot, another snapshot or a git revision.
 
 ### The Odin analysis backend
 
@@ -674,6 +679,7 @@ refactors that keep the behaviour, and reports how a change made the code evolve
 | Context section | `code-constraints` | The rules of each session: plan first, run the gate, do not weaken a constraint. |
 | Skill | `cdec-architecture-first` | The work-plan procedure: analyse, model, propose, wait for approval, lock, implement. |
 | Skill | `cdec-architecture-loop` | The propose → review → lock loop, and the JSON model format. |
+| Skill | `cdec-walkthrough` | How to explain a design step by step with `cdec show`: the size of a step, the language, how to use the answers, how to save it and how to name earlier decisions. |
 | Skill | `cdec-guardrails` | Each rule type and each tag, with a cookbook: layers, ports and adapters, factory, value object, frozen implementation. |
 | Skill | `cdec-gate` | How to run `cdec check`, read the report, and fix a failure without a weaker rule. |
 | Skill | `cdec-greenfield` | How to start a new codebase with a strict starter rule set. |
@@ -769,6 +775,8 @@ starts an interactive session.
 | `cdec parse` / `cdec convert` | Parse code into a model file / convert between XMI 2.1 and JSON. |
 | `cdec design` / `cdec info` | Start a design from a model / show what a model is and how far the code is from it. |
 | `cdec propose` | Show a proposed model as a diff in the web app, and save it in `.cdec/proposals/`. |
+| `cdec show` / `cdec comments` | Open the browser on a walkthrough: one story in steps, with the code between the paragraphs and a diagram next to them / read your comments. |
+| `cdec walkthrough save` / `list` / `open` | Keep a walkthrough as a document / find the decisions about a class or a file / open one as it was when you saved it. |
 | `cdec reference set` / `show` | Set a model as the reference / show the code against it. |
 | `cdec diff` / `diff-vs-xmi` / `diff-xmi` | Compare two git revisions / the code with a model / two models. |
 | `cdec history` / `history add` | List the decision log / record a checkpoint. |

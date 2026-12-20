@@ -281,3 +281,13 @@ function layoutLevel(
   }
   return { pos, width, height };
 }
+
+/** Each line whose target is above its source leaves at the top of the source, for
+ *  the handles `up` and `up-t` of a node. From the default handles it goes around
+ *  both boxes, and it looks like a loop. */
+export function upward<E extends LayoutEdge>(edges: E[], nodes: { id: string; position: Pos }[]): E[] {
+  const y = new Map(nodes.map((n) => [n.id, n.position.y]));
+  return edges.map((e) =>
+    (y.get(e.target) ?? 0) < (y.get(e.source) ?? 0) ? { ...e, sourceHandle: "up", targetHandle: "up-t" } : e,
+  );
+}

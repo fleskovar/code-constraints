@@ -134,7 +134,7 @@
   {#if data.attributes.length && diagramState.showAttributes}
     <ul class="members attributes">
       {#each data.attributes as a, i (i + "|" + a.signature)}
-        <li class="status-{a.status}" class:edge-related={hlAttrs.has(a.signature)}>
+        <li class="status-{a.status}" data-member={a.name} class:edge-related={hlAttrs.has(a.signature)}>
           <span class="vis">{visSymbol[a.visibility] ?? "+"}</span>
           <span class="member-name" class:static={a.isStatic}>{a.name}</span>
           {#if a.type}<span class="type"> : {a.type}</span>{/if}
@@ -148,6 +148,7 @@
         <!-- A right click names the method for the node menu (its behaviour items). -->
         <li
           class="status-{o.status}"
+          data-member={o.name}
           class:edge-related={hlOps.has(o.signature)}
           oncontextmenu={() => markMember(o.name)}
         >
@@ -176,8 +177,12 @@
       {/each}
     </ul>
   {/if}
+  {#if data.hidden}<ul class="members"><li class="more">… {data.hidden} more</li></ul>{/if}
   {/if}
   <Handle type="source" position={Position.Bottom} />
+  <!-- For a line that goes up (`upward`). After the two above: those are the default ones. -->
+  <Handle type="source" id="up" position={Position.Top} isConnectable={false} style="opacity: 0; pointer-events: none;" />
+  <Handle type="target" id="up-t" position={Position.Bottom} isConnectable={false} style="opacity: 0; pointer-events: none;" />
 </div>
 
 <style>
@@ -298,7 +303,8 @@
   .type {
     color: #475569;
   }
-  .paren {
+  .paren,
+  .more {
     color: #64748b;
   }
   /* diff statuses */

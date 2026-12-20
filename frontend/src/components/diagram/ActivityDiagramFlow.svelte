@@ -26,8 +26,14 @@
   } from "../../lib/state/diagram.svelte";
   import ActivityNode from "./ActivityNode.svelte";
   import FitOnSelect from "./FitOnSelect.svelte";
+  import ReadingFit, { READING } from "./ReadingFit.svelte";
 
-  let { xmi, name }: { xmi: XmiInfo; name: string } = $props();
+  let { xmi, name = "", given }: {
+    xmi?: XmiInfo;
+    name?: string;
+    /** Reading mode: the graph of a step of a review, with no controls. */
+    given?: ActivityGraph;
+  } = $props();
 
   type Data = ActivityGraphNode & Record<string, unknown>;
   type FlowNode = Node<Data, "activity">;
@@ -42,8 +48,8 @@
   let error = $state("");
 
   function nodeSize(n: ActivityGraphNode): { w: number; h: number } {
-    if (n.kind === "initial" || n.kind === "final") return { w: 30, h: 30 };
-    if (n.kind === "decision" || n.kind === "merge") return { w: 120, h: 70 };
+    if (n.kind === "initial" || n.kind === "final") return { w: 20, h: 20 };
+    if (n.kind === "decision" || n.kind === "merge") return { w: 150, h: 78 };
     if (n.kind === "fork" || n.kind === "join") return { w: 90, h: 16 };
     return { w: 140, h: 36 };
   }
@@ -56,14 +62,13 @@
   }
 
   $effect(() => {
-    const xmiId = xmi.id;
+    const xmiId = xmi?.id ?? "";
     const n = name;
     error = "";
     graph = null;
     allNodes = [];
     allEdges = [];
-    api
-      .activityGraph(xmiId, n)
+    (given ? Promise.resolve(given) : api.activityGraph(xmiId, n))
       .then((g: ActivityGraph) => {
         graph = g;
         const positions = layoutNodes(
@@ -79,7 +84,6 @@
           type: "activity",
           data: nn as Data,
           position: positions.get(nn.id) ?? { x: 0, y: 0 },
-          draggable: true,
         }));
         allEdges = g.edges.map<Edge>((e) => ({
           id: e.id,
@@ -154,7 +158,7 @@
 {:else if !graph}
   <p class="muted">Loading activity…</p>
 {:else}
-  <div class="flow-wrap">
+  <div class="flow-wrap" class:reading={given}>
     <SvelteFlowProvider>
       <SvelteFlow
         bind:nodes
@@ -164,20 +168,24 @@
         minZoom={0.2}
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
+        {...given ? READING : {}}
         onnodeclick={({ node }) => setSelected(node.id, false)}
         onpaneclick={() => setSelected(null)}
         onnodedragstop={onDragStop}
       >
-        <Background />
-        <Controls />
+        {#if !given}
+          <Background />
+          <Controls />
+        {/if}
       </SvelteFlow>
-      <FitOnSelect />
+      {#if given}<ReadingFit />{:else}<FitOnSelect />{/if}
     </SvelteFlowProvider>
   </div>
 {/if}
 
 <style>
   .flow-wrap {
+    position: relative;
     height: 100%;
     width: 100%;
   }

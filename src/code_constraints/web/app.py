@@ -2618,7 +2618,7 @@ def _model_file(info: ProjectInfo, ref: str) -> Path:
             raise HTTPException(status_code=404, detail=f"unknown snapshot: {name}")
         return snapshots.model_path(cfg_dir, name)
     if kind == "proposal":
-        item = proposals.find(_cdec_dir(info), name)
+        item = _proposal(_cdec_dir(info), name)
         if item is None:
             raise HTTPException(status_code=404, detail=f"unknown proposal: {name}")
         return item.path
@@ -2631,6 +2631,14 @@ def _model_file(info: ProjectInfo, ref: str) -> Path:
     if kind == "upload" and (info.id, name) in _uploads:
         return _uploads[(info.id, name)][0]
     raise HTTPException(status_code=404, detail=f"unknown model: {ref}")
+
+
+def _proposal(cfg_dir: Path, name: str) -> proposals.Proposal | None:
+    """The proposal to look at. A decision moves the file to `reviewed/`, and the
+    step of a review, or an open tab, still has the name from before."""
+    return proposals.find(cfg_dir, name) or proposals.find(
+        cfg_dir, f"{proposals.REVIEWED_DIRNAME}/{name}"
+    )
 
 
 def _in_config(cfg_dir: Path, path: Path) -> str:
@@ -2857,16 +2865,32 @@ def model_show(project_id: str, body: ShowRequest) -> XmiInfo:
     """One model as a diagram. With `against`, the diagram has the diff
     colours of the change from that model: green is in `show` only, red is in
     `against` only."""
-    info = _registry.project(project_id)
+    return _register_model(
+        project_id, _shown_model(_registry.project(project_id), body.show, body.against)
+    )
+
+
+def _shown_model(
+    info: ProjectInfo, show: str, against: str, full: dict[tuple[str, str], Any] | None = None
+) -> Any:
+    """The model that `model_show` draws. A review checks its steps on it, and
+    keeps the models in `full`, by their reference and their scope."""
     # A proposal is compared with the code of the step that proposes.
-    step = "proposals" if "proposal:" in (body.show[:9], body.against[:9]) else "diagrams"
-    model = _model_of(info, body.show, step)
-    if body.against:
+    step = "proposals" if "proposal:" in (show[:9], against[:9]) else "diagrams"
+    full = {} if full is None else full
+
+    def load(ref: str) -> Any:
+        if (ref, step) not in full:
+            full[ref, step] = _model_of(info, ref, step)
+        return full[ref, step]
+
+    model = load(show)
+    if against:
         try:
-            model = diff_projects(_model_of(info, body.against, step), model)
+            model = diff_projects(load(against), model)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _register_model(project_id, model)
+    return model
 
 
 @app.get("/api/projects/{project_id}/proposals", response_model=list[PendingProposal])
@@ -3266,6 +3290,16 @@ def _record_rule_change(cfg_dir: Path, title: str) -> None:
 from code_constraints.web.behaviour import router as _behaviour_router
 
 app.include_router(_behaviour_router)
+
+# ---------- the review that an agent shows ----------
+
+from code_constraints.web.review import router as _review_router
+
+app.include_router(_review_router)
+
+from code_constraints.web.saved import router as _saved_router
+
+app.include_router(_saved_router)
 
 
 # ---------- static SPA mount ----------

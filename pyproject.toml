@@ -49,6 +49,8 @@ dependencies = [
     # Modern interactive CLI session (`cdec` with no subcommand).
     "rich>=13.0",
     "questionary>=2.0",
+    # The colours of the code in a walkthrough. `rich` installs it too.
+    "pygments>=2.17",
 ]
 
 [project.optional-dependencies]

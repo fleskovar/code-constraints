@@ -93,7 +93,11 @@
   }
 </script>
 
-{#snippet options(skip: string)}
+{#snippet options(skip: string, current: string)}
+  <!-- A step of a review can name a commit that no list has. -->
+  {#if current && current !== "given" && !models.some((m) => m.ref === current)}
+    <option value={current}>{current.replace(/^git:([0-9a-f]{7})[0-9a-f]{33,}$/, "git: $1")}</option>
+  {/if}
   {#each GROUPS as [kind, title] (kind)}
     {@const group = models.filter((m) => m.kind === kind && m.ref !== skip)}
     {#if group.length > 0}
@@ -117,7 +121,7 @@
       onchange={(e) => onselect(show, e.currentTarget.value)}
     >
       <option value="">none: show one model</option>
-      {@render options(show)}
+      {@render options(show, against)}
     </select>
   </label>
   <button
@@ -136,7 +140,7 @@
       onchange={(e) => onselect(e.currentTarget.value, against === e.currentTarget.value ? "" : against)}
     >
       {#if show === "given"}<option value="given">The model that was opened</option>{/if}
-      {@render options("")}
+      {@render options("", show)}
     </select>
   </label>
   {#if against && show !== "given"}

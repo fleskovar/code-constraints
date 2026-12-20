@@ -41,6 +41,133 @@ export interface ProposalInfo {
   focus: string[];
 }
 
+/** A part of the source code (`ShownExtract` in web/extracts.py). */
+export interface ReviewExtract {
+  /** The function or the class, or "" for lines of a file. */
+  symbol: string;
+  /** Relative to the project folder. */
+  file: string;
+  /** "code", git:<ref> for an older text, or "plan" for code that does not exist yet. */
+  at: string;
+  /** The number of the first line. */
+  start: number;
+  /** Each line, as parts of [kind, text, mark]. The mark is -1 for plain text. */
+  rows: [string, string, number][][];
+  /** [mark, index of the extract that it points to] */
+  links: [number, number][];
+  /** The colour of each mark, and of the title (-1: none). */
+  tints: number[];
+  tint: number;
+}
+
+/** An earlier decision: a saved walkthrough, or an entry of the decision log. */
+export interface Seen {
+  /** The id of a walkthrough, or history:<id>. "" when the file is gone. */
+  ref: string;
+  step: number;
+  title: string;
+  created: string;
+  note: string;
+}
+
+/** A saved walkthrough (`WalkthroughInfo` in web/saved.py). */
+export interface SavedWalkthrough {
+  id: string;
+  title: string;
+  created: string;
+  author: string;
+  commit: string;
+  steps: number;
+  file: string;
+  replaced_by: Seen | null;
+}
+
+/** One part of the story and its diagram (`ShownStep` in web/review.py). */
+export interface ReviewStep {
+  diagram: "class" | "package" | "activity" | "sequence" | "spine" | "components" | "architecture" | "code";
+  title: string;
+  note: string;
+  /** Model references, for the first four kinds. */
+  model: string;
+  against: string | null;
+  target: string;
+  focus: string[];
+  /** The elements that the note is about, by name. */
+  highlight: string[];
+  /** The same elements as CSS selectors, and the colour of each one. */
+  marks: string[];
+  tints: number[];
+  /** The colour of each name in backticks that the page marks. */
+  refs: Record<string, number>;
+  /** The same classes or packages, as node ids. */
+  nodes: string[];
+  /** The extracts of the source code. */
+  code: ReviewExtract[];
+  /** The order of the step: a text, or the index of an extract. */
+  body: (string | number)[];
+  /** The earlier decisions that the note builds on. */
+  seen: Seen[];
+  /** The full diagram, as an index of the drawings, or why it cannot show. */
+  drawing: number | null;
+  fault: string;
+}
+
+export interface ReviewComment {
+  id: number;
+  /** 0: the whole walkthrough. */
+  step: number;
+  step_title: string;
+  /** Qualified names of the classes that were selected, and lines of the code. */
+  about: string[];
+  text: string;
+  created: string;
+  /** The agent has it. */
+  read: boolean;
+}
+
+export interface Review {
+  title: string;
+  steps: ReviewStep[];
+  /** One more on each push. */
+  seq: number;
+  /** The step that the push shows, from 1. 0: the step the user is on. */
+  step: number;
+  comments: ReviewComment[];
+  /** The user is done with this round. */
+  sent: boolean;
+  /** The walkthrough whose decision this one changes. */
+  replaces: Seen | null;
+  /** The id of the file that holds this review. `is_saved`: with no change since. */
+  saved: string;
+  is_saved: boolean;
+  /** A saved walkthrough: the panel only reads then. `differs` names the files
+   *  that have other code in the commit. */
+  record: {
+    id: string;
+    created: string;
+    author: string;
+    commit: string;
+    differs: string[];
+    /** The models that the steps name, with a name for a person. */
+    models: Record<string, string>;
+    replaced_by: Seen | null;
+  } | null;
+}
+
+/** A behaviour diagram of a step. */
+export interface BehaviourDrawing {
+  svg: string;
+  compare: CompareView | null;
+}
+export type Drawing = ClassGraph | PackageGraph | ActivityGraph | SequenceGraph | BehaviourDrawing;
+
+/** A saved walkthrough (`Document` in web/saved.py): the text and the code of
+ *  that time, and the full diagrams of the models that its steps name. */
+export interface WalkthroughDocument extends Review {
+  record: NonNullable<Review["record"]>;
+  drawings: Drawing[];
+}
+
 /** What a model is and where it comes from (`ModelInfo` in core/model.py). */
 export interface ModelInfo {
   kind: "snapshot" | "design";
@@ -151,6 +278,8 @@ export interface ClassGraphNode {
   /** True for synthetic placeholder nodes representing an external/framework
    *  supertype (e.g. MonoBehaviour) that isn't defined in the project. */
   external?: boolean;
+  /** The members that a step of a review does not show (`focused`). */
+  hidden?: number;
   package: string;
   status: DiffStatus;
   description: string | null;
@@ -430,7 +559,7 @@ export interface ServerView {
   visible: string[];
   /** Optional canvas positions keyed by qualified class name. */
   positions?: Record<string, { x: number; y: number }>;
-  /** Behaviour diagrams of the view, each with its recorded copy (kept as is). */
+  /** Behaviour diagrams of the view, each with the snapshot that it names (kept as is). */
   diagrams?: unknown[];
 }
 
@@ -589,7 +718,8 @@ export interface ViewDiagram {
   kind: DiagramKind;
   target: string;
   title: string;
-  recorded: { at?: string; commit?: string; branch?: string; dirty?: boolean };
+  /** From the snapshot that the view names (`snapshot`); `missing` when it is gone. */
+  recorded: { snapshot?: string; missing?: boolean; at?: string; commit?: string; branch?: string; dirty?: boolean };
 }
 
 export interface ViewSummary {
@@ -1458,6 +1588,49 @@ export const api = {
   },
   parse(projectId: string): Promise<XmiInfo> {
     return jsonFetch(`/api/projects/${projectId}/parse`, { method: "POST" });
+  },
+  /** What an agent shows, or null. `tab` tells the server that a tab is open. */
+  review(projectId: string, tab: string): Promise<Review | null> {
+    return jsonFetch(`/api/projects/${projectId}/review?tab=${tab}`);
+  },
+  /** The diagrams of the last push, by `ReviewStep.drawing`. */
+  reviewDrawings(projectId: string): Promise<Drawing[]> {
+    return jsonFetch(`/api/projects/${projectId}/review/drawings`);
+  },
+  /** The tab closes: `keepalive` lets the request finish. */
+  leaveReview(projectId: string, tab: string): void {
+    void fetch(`/api/projects/${projectId}/review/leave?tab=${tab}`, {
+      method: "POST",
+      keepalive: true,
+    }).catch(() => {});
+  },
+  addComment(
+    projectId: string,
+    comment: { step: number; about: string[]; text: string },
+  ): Promise<Review> {
+    return postJson(`/api/projects/${projectId}/review/comments`, comment);
+  },
+  deleteComment(projectId: string, id: number): Promise<Review> {
+    return jsonFetch(`/api/projects/${projectId}/review/comments/${id}`, { method: "DELETE" });
+  },
+  openExtract(projectId: string, step: number, extract: number, line: number): Promise<void> {
+    return voidFetch(
+      `/api/projects/${projectId}/review/open?step=${step}&extract=${extract}&line=${line}`,
+      { method: "POST" },
+    );
+  },
+  sendReview(projectId: string): Promise<Review> {
+    return jsonFetch(`/api/projects/${projectId}/review/send`, { method: "POST" });
+  },
+  /** Keep the review in `.cdec/walkthroughs/`. */
+  saveReview(projectId: string): Promise<{ id: string; files: string[]; commit: string; differs: string[]; review: Review }> {
+    return jsonFetch(`/api/projects/${projectId}/review/save`, { method: "POST" });
+  },
+  walkthroughs(projectId: string, text = ""): Promise<SavedWalkthrough[]> {
+    return jsonFetch(`/api/projects/${projectId}/walkthroughs?text=${encodeURIComponent(text)}`);
+  },
+  walkthrough(projectId: string, id: string): Promise<WalkthroughDocument> {
+    return jsonFetch(`/api/projects/${projectId}/walkthroughs/${encodeURIComponent(id)}`);
   },
   latestProposal(projectId: string): Promise<ProposalInfo> {
     return jsonFetch(`/api/projects/${projectId}/proposal`);

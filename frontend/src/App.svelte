@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import {
     api,
     type JourneyStatus,
     type ModelChoice,
     type CodebaseInfo,
     type ProjectInfo,
+    type ReviewStep,
+    type Seen,
     type StartInfo,
+    type WalkthroughDocument,
     type WorkspaceView,
     type XmiInfo,
   } from "./lib/api";
@@ -23,19 +26,30 @@
   import OverviewPage from "./components/OverviewPage.svelte";
   import DiagramViewer from "./components/DiagramViewer.svelte";
   import BehaviourPage from "./components/behaviour/BehaviourPage.svelte";
-  import { behaviourNav } from "./lib/state/behaviourNav.svelte";
+  import { behaviourNav, openBehaviour } from "./lib/state/behaviourNav.svelte";
   import ModelBar from "./components/ModelBar.svelte";
+  import ReviewPage from "./components/ReviewPage.svelte";
   import EditorPage from "./components/editor/EditorPage.svelte";
   import EditorModals from "./components/editor/EditorModals.svelte";
   import { editorState, newBlank, setBaseline, setMode } from "./lib/state/editor.svelte";
-  import { setPendingFocus } from "./lib/state/diagram.svelte";
+  import { diagramState, setPendingFocus } from "./lib/state/diagram.svelte";
+  import {
+    enterDocument,
+    followReview,
+    leaveDocument,
+    review,
+    setReview,
+    stepOf,
+  } from "./lib/state/review.svelte";
   import { applyWorkspaceState } from "./lib/views";
 
   // One page for each part of a project: the codebase (`guide`, shown as
   // "Project"), the diagrams (`browse`), the constraints and rules (`rules`),
   // the check reports (`checks`), and what the code does (`behaviour`: spines,
   // components, the solution architecture). The timeline is a drawer of the diagrams.
-  type Mode = "guide" | "browse" | "behaviour" | "rules" | "checks" | "editor";
+  // `review` shows what an agent shows, and `document` a saved walkthrough
+  // (`review.doc`). Both fill the window: the other pages are one click away.
+  type Mode = "guide" | "browse" | "behaviour" | "rules" | "checks" | "editor" | "review" | "document";
 
   let project = $state<ProjectInfo | null>(null);
   // The folder that `cdec ui` ran in, for the home page.
@@ -60,10 +74,16 @@
   // The diagrams of this comparison, so a switch of the side is immediate.
   const frames = new Map<string, XmiInfo>();
   let loadId = 0;
+  // "Explore" of a review shows the code as a model to look at, not as the
+  // workspace view: the classes of a step must not change the view of the user.
+  let framed = false;
   let shownXmi = $state<XmiInfo | null>(null);
   let modelBusy = $state(false);
   let modelError = $state("");
   let mode = $state<Mode>("browse");
+  const reading = $derived(mode === "review" || mode === "document");
+  // The page that the review covers: "Close" goes back to it.
+  let behind: Mode = "guide";
   let editorOnly = $state(false);
   let error = $state("");
   // `cdec ui parse` deep-links here with ?path=&lang=; auto-run the parse.
@@ -116,12 +136,15 @@
   // of the diagram page must not filter the history or the diff, and a filter
   // from there must not end in the saved view.
   function go(next: Mode, edit = false) {
+    if (next !== "document") leaveDocument();
     if (next === mode) return;
     // The edit mode is module-level state too. A page that shows a diagram
     // would open on the draft of the editor and not on its own model.
     if (!leaveEdit()) return;
-    if (next === "browse" || mode === "browse")
+    const reads = next === "review" || next === "document";
+    if (next === "browse" || mode === "browse" || reads || reading)
       applyWorkspaceState(next === "browse" ? (view?.state ?? null) : null);
+    if (reads && !reading) behind = mode;
     openInEdit = edit;
     mode = next;
   }
@@ -179,6 +202,8 @@
     root?: string; // of the overview
     shown?: string;
     against?: string;
+    doc?: string; // the id of a saved walkthrough, and its step
+    step?: number;
   };
   const savedState = history.state as NavState | null;
   // True while the app goes to an entry of the history: it must not push one.
@@ -187,10 +212,14 @@
   // A new tab with no deep link: the app looks for the project of this folder.
   let landing = $state(!savedState && !window.location.search);
   const navKey = (s: NavState | null) =>
-    s?.root ? `overview|${s.root}` : !s?.project ? "home" : `${s.project.id}|${s.page}${s.page === "browse" ? `|${s.shown}|${s.against}` : ""}`;
+    s?.root ? `overview|${s.root}` : !s?.project ? "home" : `${s.project.id}|${s.page}${s.page === "browse" ? `|${s.shown}|${s.against}` : s.page === "document" ? `|${s.doc}` : ""}`;
   const navState = (): NavState =>
     project
-      ? { page: mode, project: $state.snapshot(project), shown, against }
+      ? {
+          page: mode, project: $state.snapshot(project), shown, against,
+          ...(reading ? { step: review.step } : {}),
+          ...(review.doc ? { doc: review.doc.record.id } : {}),
+        }
       : overview && site
         ? { page: "overview", root: site.root }
         : { page: "home" };
@@ -200,6 +229,8 @@
     // While the drawer selects a step from another page, the page is in between: no entry.
     if (restoring || landing || timelineStart || editorOnly || autoloading) return;
     if (navKey(history.state) !== navKey(now)) history.pushState(now, "");
+    // A reload and Back go to the step that the user read.
+    else if (now.step && now.step !== history.state.step) history.replaceState(now, "");
   });
 
   async function onPopState(e: PopStateEvent) {
@@ -215,6 +246,8 @@
         return;
       }
       if (project?.id !== to.project.id && !(await openPath(to.project, "project"))) return;
+      if (to.page === "document") return void (await openWalkthrough(to.doc ?? "", to.step));
+      if (to.page === "review") return void (await openReview(to.step));
       if (to.page === "browse" && (to.shown !== shown || to.against !== against))
         await selectModels(to.shown ?? "code", to.against ?? "", true);
       // An entry of the old Timeline page opens the Diagrams page with the drawer.
@@ -343,7 +376,7 @@
     modelError = "";
     modelBusy = true;
     try {
-      if (show === "code" && !against) {
+      if (show === "code" && !against && !framed) {
         if (!codeParsed) {
           xmi = await api.parse(project.id);
           codeParsed = true;
@@ -365,7 +398,8 @@
   // Choose the models of the diagram page. The later state is always the new
   // model, or the colours say the opposite of what happened. `exact` keeps the
   // order: the swap button, and a goal that the assets do not list yet.
-  async function selectModels(show: string, vs: string, exact = false) {
+  async function selectModels(show: string, vs: string, exact = false, asFrame = false) {
+    framed = asFrame;
     [shown, against] = vs && !exact ? orderPair(show, vs, assets.items) : [show, vs];
     side = "changes";
     frames.clear();
@@ -420,6 +454,71 @@
     );
   }
 
+  // ---- the review of an agent --------------------------------------------
+
+  // Open the review, on a step (from 1) or on the one that it asks for.
+  async function openReview(step = 0) {
+    if (!project || !leaveEdit()) return;
+    await tick(); // The effect of a new project clears the review of the last one.
+    if (!review.data) setReview(await api.review(project.id, "").catch(() => null));
+    if (!review.data) return go("guide");
+    leaveDocument();
+    Object.assign(review, { step: Math.min(step || stepOf(review.data), review.data.steps.length + 1), missed: false, lines: null });
+    go("review");
+  }
+
+  // The agent pushed. A draft and an open wizard are work of the user, and a
+  // document is something to read to the end: a banner offers the review then.
+  function onReviewPush() {
+    if (!review.data) return;
+    if (editorState.mode === "edit" || wizards.active || review.doc) review.missed = true;
+    else void openReview();
+  }
+
+  // Open a saved walkthrough. It is a page of the project of today: the server
+  // reads the document, and the code of that time is in it.
+  async function openWalkthrough(id: string, step = 1) {
+    if (!project || !leaveEdit()) return;
+    walkthroughError = "";
+    try {
+      enterDocument(await api.walkthrough(project.id, id), step);
+      go("document");
+    } catch (e) {
+      walkthroughError = (e as Error).message;
+    }
+  }
+  let walkthroughError = $state("");
+
+  // From a step to the page with all the tools: the same classes, in the full model.
+  async function explore(step: ReviewStep, show: string, vs: string) {
+    const { diagram, target } = step;
+    if (diagram === "spine" || diagram === "components" || diagram === "architecture") {
+      const key = { spine: "fn", components: "scope", architecture: "focusFile" }[diagram];
+      return openBehaviour({ tab: diagram, [key]: target, against: vs });
+    }
+    setPendingFocus(diagram === "class" ? step.focus : null);
+    diagramState.pendingDiagram = { diagram, ...(target ? { name: target } : {}) };
+    await selectModels(show, vs, true, true);
+    if (modelError) {
+      // Nothing takes these requests now. They must not act on the next model.
+      setPendingFocus(null);
+      diagramState.pendingDiagram = null;
+    }
+    go("browse");
+    applyWorkspaceState(null);
+  }
+
+  function openDecision(d: Seen) {
+    if (!d.ref.startsWith("history:")) return openWalkthrough(d.ref, d.step);
+    void selectModels(d.ref, "", true);
+    go("browse");
+  }
+
+  $effect(() => {
+    const id = project && !isSynthetic ? project.id : null;
+    if (id) return untrack(() => followReview(id, onReviewPush));
+  });
+
   // The Checks page asks for the classes of its issues on the class diagram.
   async function onShowClasses(qualifiedNames: string[]) {
     if (qualifiedNames.length === 0) return;
@@ -449,6 +548,7 @@
   }
 
   function launch(intent: HomeIntent) {
+    leaveDocument();
     view = intent.kind === "parse" ? (intent.view ?? null) : null;
     cancelRename();
     // Every launch starts from the state of its view, or from a clean canvas.
@@ -530,6 +630,7 @@
 
   function reset() {
     closeWizard();
+    leaveDocument();
     project = null;
     site = null;
     overview = false;
@@ -550,11 +651,13 @@
   const pending = $derived(project && assets.projectId === project.id ? waiting() : []);
   const notice = $derived(reviewNotice(pending));
   const noticeKey = $derived(pending.map((m) => m.ref).join("|"));
-  // The Project page lists them, and the diagram of a proposal has its own bar.
+  // The Project page lists them, the diagram of a proposal has its own bar, and
+  // in a review the agent leads to it.
   const showNotice = $derived(
     pending.length > 0 &&
       noticeKey !== hiddenNotice &&
       mode !== "guide" &&
+      !reading &&
       !(mode === "browse" && pending.some((m) => m.ref === shown)),
   );
 
@@ -665,8 +768,19 @@
       return;
     }
 
-    if (path && lang)
-      await openPath({ path, lang, codebase: q.get("codebase") ?? "" }, "diagram", true);
+    if (path && lang) {
+      // `cdec show` opens a tab with &review=1: the project, then its review.
+      const isReview = q.get("review") === "1";
+      const saved = q.get("walkthrough"); // `cdec walkthrough open`
+      const target = { path, lang, codebase: q.get("codebase") ?? "" };
+      if ((await openPath(target, isReview || saved ? "project" : "diagram", true)) && saved) {
+        restoring = true; // The document is the first entry, so Back leaves the app.
+        await openWalkthrough(saved, Number(q.get("step")) || 1);
+        history.replaceState(navState(), "");
+      } else if (isReview && project) {
+        await openReview();
+      }
+    }
     // A new tab in a cdec project opens the project. The Home button writes an
     // entry of its own, so a reload of the home page stays there.
     else if (landing) {
@@ -687,6 +801,7 @@
 </script>
 
 <div class="app">
+  {#if !reading}
   <header>
     <h1>code-constraints</h1>
     {#if overview && site}
@@ -782,6 +897,9 @@
             title="The report of the check: the rules on a model, against a baseline"
             >Checks</button
           >
+          {#if review.data}
+            <button onclick={() => openReview(review.step)} title="What the agent shows you, and your comments">Review</button>
+          {/if}
         {/if}
       </nav>
       {#if !isSynthetic}
@@ -802,12 +920,27 @@
       <button class="reset" onclick={reset}>Home</button>
     {/if}
   </header>
+  {/if}
+  {#if walkthroughError}
+    <div class="review-notice" role="alert">
+      <span class="grow">{walkthroughError}</span>
+      <button onclick={() => (walkthroughError = "")}>Close</button>
+    </div>
+  {/if}
   {#if showNotice}
     <div class="review-notice" role="status">
       <Icon name="bell" />
       <span class="grow">{notice}</span>
       <button class="primary" onclick={reviewNow}>Review</button>
       <button onclick={() => (hiddenNotice = noticeKey)}>Later</button>
+    </div>
+  {/if}
+  {#if review.missed && review.data}
+    <div class="review-notice" role="status">
+      <Icon name="bell" />
+      <span class="grow">The agent shows “{review.data.title}”.</span>
+      <button class="primary" onclick={() => openReview()}>Show</button>
+      <button onclick={() => (review.missed = false)}>Later</button>
     </div>
   {/if}
   <div class="content">
@@ -841,6 +974,7 @@
         onSetUp={setUpIn}
         onTimeline={openTimeline}
         onEdit={editPlan}
+        onWalkthrough={openWalkthrough}
       />
     {:else if mode === "behaviour"}
       <BehaviourPage {project} {onShowClasses} />
@@ -848,6 +982,15 @@
       <RulesPage {project} {xmi} section="rules" onSetUp={() => go("guide")} onGo={go} {onShowClasses} />
     {:else if mode === "checks"}
       <RulesPage {project} {xmi} section="checks" onSetUp={() => go("guide")} onGo={go} {onShowClasses} />
+    {:else if reading && (review.doc ?? review.data)}
+      <ReviewPage
+        {project}
+        data={(review.doc ?? review.data)!}
+        drawings={review.doc?.drawings}
+        onsee={openDecision}
+        onexplore={explore}
+        onclose={() => go(behind)}
+      />
     {:else if mode === "browse"}
       <div class="diagrams">
         {#if !isSynthetic}

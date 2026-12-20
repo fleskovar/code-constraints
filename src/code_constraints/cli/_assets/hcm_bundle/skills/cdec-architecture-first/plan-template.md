@@ -39,7 +39,8 @@ Group is Free, Constrained or Conflict.
 **Review command:**
 
 ```bash
-cdec propose .cdec/proposals/<change>.json --focus pkg.ClassA,pkg.ClassB
+cdec propose .cdec/proposals/<change>.json --no-browser --focus pkg.ClassA,pkg.ClassB
+cdec show <review>.yaml
 ```
 
 **Summary of the diff:**

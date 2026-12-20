@@ -479,14 +479,14 @@ def test_propose_saves_the_proposal_when_no_viewer_runs(project) -> None:
 
 def test_viewer_spawn_does_not_open_a_browser(monkeypatch, tmp_path):
     """`cdec ui` opens the browser by default. An agent that starts the viewer
-    must not pop a window: the tool returns the URL instead."""
+    must not pop the start page: `cdec_show` opens the review instead."""
     import subprocess
 
-    from code_constraints.mcp import server
+    from code_constraints.web import client
 
     seen: dict = {}
     monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: seen.update(argv=argv))
-    server._spawn_viewer("127.0.0.1", 8765, tmp_path)
+    client.spawn_viewer("127.0.0.1", 8765, tmp_path)
     assert seen["argv"][3] == "ui"
     assert "--no-browser" in seen["argv"]
 

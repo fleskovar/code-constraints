@@ -15,6 +15,7 @@ Load the skill that fits the step before you do the step.
 | --- | --- |
 | Plan a change, from the analysis to the approval gate | `cdec-architecture-first` |
 | Write the JSON model, run the viewer, iterate, lock | `cdec-architecture-loop` |
+| Explain the reasons of a design to the reviewer, step by step, and save them | `cdec-walkthrough` |
 | Select and write rules and constraint tags | `cdec-guardrails` |
 | Run `cdec check` and resolve its report | `cdec-gate` |
 | Start a new codebase: layout, starter rules, first slice | `cdec-greenfield` |
@@ -29,7 +30,8 @@ Load the skill that fits the step before you do the step.
 
 1. **Understand the request.** List the entities, the operations, the external systems
    and the non-functional constraints. If the request is not clear, ask before you design.
-2. **Analyse the current state.** Run `cdec codebase list`. With several codebases, work on
+2. **Analyse the current state.** Run `cdec walkthrough list <Class>` for the earlier decisions,
+   and read the files that it names. Run `cdec codebase list`. With several codebases, work on
    the one that the request names, with `--codebase <name>`. Run `cdec check`. Read
    `.cdec/rules.yaml`. Export the model with `cdec design <file> --from code`. Find each class that the change touches and each constraint
    on it. In Python, C# and TypeScript, draw the behaviour that the change touches:
@@ -46,13 +48,15 @@ Load the skill that fits the step before you do the step.
    its `description`. Add the constraint tags that the design needs. When the order of
    calls of a main loop or a handler is part of the decision, add it as a sequence (the
    `cdec-behaviour-first` skill shows the format) and propose the `spine` tag for it.
-6. **Propose.** Run `cdec propose` with `--focus` on the classes under discussion. Give
-   the reviewer the URL and the review summary.
+6. **Propose.** Save the model with `cdec propose <model> --no-browser`. Walk the
+   reviewer through the design with `cdec show`. Write it with the `cdec-walkthrough` skill, for a
+   person who does not know the code. Give the reviewer the review summary.
 7. **Propose the guardrails.** For each design decision, name the rule or the tag that
    enforces it: structural rules for who may know whom, behaviour rules for who may
    change what (`cdec-guardrails`, file `behaviour-rules.md`). If no check can enforce a
    decision, say so.
-8. **Stop for approval.** Change the model when the reviewer asks, and propose again.
+8. **Stop for approval.** Read the comments with `cdec comments`. Change the model when the
+   reviewer asks, and propose and show it again.
 
 ## Your output
 
@@ -87,7 +91,7 @@ handler; the hazards it removes or could add; new relations between services>
 <the tags, and the complete rule entries for .cdec/rules.yaml>
 
 ### Review
-<the model file, the `cdec propose` command, the viewer URL>
+<the model file, the `cdec propose` and `cdec show` commands, the viewer URL>
 
 ### Open questions
 <what the reviewer must decide>

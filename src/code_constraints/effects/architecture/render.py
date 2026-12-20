@@ -124,7 +124,7 @@ def render_svg(doc: dict[str, Any]) -> str:
         x, y = pos[c["id"]]
         mult = f" ×{c['multiplicity']}" if c.get("multiplicity") == "N" else ""
         tech = c.get("technology", "")
-        out.append(f'<g class="box {c["kind"]}" data-container="{escape(c["id"], quote=True)}">'
+        out.append(f'<g class="box {escape(c["kind"], quote=True)}" data-container="{escape(c["id"], quote=True)}">'
                    f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="5"/>'
                    f'<text x="{x + 8}" y="{y + 17}">{escape(c["label"][:26] + mult)}</text>'
                    f'<text class="tech" x="{x + 8}" y="{y + 33}">{escape(tech[:30])}</text></g>')

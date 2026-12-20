@@ -50,19 +50,23 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   }
   .diamond {
-    width: 110px;
-    height: 60px;
+    /* A square that is turned and then pressed flat: 150 by 78 on the screen. */
+    box-sizing: border-box;
+    width: 106px;
+    height: 106px;
+    margin: -14px 22px;
     background: #fff;
     border: 1px solid #cbd5e1;
-    transform: rotate(45deg);
+    transform: scaleY(0.52) rotate(45deg);
     display: flex;
     align-items: center;
     justify-content: center;
   }
   .diamond-label {
-    transform: rotate(-45deg);
+    transform: rotate(-45deg) scaleY(1.923);
     text-align: center;
-    max-width: 70px;
+    max-width: 104px;
+    flex-shrink: 0;
   }
   .bar {
     display: inline-block;

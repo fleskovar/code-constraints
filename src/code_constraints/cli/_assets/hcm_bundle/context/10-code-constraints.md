@@ -18,6 +18,18 @@ This project uses code-constraints (`cdec`) to gate its architecture. The contra
   its constraints. The second step is a proposal as a UML JSON model, shown with
   `cdec propose`. Do not write the implementation until a senior developer approves the
   proposal.
+- **Show the diagram, do not describe it.** When you discuss a design, a refactor or how code
+  works, open the browser for the user with `cdec show <file>`: the class diagram of the
+  proposal, its sequence, the spine of a function, the components around a class. Read the
+  comments of the user with `cdec comments`. To explain the reasons of a design, make a
+  walkthrough with the `cdec-walkthrough` skill. It tells the whole story to a person who does not
+  know the code. It uses the exact names in backticks, and it shows the code between the paragraphs.
+  For each thing that goes away, it says why, and what does its work now.
+- **Read and keep the decisions.** `.cdec/walkthroughs/` holds the reasons of earlier changes.
+  Before you change a design, run `cdec walkthrough list <class>` and read the files that it
+  names. When the user is happy with an explanation, offer to save it with
+  `cdec walkthrough save`. Then commit the files that the command names: the walkthrough and
+  the models that its diagrams use.
 - **Run the gate.** Run `cdec check` before you start and after each change. Do not report
   a task as complete while `cdec check` fails. Use the `cdec-gate` skill when it fails.
 - **Follow a locked plan.** `cdec timeline` shows the plan that is locked. Build it until

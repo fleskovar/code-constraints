@@ -9,7 +9,8 @@ Use the `cdec-architecture-first` skill. Do Phases 1 to 3 now:
 
 1. Analyse the class hierarchy and the constraints that apply to the change.
 2. Write the target architecture as one JSON model file.
-3. Show it with `cdec propose`, and give me the review summary.
+3. Save it with `cdec propose --no-browser`, walk me through the design with
+   `cdec show` (write it with the `cdec-walkthrough` skill), and give me the review summary.
 
 Write the plan with the plan template of that skill. Put the architecture analysis and
 the proposal first. Make each implementation task depend on the review gate.

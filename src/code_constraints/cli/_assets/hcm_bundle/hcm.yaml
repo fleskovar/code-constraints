@@ -11,7 +11,8 @@ description: >-
   behaviour diagrams (execution spines, component views, the solution
   architecture), tour a codebase, simplify it with refactors that keep the
   behaviour, design who may change what before the code, and review how a
-  change made the code evolve.
+  change made the code evolve. Explain a design to a person with a walkthrough
+  of diagrams and code, and save it as a document of the project.
 author: Francisco Leskovar
 homepage: https://github.com/fleskovar/code-constraints
 tags:

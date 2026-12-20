@@ -175,7 +175,7 @@ def render_svg(doc: dict[str, Any], theme: Theme | None = None) -> str:
             top = lay.rows[created].top
         bw = th.lane_pitch - 12
         typ = (lane.get("type") or {}).get("display", "")
-        out.append(f'<g class="lane-head {lane["kind"]}" data-lane="{_a(lane["id"])}">')
+        out.append(f'<g class="lane-head {_a(lane["kind"])}" data-lane="{_a(lane["id"])}">')
         out.append(f'<rect x="{x - bw // 2}" y="{top}" width="{bw}" height="40" rx="3"/>')
         out.append(f'<text x="{x}" y="{top + 16}" text-anchor="middle">'
                    f'{_t(_fit(lane.get("label") or lane["id"], 15))}</text>')
@@ -229,8 +229,8 @@ def render_svg(doc: dict[str, Any], theme: Theme | None = None) -> str:
         row = lay.rows[step["id"]]
         loc = step.get("loc") or {}
         observed = " observed" if step.get("observed") else ""
-        out.append(f'<g class="step {step["kind"]}{observed}" data-step="{_a(step["id"])}" '
-                   f'data-loc="{_a(str(loc.get("file", "")))}:{loc.get("line", 0)}">')
+        out.append(f'<g class="step {_a(step["kind"])}{observed}" data-step="{_a(step["id"])}" '
+                   f'data-loc="{_a(str(loc.get("file", "")))}:{_a(str(loc.get("line", 0)))}">')
         out.append(f'<rect x="{lay.spine_x}" y="{row.top}" width="{th.spine_width}" '
                    f'height="{row.height}" rx="3"/>')
         out.append(f'<text x="{lay.spine_x + 6}" y="{row.top + 14}">'
@@ -258,7 +258,7 @@ def render_svg(doc: dict[str, Any], theme: Theme | None = None) -> str:
             towards_step = m["kind"] in ("read", "return", "resolve", "resume")
             x1, x2 = (lx, x0 + 2) if towards_step else (x0, lx - 3)
             mobs = " observed" if m.get("provenance") == "observed" else ""
-            out.append(f'<line class="msg {m["kind"]}{mobs}" data-step="{_a(step["id"])}" '
+            out.append(f'<line class="msg {_a(m["kind"])}{mobs}" data-step="{_a(step["id"])}" '
                        f'data-lane="{_a(m["lane"])}" x1="{x1}" y1="{y}" x2="{x2}" y2="{y}"/>')
             label = m.get("label") or ""
             if label:

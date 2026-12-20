@@ -419,7 +419,7 @@ def behaviour_versions(project_id: str) -> dict[str, Any]:
     snaps = [{"id": s.id, "name": s.name, "created": s.created, "commit": s.commit,
               "diagrams": snapshot_path(cfg, s.id).is_file()}
              for s in snapshots.listing(cfg)]
-    views = [summarize_view(f, v) for f, v in all_views(cfg)]
+    views = [summarize_view(f, v, cfg) for f, v in all_views(cfg)]
     commits: list[dict[str, str]] = []
     with contextlib.suppress(Exception):  # no repository, no commits
         from code_constraints.diagrams import _repo
@@ -439,7 +439,7 @@ def view_diagrams(project_id: str, filename: str) -> dict[str, Any]:
 
     cfg = _cdec_dir(_registry.project(project_id))
     try:
-        return summarize_view(filename, load_view(cfg, filename))
+        return summarize_view(filename, load_view(cfg, filename), cfg)
     except DiagramError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -454,23 +454,32 @@ class DiagramRef(BaseModel):
 
 @router.post("/api/projects/{project_id}/views/{filename}/diagrams")
 def view_add_diagram(project_id: str, filename: str, body: DiagramRef, request: Request) -> dict[str, Any]:
-    """Add a diagram to a shared view (created when missing), with a copy of
-    it as it is now. Adding it again records it again."""
-    from code_constraints.diagrams import DiagramError, add_to_view, summarize_view
+    """Add a diagram to a shared view (created when missing). The view names
+    the snapshot of the code of now, which keeps the diagram. Adding it again
+    records it again."""
+    from code_constraints.diagrams import (
+        DiagramError,
+        add_to_view,
+        safe_view_filename,
+        summarize_view,
+    )
     from code_constraints.web.app import _require_local
 
     _require_local(request)
+    if not safe_view_filename(filename):
+        raise HTTPException(status_code=400, detail=f"invalid view file name: {filename!r}")
     model, _source, _language, cfg, project, views_cfg = _context(project_id)
     doc = _now_doc(body.kind, body.target, model, cfg, project)
     if doc is None:
         raise HTTPException(status_code=404, detail=f"no {body.kind} {body.target!r} in the code")
     visible = _classes_of(body.kind, doc, model)
+    snapshot_id = _keep(project_id, views_cfg, {body.kind: {body.target: doc}})
     try:
-        view = add_to_view(views_cfg, filename, body.kind, body.target, doc=doc, root=project,
+        view = add_to_view(views_cfg, filename, body.kind, body.target, snapshot_id=snapshot_id,
                            title=body.title, name=body.name, visible=visible)
     except DiagramError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return summarize_view(filename, view)
+    return summarize_view(filename, view, views_cfg)
 
 
 @router.delete("/api/projects/{project_id}/views/{filename}/diagrams")
@@ -482,7 +491,7 @@ def view_remove_diagram(project_id: str, filename: str, kind: str, request: Requ
     _require_local(request)
     cfg = _cdec_dir(_registry.project(project_id))
     try:
-        return summarize_view(filename, remove_from_view(cfg, filename, kind, target))
+        return summarize_view(filename, remove_from_view(cfg, filename, kind, target), cfg)
     except DiagramError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -497,13 +506,30 @@ def view_record(project_id: str, filename: str, request: Request) -> dict[str, A
     model, _source, _language, cfg, project, views_cfg = _context(project_id)
     try:
         view = load_view(views_cfg, filename)
-        for d in view.get("diagrams") or []:
-            kind, target = str(d.get("kind")), str(d.get("target") or "")
-            doc = _now_doc(kind, target, model, cfg, project)
-            view = add_to_view(views_cfg, filename, kind, target, doc=doc, root=project)
     except DiagramError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return summarize_view(filename, view)
+    pairs = [(str(d.get("kind")), str(d.get("target") or "")) for d in view.get("diagrams") or []]
+    shown: dict[str, dict[str, Any]] = {}
+    for kind, target in pairs:
+        doc = _now_doc(kind, target, model, cfg, project)
+        if doc is not None:  # a target that is gone: the snapshot has no diagram of it
+            shown.setdefault(kind, {})[target] = doc
+    snapshot_id = _keep(project_id, views_cfg, shown)
+    for kind, target in pairs:
+        view = add_to_view(views_cfg, filename, kind, target, snapshot_id=snapshot_id)
+    return summarize_view(filename, view, views_cfg)
+
+
+def _keep(project_id: str, cfg: Path, shown: dict[str, dict[str, Any]]) -> str:
+    """The snapshot of the code of now that has the diagrams `shown`: one that
+    is there, else a new one (`snapshots.keep`, as for a saved walkthrough)."""
+    from code_constraints import timeline
+    from code_constraints.web.app import _parse, _registry, _scope_dir, _timeline_call
+
+    info = _registry.project(project_id)
+    model = _parse(info.lang, _scope_dir(info, "snapshots"))
+    snap = _timeline_call(lambda: timeline.keep_snapshot(cfg, model, shown, current=True))
+    return str(snap.id)
 
 
 def _classes_of(kind: str, doc: dict[str, Any], model: Any) -> list[str]:

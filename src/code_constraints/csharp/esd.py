@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from tree_sitter import Node
 
+from code_constraints.core.associations import base_name
 from code_constraints.csharp.conformance import _iter_classes
 from code_constraints.csharp.effects import (
     _DEFERRED,
@@ -691,7 +692,7 @@ def _derives_from(model: BehaviourModel, cls_qn: str, base: str) -> bool:
         if c is None:
             continue
         for b in c.bases:
-            if b.rsplit(".", 1)[-1] == base:
+            if base_name(b).rsplit(".", 1)[-1] == base:
                 return True
         todo.extend(model.env.parents.get(q, []))
     return False

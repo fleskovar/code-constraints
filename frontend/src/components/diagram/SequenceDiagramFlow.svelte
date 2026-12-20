@@ -23,10 +23,16 @@
   import { layoutFrames } from "../../lib/fragments";
   import LifelineNode from "./LifelineNode.svelte";
   import MessageEdge from "./MessageEdge.svelte";
+  import ReadingFit, { READING } from "./ReadingFit.svelte";
   import FragmentNode from "./FragmentNode.svelte";
   import type { FragmentNodeData, LifelineNodeData } from "./sequenceTypes";
 
-  let { xmi, name }: { xmi: XmiInfo; name: string } = $props();
+  let { xmi, name = "", given }: {
+    xmi?: XmiInfo;
+    name?: string;
+    /** Reading mode: the graph of a step of a review, with no controls. */
+    given?: SequenceGraph;
+  } = $props();
 
   type LifelineFlowNode = Node<LifelineNodeData, "lifeline">;
   type FragmentFlowNode = Node<FragmentNodeData, "fragment">;
@@ -52,14 +58,13 @@
   let error = $state("");
 
   $effect(() => {
-    const xmiId = xmi.id;
+    const xmiId = xmi?.id ?? "";
     const n = name;
     error = "";
     graph = null;
     allNodes = [];
     allEdges = [];
-    api
-      .sequenceGraph(xmiId, n)
+    (given ? Promise.resolve(given) : api.sequenceGraph(xmiId, n))
       .then((g) => {
         graph = g;
         const rowCount = Math.max(g.messages.length, 1);
@@ -108,7 +113,6 @@
             lineH,
           } as LifelineNodeData,
           position: { x: ll.column * COL_W, y: 0 },
-          draggable: true,
           selectable: true,
         }));
 
@@ -201,7 +205,7 @@
 {:else if !graph}
   <p class="muted">Loading sequence…</p>
 {:else}
-  <div class="flow-wrap">
+  <div class="flow-wrap" class:reading={given}>
     <SvelteFlowProvider>
       <SvelteFlow
         bind:nodes
@@ -212,19 +216,25 @@
         minZoom={0.2}
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
-        onnodeclick={({ node }) => setSelected(node.id)}
+        {...given ? READING : {}}
+        nodesDraggable={!given}
+        onnodeclick={({ node }) => setSelected(node.id, false)}
         onpaneclick={() => setSelected(null)}
         onnodedragstop={onDragStop}
       >
-        <Background />
-        <Controls />
+        {#if !given}
+          <Background />
+          <Controls />
+        {/if}
       </SvelteFlow>
+      {#if given}<ReadingFit />{/if}
     </SvelteFlowProvider>
   </div>
 {/if}
 
 <style>
   .flow-wrap {
+    position: relative;
     height: 100%;
     width: 100%;
   }

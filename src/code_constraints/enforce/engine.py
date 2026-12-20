@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from code_constraints.core.associations import base_name
 from code_constraints.core.model import Project
 from code_constraints.core.sources import Source, SourceTree
 from code_constraints.enforce.model import Finding
@@ -182,7 +183,7 @@ def _check_sealed(project: Project) -> list[Finding]:
     findings: list[Finding] = []
     for cls in project.iter_classes():
         for base in cls.bases:
-            short = base.rsplit(".", 1)[-1]
+            short = base_name(base).rsplit(".", 1)[-1]  # `Base<T>` subclasses `Base`
             if short in sealed_names and short != cls.name:
                 loc = cls.location
                 findings.append(

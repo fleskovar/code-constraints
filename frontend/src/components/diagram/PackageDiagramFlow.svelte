@@ -18,7 +18,8 @@
     type PackageGraphNode,
     type XmiInfo,
   } from "../../lib/api";
-  import { layoutNodes } from "../../lib/layout/dagre";
+  import { layoutNodes, upward } from "../../lib/layout/dagre";
+  import { packageSize } from "../../lib/nodeSize";
   import {
     diagramState,
     setSelected,
@@ -30,9 +31,14 @@
   } from "../../lib/state/diagram.svelte";
   import PackageNode from "./PackageNode.svelte";
   import FitOnSelect from "./FitOnSelect.svelte";
+  import ReadingFit, { READING } from "./ReadingFit.svelte";
   import NodeContextMenu from "./NodeContextMenu.svelte";
 
-  let { xmi }: { xmi: XmiInfo } = $props();
+  let { xmi, given }: {
+    xmi?: XmiInfo;
+    /** Reading mode: the graph of a step of a review, with no controls. */
+    given?: PackageGraph;
+  } = $props();
 
   type Data = PackageGraphNode & Record<string, unknown>;
   type PackageFlowNode = Node<Data, "package">;
@@ -48,9 +54,6 @@
   let contextMenu = $state<ReturnType<typeof NodeContextMenu>>();
   let edges = $state<Edge[]>([]);
 
-  const NODE_WIDTH = 200;
-  const NODE_HEIGHT = 80;
-
   $effect(() => {
     const filter = diagramState.visibleClassIds;
     const visibleN =
@@ -61,12 +64,13 @@
         ? allEdges
         : allEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
     const overrides = diagramState.nodePositions;
-    nodes = visibleN.map((n) => ({
+    const placed = visibleN.map((n) => ({
       ...n,
       position: overrides.get(n.id) ?? n.position,
     }));
+    nodes = placed;
     const selEdge = diagramState.selectedEdgeId;
-    edges = visibleE.map((e) =>
+    edges = upward(visibleE, placed).map((e) =>
       e.id === selEdge
         ? { ...e, style: "stroke:#2563eb;stroke-width:3", zIndex: 1000 }
         : e,
@@ -74,13 +78,12 @@
   });
 
   $effect(() => {
-    const xmiId = xmi.id;
+    const xmiId = xmi?.id ?? "";
     error = "";
     graph = null;
     allNodes = [];
     allEdges = [];
-    api
-      .packageGraph(xmiId)
+    (given ? Promise.resolve(given) : api.packageGraph(xmiId))
       .then((g) => {
         graph = g;
         diagramState.currentEdges = g.edges.map((e) => ({
@@ -88,7 +91,7 @@
           target: e.target,
         }));
         const positions = layoutNodes(
-          g.nodes.map((n) => ({ id: n.id, width: NODE_WIDTH, height: NODE_HEIGHT })),
+          g.nodes.map((n) => ({ id: n.id, ...packageSize(n) })),
           g.edges.map((e) => ({ source: e.source, target: e.target })),
           { direction: "BT", nodeSep: 50, rankSep: 90 },
         );
@@ -126,7 +129,7 @@
       if (nodes.length === 0) return;
       const visibleIds = new Set(nodes.map((n) => n.id));
       const positions = layoutNodes(
-        nodes.map((n) => ({ id: n.id, width: NODE_WIDTH, height: NODE_HEIGHT })),
+        nodes.map((n) => ({ id: n.id, ...packageSize(n.data) })),
         edges
           .filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
           .map((e) => ({ source: e.source, target: e.target })),
@@ -142,7 +145,7 @@
 {:else if !graph}
   <p class="muted">Loading package graph…</p>
 {:else}
-  <div class="flow-wrap">
+  <div class="flow-wrap" class:reading={given}>
     <SvelteFlowProvider>
       <SvelteFlow
         bind:nodes
@@ -155,22 +158,27 @@
         elevateNodesOnSelect={false}
         elevateEdgesOnSelect={false}
         proOptions={{ hideAttribution: true }}
+        {...given ? READING : {}}
         onnodeclick={({ node, event }) =>
           event.shiftKey ? toggleSelected(node.id) : setSelected(node.id, false)}
-        onnodecontextmenu={({ node, event }) => contextMenu?.open(event, node)}
-        onedgeclick={({ edge }) => onEdgeClick(edge)}
+        onnodecontextmenu={({ node, event }) => (given ? event.preventDefault() : contextMenu?.open(event, node))}
+        onedgeclick={({ edge }) => !given && onEdgeClick(edge)}
         onpaneclick={() => {
           setSelected(null);
           clearEdgeSelection();
         }}
         onnodedragstop={onDragStop}
       >
-        <Background />
-        <Controls />
-        <MiniMap pannable zoomable />
+        {#if !given}
+          <Background />
+          <Controls />
+          <MiniMap pannable zoomable />
+        {/if}
       </SvelteFlow>
+      {#if given}<ReadingFit />{:else}
       <FitOnSelect allIds={allNodes.map((n) => n.id)} />
       <NodeContextMenu bind:this={contextMenu} allIds={allNodes.map((n) => n.id)} />
+      {/if}
     </SvelteFlowProvider>
   </div>
 {/if}

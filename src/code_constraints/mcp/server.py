@@ -19,9 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
-import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args
@@ -41,6 +38,8 @@ from code_constraints.lint.config import (
     load_project_config,
     load_rules,
 )
+from code_constraints.web import client
+from code_constraints.web.review import ReviewStep
 
 if TYPE_CHECKING:
     # Annotation-only: the engines are imported lazily inside each tool so that
@@ -88,6 +87,21 @@ Typical flows:
   Agree a design     -> write a model .json, cdec_propose it (the browser shows
                         it diffed against the code), iterate, then
                         cdec_reference_set to lock it as the target.
+  Show and discuss   -> cdec_show opens the browser on the diagrams that a
+                        question is about: the class diagram of a proposal, its
+                        sequence, the spine of a function, the components around
+                        a class. Make it a walkthrough that tells the whole
+                        story: what the code does today, the problem, then each
+                        change, with the code between the paragraphs and the
+                        exact names in backticks. cdec_comments reads what the
+                        user answers. Use it
+                        for each design discussion: do not describe a diagram
+                        in the chat that the user can look at.
+  Keep a decision    -> cdec_walkthrough_save keeps the walkthrough that the user
+                        is happy with: the text, the code, the commit, and the
+                        names of the full models that it shows. Read the
+                        earlier ones with cdec_walkthroughs before you explain
+                        or change a part, and name them in `see` or `replaces`.
   Follow the plan    -> cdec_timeline shows the snapshots, the plans and the
                         locked plan. While a plan is locked, the rule
                         `locked-plan` fails until the code matches it: build
@@ -225,6 +239,28 @@ def _resolve_inputs(
     if ref is None:
         ref = (cfg.reference if cfg and cfg.reference else cfg_dir / REFERENCE_FILENAME)
     return source_path, chosen, ref, cfg_dir
+
+
+def _registration(
+    cfg_dir: Path, source: SourceTree, lang: str, given: bool = False
+) -> dict[str, Any]:
+    """The project as the web app opens it, so a push reaches the open tab.
+    `given`: the caller named the source folder, so the folder is the project."""
+    known = not given and (cfg_dir / RULES_FILENAME).is_file()
+    named = codebases.home(cfg_dir) != cfg_dir
+    return {
+        "path": codebases.opened_path(cfg_dir, source) if known else str(source),
+        "lang": lang,
+        "codebase": cfg_dir.name if known and named else "",
+    }
+
+
+def _ensure_viewer(roots: _Roots, host: str, port: int) -> bool:
+    """Start the viewer when none runs. True when this call started it."""
+    try:
+        return client.ensure_viewer(host, port, roots.project_root)
+    except RuntimeError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 def _parse(source: Source, lang: str) -> Project:
@@ -1602,7 +1638,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         viewer, the tool stops there and returns no URL.
 
         Returns the viewer URL when a viewer runs; give it to the user so they
-        can look at it. When the design is agreed, lock it with
+        can look at it. To open the browser on the proposal and ask for comments,
+        call `cdec_show` next, with `model="proposal:<plan>"` in its steps
+        (`plan` is in the result). When the design is agreed, lock it with
         `cdec_reference_set`.
         """
         from code_constraints.core.editor_io import project_to_json
@@ -1623,7 +1661,7 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         )
 
         started = False
-        if not _server_alive(base_url):
+        if not client.server_alive(base_url):
             if not start_viewer:
                 return {
                     "ok": True,
@@ -1634,30 +1672,17 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                     "focus": focus_list,
                     "viewer_started": False,
                     "note": "No viewer runs. The project shows this proposal for review "
-                            "when the user opens it in `cdec ui`.",
+                            "when the user opens it in `cdec ui`. To show it now, call "
+                            f"cdec_show with a step that has model='proposal:{saved.name}'.",
                 }
-            _spawn_viewer(host, port, roots.project_root)
-            started = _wait_for_server(base_url, timeout=30.0)
-            if not started:
-                raise ToolError(
-                    f"started a viewer but {base_url} did not come up within 30s. "
-                    "Run `cdec ui` manually and retry."
-                )
+            started = _ensure_viewer(roots, host, port)
 
         try:
-            # The project as the web app opens it, so the push reaches the open tab.
-            known = source is None and (cfg_dir / RULES_FILENAME).is_file()
-            named = codebases.home(cfg_dir) != cfg_dir
-            info = _http_json(
-                "POST",
-                f"{base_url}/api/projects",
-                {
-                    "path": codebases.opened_path(cfg_dir, source_path) if known else str(source_path),
-                    "lang": chosen,
-                    "codebase": cfg_dir.name if known and named else "",
-                },
+            info = client.http_json(
+                "POST", f"{base_url}/api/projects",
+                _registration(cfg_dir, source_path, chosen, source is not None),
             )
-            result = _http_json(
+            result = client.http_json(
                 "POST",
                 f"{base_url}/api/projects/{info['id']}/proposal"
                 f"?against={against}&focus={focus_q}",
@@ -1687,6 +1712,235 @@ def build_server(project_root: Path | None = None) -> MCPServer:
                 else "An open viewer tab refreshed automatically."
             ),
         }
+
+    # ------------------------------------------------------------- the review
+
+    def _viewer_project(config_dir: str | None) -> dict[str, Any]:
+        source_path, chosen, _, cfg_dir = _resolve_inputs(roots, None, None, None, config_dir)
+        return _registration(cfg_dir, source_path, chosen)
+
+    @mcp.tool()
+    def cdec_show(
+        title: str,
+        steps: list[ReviewStep],
+        step: int = 0,
+        replaces: str = "",
+        config_dir: str | None = None,
+        open_browser: bool = True,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+    ) -> dict[str, Any]:
+        """Walk the user through a design in the browser, as one story in steps.
+
+        Use it when you talk with the user about a design, a refactor or how the
+        code works. The page shows one step at a time: the story on the left, the
+        diagram on the right. `note` is the story: a text, or a list of texts and
+        extracts of the source in the order that the user reads them.
+
+        Write for a person who does not know this code:
+        - Context first: what the code does today, with its code, then the problem,
+          then the changes part by part, then one real case through the new parts,
+          then the cost and what is open.
+        - The exact name of each class, method and field, in backticks:
+          `ChaseHandler`, never "the chase handler". A name that is also in
+          `highlight` or in a `mark` has one colour in all three places.
+        - For each thing that goes away: what it did, why it goes, and what does its
+          work now. For each new one: what it is for, and who uses it.
+        - Grow the diagram: start with a small `focus`, and add the classes (or only
+          `pkg.Class.member`) when the text gets to them. One step is one part of
+          the story, not one class and not all the changes.
+        - As many steps as the story needs. Short paragraphs, sentences of 20 words.
+        The user answers the whole and not each step: do not ask to agree with a step.
+
+        For a redesign, save the proposal first with `cdec_propose(model=...,
+        start_viewer=False)`, then show it here:
+
+          steps=[
+            {"diagram": "class", "model": "proposal:target.json",
+             "focus": ["billing.Invoice.settle", "billing.TaxPolicy"],
+             "highlight": ["billing.TaxPolicy", "billing.Invoice.settle"],
+             "title": "The rate gets an owner",
+             "note": [
+               "`Invoice.settle` computes the amount to pay. It knows the tax rate:",
+               {"symbol": "billing.Invoice.settle", "mark": ["amount * 1.21"]},
+               "The rate in `amount * 1.21` changes by region, and the invoice does "
+               "not. `TaxPolicy` is new, and it holds the rate. The plan is:",
+               # Planned code: `text`, with the `file` that will hold it.
+               {"symbol": "billing.Invoice.settle", "file": "src/billing.py",
+                "text": "return amount * self.tax.rate(region)",
+                "mark": ["self.tax.rate(region)"]},
+               "`self.tax.rate(region)` takes the place of the number."]},
+            # No `diagram`: stay on the one before.
+            {"highlight": ["Invoice -> TaxPolicy"], "title": "Invoice asks",
+             "note": "`TaxPolicy` does not know `Invoice`, so a test needs no invoice."},
+            {"diagram": "sequence", "model": "proposal:target.json",
+             "target": "Checkout", "note": "The planned order of the calls."},
+            {"diagram": "spine", "target": "billing.Invoice.settle",
+             "note": "What `settle` does today."},
+            # No diagram at all: the story has the full width.
+            {"diagram": "code", "note": ["The call goes to one place.",
+              {"symbol": "billing.Shop.pay", "mark": ["invoice.settle(x) -> Invoice.settle"]},
+              {"symbol": "billing.Invoice.settle"}]},
+          ]
+
+        A proposal compares with the code unless you set `against`: green is
+        still to build, red is to be removed.
+
+        To go on with the same discussion, call again with the same `title`: the
+        open tab refreshes in place, the user stays on their step, and the
+        comments stay with their steps (by the `title` of the step).
+        `step` (from 1) moves the user to that step. A new `title` starts a new
+        review. Call again after you change code that a step shows.
+
+        Read the earlier decisions about the subject first (`cdec_walkthroughs`).
+        `see` in a step names the ones that the note builds on, and `replaces`
+        names the saved walkthrough whose decision this one changes. When the user
+        is happy with the result, keep it with `cdec_walkthrough_save`.
+
+        Each step is checked. One fault refuses the call and names what exists, so
+        the user never sees a diagram that is not there. Correct the `warnings` and
+        call again: they name what a reader cannot follow. Also returns the `url`,
+        `tab_opened` / `tab_updated`, and the comments that the user wrote so far.
+        """
+        registration = _viewer_project(config_dir)
+        _ensure_viewer(roots, host, port)
+        try:
+            result = client.show(
+                f"http://{host}:{port}", registration,
+                {
+                    # What the agent did not give: a step with no diagram stays on the last one.
+                    "title": title, "steps": [s.model_dump(exclude_unset=True) for s in steps],
+                    "step": step, "browser": open_browser, "replaces": replaces,
+                },
+            )
+        except RuntimeError as exc:
+            raise ToolError(f"nothing was shown: {exc}") from exc
+        seen = result["tab_opened"] or result["tab_updated"]
+        result["note"] = (
+            "The user sees the review in the browser. Ask for their view, then end your turn, "
+            "or wait with cdec_comments(wait_seconds=...)."
+            if seen else "No browser tab shows it. Give the URL to the user."
+        )
+        return result
+
+    @mcp.tool()
+    def cdec_comments(
+        wait_seconds: int = 0,
+        config_dir: str | None = None,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+    ) -> dict[str, Any]:
+        """Read the comments that the user wrote on the diagrams of `cdec_show`.
+
+        Call it when the user says that they commented, and before you change a
+        proposal that is in review. Each comment has its step, the classes and the
+        lines of code (`file:12-14`) that the user selected (`about`) and `new`: true when you did not read it yet.
+        Step 0 is the whole walkthrough.
+
+        With `wait_seconds` (at most 600) the call returns when the user selects
+        "Send to the agent", or with `timed_out` after that time. Keep it below the tool
+        timeout of your harness; 50 is safe everywhere. Do not loop on it: after
+        one time-out, end your turn and let the user answer in the chat.
+
+        `sent` is true when the user sent the answers. That ends a round of the
+        discussion. It is not an approval: lock a design only when the user says so.
+        """
+        registration = _viewer_project(config_dir)
+        _ensure_viewer(roots, host, port)
+        try:
+            return client.comments(
+                f"http://{host}:{port}", registration, max(0, min(wait_seconds, 600))
+            )
+        except RuntimeError as exc:
+            raise ToolError(f"could not read the comments: {exc}") from exc
+
+    @mcp.tool()
+    def cdec_walkthroughs(
+        text: str = "", id: str = "", config_dir: str | None = None
+    ) -> dict[str, Any]:
+        """The saved walkthroughs of the project: why it is the way it is.
+
+        Each one is an explanation that the user validated: the reasons, the
+        rejected alternatives, the code at that time, what the user answered, and the
+        commit that it belongs to. Read them before you explain or change a part of the code, and do
+        not propose again what a decision rejected.
+
+        `text` keeps the ones with all these words, for example a class or a file.
+        `id` returns one in full. `replaced_by` names a later walkthrough that
+        changed the decision: the older one is history then. The code in it is the code
+        of `commit`, and the code of today can be different. Reads the files only.
+        """
+        from dataclasses import asdict
+
+        from code_constraints import walkthroughs
+
+        cfg_dir = roots.config_dir(config_dir)
+        every = walkthroughs.listing(cfg_dir)
+        later = {w.replaces: w.id for w in reversed(every) if w.replaces}
+        if id:
+            item = walkthroughs.find(cfg_dir, id)
+            if item is None:
+                raise ToolError(f"no walkthrough {id!r}. Saved: {', '.join(w.id for w in every) or 'none'}")
+            return {**asdict(item), "replaced_by": later.get(item.id, "")}
+        return {"walkthroughs": [
+            {"id": w.id, "title": w.title, "created": w.created, "author": w.author,
+             "commit": w.commit, "steps": [s.get("title", "") for s in w.steps],
+             "replaces": w.replaces, "replaced_by": later.get(w.id, ""),
+             "file": str(walkthroughs.path_of(cfg_dir, w.id))}
+            for w in walkthroughs.listing(cfg_dir, text)
+        ]}
+
+    @mcp.tool()
+    def cdec_walkthrough_save(
+        config_dir: str | None = None, host: str = "127.0.0.1", port: int = 8765
+    ) -> dict[str, Any]:
+        """Save the walkthrough that the viewer shows as documentation.
+
+        Call it when the user is happy with the explanation and wants to keep it.
+        It writes one file to `.cdec/walkthroughs/`: the text, the answers of the user
+        and the code as the user saw it. A diagram is not copied: each step names a
+        full model (a snapshot of the code, or a plan) and what to show of it. Code with
+        no snapshot gets one on the Timeline. A later change of the code does not
+        change the document. Commit the `files`: the walkthrough and its models.
+
+        `commit` is the one that git is on: the version of the project that the
+        document belongs to. `differs` names the files that have other code in that
+        commit. Then ask the user to commit the code first, and call again. A second
+        save of the same discussion replaces the file.
+        """
+        registration = _viewer_project(config_dir)
+        _ensure_viewer(roots, host, port)
+        try:
+            result = client.save(f"http://{host}:{port}", registration)
+        except RuntimeError as exc:
+            raise ToolError(f"nothing was saved: {exc}") from exc
+        result.pop("review")
+        return result
+
+    @mcp.tool()
+    def cdec_walkthrough_open(
+        id: str,
+        step: int = 1,
+        config_dir: str | None = None,
+        open_browser: bool = True,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+    ) -> dict[str, Any]:
+        """Open a saved walkthrough for the user, in a new browser tab.
+
+        It shows the text, the code and the diagrams of the time of the save. The
+        review of today stays. Use it when the user asks why something is the way it
+        is, or wants to see a decision again.
+        """
+        registration = _viewer_project(config_dir)
+        _ensure_viewer(roots, host, port)
+        try:
+            result = client.open_saved(
+                f"http://{host}:{port}", registration, id, max(1, step), open_browser
+            )
+        except RuntimeError as exc:
+            raise ToolError(f"nothing was opened: {exc}") from exc
+        return result
 
     # ----------------------------------------------------------- the timeline
 
@@ -1933,77 +2187,3 @@ def _load_store(config_dir: Path) -> Any:
         return load_waivers(config_dir)
     except WaiverFileError as exc:
         raise ToolError(str(exc)) from exc
-
-
-def _server_alive(base_url: str) -> bool:
-    """True if a code-constraints viewer answers at `base_url`."""
-    import urllib.error
-    import urllib.request
-
-    try:
-        with urllib.request.urlopen(f"{base_url}/api/projects", timeout=1.5):
-            return True
-    except (urllib.error.URLError, OSError, TimeoutError):
-        return False
-
-
-def _wait_for_server(base_url: str, timeout: float) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if _server_alive(base_url):
-            return True
-        time.sleep(0.5)
-    return False
-
-
-def _spawn_viewer(host: str, port: int, cwd: Path) -> None:
-    """Start `cdec ui` detached.
-
-    Detached matters twice over: the MCP server owns stdout as the protocol
-    channel, so the child must never inherit it, and the viewer has to outlive
-    the tool call that started it.
-    """
-    kwargs: dict[str, Any] = {}
-    if sys.platform == "win32":
-        # getattr, not attribute access: these constants only exist on Windows,
-        # so naming them directly fails type-checking on every other platform.
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
-            subprocess, "DETACHED_PROCESS", 0
-        )
-    else:
-        kwargs["start_new_session"] = True
-    subprocess.Popen(
-        # --no-browser: the tool returns the URL, the agent decides who opens it.
-        [
-            sys.executable, "-m", "code_constraints.cli", "ui",
-            "--host", host, "--port", str(port), "--no-browser",
-        ],
-        cwd=str(cwd),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        **kwargs,
-    )
-
-
-def _http_json(
-    method: str, url: str, payload: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    """Minimal JSON-over-HTTP client (stdlib only). Raises on non-2xx."""
-    import urllib.error
-    import urllib.request
-
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method)
-    if data is not None:
-        req.add_header("content-type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            body = resp.read()
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{exc.code} {exc.reason}: {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(str(exc.reason)) from exc
-    parsed: dict[str, Any] = json.loads(body or b"null")
-    return parsed

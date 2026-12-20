@@ -24,30 +24,31 @@
     class="line"
     style="top: {data.headerH}px; height: {data.lineH}px;"
   ></div>
+  <!-- On the dashed line, so that a message goes from one lifeline to the other. -->
   {#each data.rowMiddles as _, r (r)}
     <Handle
       type="source"
       position={Position.Left}
       id={"row-" + r + "-left"}
-      style={"top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
+      style={"left: 50%; top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
     />
     <Handle
       type="target"
       position={Position.Left}
       id={"row-" + r + "-left-t"}
-      style={"top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
+      style={"left: 50%; top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
     />
     <Handle
       type="source"
       position={Position.Right}
       id={"row-" + r + "-right"}
-      style={"top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
+      style={"right: 50%; top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
     />
     <Handle
       type="target"
       position={Position.Right}
       id={"row-" + r + "-right-t"}
-      style={"top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
+      style={"right: 50%; top: " + rowY(r) + "px; opacity: 0; pointer-events: none;"}
     />
   {/each}
 </div>

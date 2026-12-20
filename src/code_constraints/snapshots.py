@@ -23,6 +23,10 @@ The Timeline puts the snapshots on its main line, oldest first. The snapshot
 with `epoch: true` is the start of the line: the older ones stay in the
 collection and do not show. With no epoch, the line starts at the oldest.
 
+A saved walkthrough (`walkthroughs.py`) names the snapshots that it shows, and
+keeps no copy of them. `keep` finds or adds the snapshot of a model for it, with
+the behaviour diagrams that it shows.
+
 The history (`journal.py`) is append-only, because it is the record of the
 decisions. The collection is not: a person renames or deletes a snapshot.
 """
@@ -46,6 +50,9 @@ from code_constraints.core.xmi_writer import write_project
 SNAPSHOTS_DIRNAME = "snapshots"
 # Fields that do not change what the diagram shows.
 _NOT_IDENTITY = frozenset({"info", "root_path", "location", "layout", "edge_layout", "column_x"})
+
+# Behaviour diagrams: kind -> target -> document (`diagrams.py`).
+Diagrams = dict[str, dict[str, Any]]
 
 
 @dataclass
@@ -146,7 +153,71 @@ def take(config_dir: Path, model: Project, name: str = "") -> tuple[Snapshot, bo
     if same is not None and (same.fingerprint, same.rules, same.locks, same.diagrams) == (
             fp, rules, locks, digest):
         return same, False
-    now = datetime.now(UTC).replace(microsecond=0)
+    return _add(config_dir, model, fp, name=name, rules=rules, locks=locks, recorded=recorded, digest=digest), True
+
+
+def keep(
+    config_dir: Path, model: Project, shown: Diagrams, *, at: datetime | None = None, current: bool = False
+) -> tuple[Snapshot, bool]:
+    """The snapshot that has `model` and the behaviour diagrams `shown`, for a
+    document about them. An old one when it has both, else a new one (True).
+
+    `current`: the model is the code that is on the disk now. `at` is the time of
+    a model from the past (a commit): its snapshot goes to that place of the line."""
+    from code_constraints.diagrams import (
+        diagrams_digest,
+        render,
+        snapshot_diagrams,
+        snapshot_path,
+    )
+
+    stamp_snapshot(model)
+    fp, info = fingerprint(model), model.info
+    for snap in listing(config_dir):
+        if snap.fingerprint != fp:
+            continue
+        has = snapshot_diagrams(config_dir, snap.id) or {}
+        # No body is in the model, so an equal model can have another spine. Two
+        # documents are the same when a person sees the same.
+        pairs = [(kind, doc, has.get(kind, {}).get(target)) for kind, docs in shown.items() for target, doc in docs.items()]
+        if any(old is not None and render(kind, old) != render(kind, doc) for kind, doc, old in pairs):
+            continue
+        if all(old is not None for _, _, old in pairs):
+            return snap, False
+        if info and info.commit and info.commit == snap.commit and not (info.dirty or snap.dirty):
+            # The same commit is the same code: the snapshot gets what it does not
+            # have. Its digest stays: that one is about the watched diagrams.
+            _write_diagrams(snapshot_path(config_dir, snap.id), _merged(shown, has))
+            return snap, False
+    rules, locks = governance(config_dir) if at is None else (None, None)
+    watched = _watched_diagrams(config_dir, model) if current else None
+    return _add(
+        config_dir, model, fp, at=at, rules=rules, locks=locks,
+        recorded=_merged(watched or {}, shown), digest=diagrams_digest(watched),
+    ), True
+
+
+def _merged(a: Diagrams, b: Diagrams) -> Diagrams:
+    return {kind: {**a.get(kind, {}), **b.get(kind, {})} for kind in {**a, **b}}
+
+
+def _write_diagrams(path: Path, recorded: Diagrams) -> None:
+    path.write_text(json.dumps(recorded, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+
+
+def _add(
+    config_dir: Path,
+    model: Project,
+    fp: str,
+    *,
+    name: str = "",
+    at: datetime | None = None,
+    rules: list[dict[str, str]] | None,
+    locks: dict[str, str] | None,
+    recorded: Diagrams | None,
+    digest: str,
+) -> Snapshot:
+    now = (at or datetime.now(UTC)).astimezone(UTC).replace(microsecond=0)
     # The time is the sort key, so two snapshots never share one second.
     while any(folder(config_dir).glob(f"{now:%Y%m%d-%H%M%S}-*.yaml")):
         now += timedelta(seconds=1)
@@ -173,13 +244,12 @@ def take(config_dir: Path, model: Project, name: str = "") -> tuple[Snapshot, bo
     if recorded:
         from code_constraints.diagrams import snapshot_path
 
-        snapshot_path(config_dir, snap.id).write_text(
-            json.dumps(recorded, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        _write_diagrams(snapshot_path(config_dir, snap.id), recorded)
     _save(config_dir, snap)
-    return snap, True
+    return snap
 
 
-def _watched_diagrams(config_dir: Path, model: Project) -> dict[str, dict[str, Any]] | None:
+def _watched_diagrams(config_dir: Path, model: Project) -> Diagrams | None:
     """The watched behaviour diagrams of the code of the model. A failure
     there never stops a snapshot: the model is what a snapshot is for."""
     from code_constraints.diagrams import record_for_snapshot

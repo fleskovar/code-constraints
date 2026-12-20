@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import threading
 from pathlib import Path
 
 import pytest
@@ -246,3 +247,29 @@ def test_ui_creates_the_cache_folder_at_start(tmp_path: Path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert cache.is_dir()
     assert (cache / ".gitignore").is_file()
+
+
+def test_a_read_does_not_stop_a_write(tmp_path: Path) -> None:
+    """A tab polls a file while another request saves it. Windows refuses to
+    replace a file that is open, so the save failed and the reader saw no file."""
+    path = tmp_path / "state.json"
+    workspace._write_json(path, {"n": 0})
+    done = threading.Event()
+    missing: list[int] = []
+
+    def poll() -> None:
+        while not done.is_set():
+            if workspace._read_json(path, None) is None:
+                missing.append(1)
+
+    readers = [threading.Thread(target=poll) for _ in range(2)]
+    for reader in readers:
+        reader.start()
+    try:
+        for n in range(200):
+            workspace._write_json(path, {"n": n})
+    finally:
+        done.set()
+        for reader in readers:
+            reader.join()
+    assert missing == [] and workspace._read_json(path, None) == {"n": 199}

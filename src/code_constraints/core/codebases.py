@@ -35,7 +35,7 @@ DEFAULT_NAME = "main"
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 #: Folders that `.cdec/` holds in the layout with one codebase.
 RESERVED_NAMES = frozenset(
-    {"rules", "history", "snapshots", "proposals", "views", "cache", "traces"}
+    {"rules", "history", "snapshots", "proposals", "views", "cache", "traces", "walkthroughs"}
 )
 _HEADER = """\
 # The codebases of this project. Each name is a folder next to this file, with

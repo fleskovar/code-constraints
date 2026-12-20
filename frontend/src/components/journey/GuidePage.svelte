@@ -18,6 +18,7 @@
   import { pendingProposals } from "../../lib/assets";
   import { assets, refreshAssets } from "../../lib/state/assets.svelte";
   import AssetList from "../AssetList.svelte";
+  import WalkthroughList from "../WalkthroughList.svelte";
   import { layoutTimeline } from "../../lib/timeline";
   import Modal from "../editor/Modal.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -49,6 +50,7 @@
     onSetUp,
     onTimeline,
     onEdit,
+    onWalkthrough,
   }: {
     project: ProjectInfo;
     xmi: XmiInfo | null;
@@ -63,6 +65,8 @@
     onTimeline: (step: string) => void;
     /** Edit a model on the Diagrams page. Save adds a plan that starts from the snapshot `plan.base`. */
     onEdit: (ref: string, plan: { name: string; base: string }) => void;
+    /** Open a saved walkthrough. */
+    onWalkthrough: (id: string) => void;
   } = $props();
 
   // A new plan starts from the newest snapshot, the code of today. With no
@@ -380,6 +384,8 @@
       </div>
     </section>
   {/if}
+
+  <WalkthroughList projectId={project.id} onopen={onWalkthrough} />
 
   {#if !status}
     <p class="muted">Loading…</p>

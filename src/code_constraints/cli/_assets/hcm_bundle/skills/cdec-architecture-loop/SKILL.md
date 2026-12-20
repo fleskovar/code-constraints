@@ -4,9 +4,10 @@ description: Runs the propose, review and lock loop of code-constraints. Write a
 
 # The propose, review and lock loop
 
-The reviewer looks at a live class diagram in a browser. You edit one JSON model file and
-push it to the viewer. The diagram diff is the review medium. Use the chat for reasons and
-decisions. Do not paste the full model or raw XMI into the chat for review.
+The reviewer looks at live diagrams in a browser. You edit one JSON model file, push it to the
+viewer, and open the browser on the diagrams of the question with `cdec show`. The diagram diff
+is the review medium. The reviewer answers in the chat, or with comments next to the diagram.
+Use the chat for reasons and decisions. Do not paste the full model or raw XMI into the chat for review.
 
 To decide when a change needs this loop, use the `cdec-architecture-first` skill.
 
@@ -20,10 +21,12 @@ cdec convert .cdec/reference.xmi target.json              # start from the locke
 
 # 2. Edit target.json until it shows the target architecture.
 
-# 3. Push it to the viewer, filtered to the classes under discussion.
-cdec propose target.json --focus pkg.ClassA,pkg.ClassB
+# 3. Save it as a proposal. Then open the browser on the diagrams under discussion.
+cdec propose target.json --no-browser --focus pkg.ClassA,pkg.ClassB
+cdec show review.yaml
 
-# 4. Discuss, edit target.json, and run `cdec propose` again. Repeat.
+# 4. Discuss. Read the comments with `cdec comments`. Edit target.json, and run the two
+#    commands of step 3 again. Repeat.
 
 # 5. Lock the design. Do this ONLY after the reviewer approves the current model.
 #    Give the goal a name and the reason. The project history records both.
@@ -41,6 +44,44 @@ In a project with several codebases, a proposal belongs to one codebase. Add
 touches two codebases, make one model and one proposal for each.
 
 If `cdec` is not on `PATH`, use `python -m code_constraints.cli <command>`.
+
+## Show the diagrams and read the comments
+
+`cdec show FILE` opens the browser on a walkthrough. Each step has a story, with paragraphs and
+blocks of code, and a diagram next to it. The reviewer goes on with **Next**, and can comment. Use it for each discussion of a design or of how the code works. Do
+not describe in the chat a diagram that the reviewer can look at.
+
+```yaml
+# review.yaml. JSON works too, and `cdec show -` reads stdin.
+title: Split the tax rules
+steps:
+  - diagram: class
+    model: proposal:target.json
+    focus: [billing.Invoice, billing.TaxPolicy]
+    title: One owner for the rate
+    highlight: [billing.TaxPolicy, billing.Invoice.settle]
+    note:                                 # a text, or texts and extracts of the code in order
+      - "`Invoice` computes the amount to pay. Today it also knows the tax rate:"
+      - symbol: billing.Invoice.settle
+        mark: ["amount * 1.21"]
+      - >-
+        The rate `amount * 1.21` changes by region, and the invoice does not. `TaxPolicy` is new,
+        and it holds the rate. `Invoice.settle` asks it.
+  - title: Invoice asks for the rate      # no `diagram`: stay on the one before
+    highlight: [Invoice -> TaxPolicy]
+    note: "`TaxPolicy` does not know `Invoice`. A test of a rate thus needs no invoice."
+```
+
+The `cdec-walkthrough` skill tells how to write the story, and it has the full format. Read it
+before you write a file with more than two steps.
+
+- The command checks each step. If a name does not exist, it shows nothing and tells you the
+  names that exist. Correct the file and run it again.
+- Continue with the same `title`. The tab refreshes, and the comments stay.
+- `cdec comments` prints the answers. Read them before each change of the proposal.
+- **Send to the agent** is not an approval of the design. Lock a design only when the reviewer says so.
+- After the approval, offer to keep the reasons with `cdec walkthrough save`. The document keeps
+  the code that the reviewer saw, and names the snapshot and the plan of its diagrams.
 
 ## Start the viewer
 
@@ -143,6 +184,7 @@ snapshot collection in `.cdec/snapshots/`. Each proposal is a plan below the sna
 it starts from (`base`). A plan that the code reached has a solid line to that snapshot
 (`merged`). A plan with `parent` is a revision of that plan: the person saved a changed
 model in the web app. The decision `revised` means that a newer revision replaced the plan.
+A second `cdec propose` also makes a revision when a saved walkthrough shows the plan.
 Work from the newest revision.
 
 ```bash
@@ -186,7 +228,9 @@ cdec plan lock <plan> --title "<goal>" -m "<why>"   # ONLY after approval
 | `cdec timeline rollback`, `cdec timeline restart` | `cdec_timeline_rollback`, `cdec_timeline_restart` |
 | `cdec agent-hook on`, `off` | `cdec_agent_hook` |
 
-`cdec_propose` returns the plan name in `plan`.
+`cdec_propose` returns the plan name in `plan`. `cdec_show` is `cdec show`, with `title` and
+`steps` as arguments, and `cdec_comments` is `cdec comments`. `cdec_walkthroughs`,
+`cdec_walkthrough_save` and `cdec_walkthrough_open` are the `cdec walkthrough` commands.
 
 ## After the lock
 
@@ -208,6 +252,10 @@ cdec plan lock <plan> --title "<goal>" -m "<why>"   # ONLY after approval
 | `cdec propose` does not return. | No viewer was in operation, so the command started one. Use `--no-browser`, or start `cdec ui --no-browser` in the background first. |
 | "Name one with --codebase." | The project has several codebases. Add `--codebase <name>` to the command. |
 | The tab does not refresh. | You changed `--source` or `--lang` between pushes. Use the same values. |
+| `cdec show` gives "step N: …". | The step names a model, a diagram, a function or a class that does not exist. The text gives the names that exist. |
+| `cdec walkthrough save` says "that commit has another version of …". | The document is saved, but the code that it shows is not in the commit. Commit the code and save again. |
+| `cdec walkthrough save` says "is not a model that stays". | The plan changed after the last `cdec show`. Run `cdec show` again, let the reader see it, and then save. |
+| "the saved walkthroughs … show it" | You tried to delete a snapshot, a plan or the decision log that a document shows. Keep it. Do not delete the walkthrough without the approval of a person. |
 | A new class has no edge to its base. | `bases` must name a class of the model, as the source writes the name. An unknown name shows as an external node. |
 | The viewer does not start on port 8000. | The default port is 8765. Do not use 8000. Some Windows machines reserve it. |
 | A tag in the model shows as changed. | The tag arguments are not in the exact source form. See `./model-format.md`. |

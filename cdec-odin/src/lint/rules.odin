@@ -169,19 +169,8 @@ build_context :: proc(project: ^core.Project, has_diff: bool, baseline: ^core.Pr
 			t, _ := core.resolve_association(d, project)
 			add(&out, t)
 		}
-		for b in c.bases {
-			if b in ctx.class_by_qn {
-				add(&out, b)
-				continue
-			}
-			short := core.last_segment(b)
-			for qn in ctx.class_keys {
-				if core.last_segment(qn) == short {
-					add(&out, qn)
-					break
-				}
-			}
-		}
+		// `IState<Npc, Context>` is `IState`, as on the class diagram.
+		for b in c.bases do add(&out, core.resolve_base(b, project))
 		slice.sort(out[:])
 		if c.qualified_name not_in ctx.outgoing do append(&src_order, c.qualified_name)
 		ctx.outgoing[c.qualified_name] = out
@@ -250,16 +239,8 @@ ancestors :: proc(cls: ^core.Class, ctx: ^Context) -> [dynamic]Ancestor {
 		base := pop(&stack)
 		if base in seen do continue
 		seen[base] = true
-		parent := ctx.class_by_qn[base] if base in ctx.class_by_qn else nil
-		if parent == nil {
-			simple := short_name(base)
-			for qn in ctx.class_keys {
-				if core.last_segment(qn) == simple {
-					parent = ctx.class_by_qn[qn]
-					break
-				}
-			}
-		}
+		qn := core.resolve_base(base, ctx.project)
+		parent := ctx.class_by_qn[qn] if qn in ctx.class_by_qn else nil
 		append(&out, Ancestor{base, parent})
 		if parent != nil do for b in parent.bases do append(&stack, b)
 	}
@@ -268,9 +249,7 @@ ancestors :: proc(cls: ^core.Class, ctx: ^Context) -> [dynamic]Ancestor {
 
 // `app.repos.Repository<Order>` -> `Repository`.
 short_name :: proc(t: string) -> string {
-	s := t
-	if lt := strings.index_byte(s, '<'); lt >= 0 do s = s[:lt]
-	return core.last_segment(s)
+	return core.last_segment(core.base_name(t))
 }
 
 // For `scope: diff` on a snapshot rule: only added or changed classes count.
@@ -439,7 +418,10 @@ check_rule :: proc(r: Rule, ctx: ^Context) -> (out: [dynamic]Violation, skipped:
 		for c in core.iter_classes(ctx.project) {
 			if c.status == .Removed || is_ignored(r, c.qualified_name) || diff_skips(r, ctx, c) do continue
 			matched := false
-			for b in c.bases do if core.match_any_glob(b, base_globs[:]) || core.match_any_glob(core.last_segment(b), base_globs[:]) do matched = true
+			for b in c.bases {
+				plain := core.base_name(b) // `IFactory<Order>` is `IFactory`
+				if core.match_any_glob(b, base_globs[:]) || core.match_any_glob(plain, base_globs[:]) || core.match_any_glob(core.last_segment(plain), base_globs[:]) do matched = true
+			}
 			if !matched do continue
 			if _, ok := regex.match(re, c.name); ok do continue
 			qn := c.qualified_name

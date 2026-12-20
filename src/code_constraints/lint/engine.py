@@ -12,7 +12,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from code_constraints.core.associations import resolve_association
+from code_constraints.core.associations import resolve_association, resolve_base
 from code_constraints.core.model import DiffStatus, Package, Project
 from code_constraints.core.sources import Source
 from code_constraints.lint.baseline import Baseline
@@ -151,15 +151,10 @@ def _build_context(
             if target_qn:
                 outgoing.add(target_qn)
         for base in cls.bases:
-            if base in ctx.class_by_qn:
-                outgoing.add(base)
-                continue
-            # Fall back to short-name match (mirrors graph_model logic).
-            short = base.split(".")[-1]
-            for qn in ctx.class_by_qn:
-                if qn.split(".")[-1] == short:
-                    outgoing.add(qn)
-                    break
+            # `IState<Npc, Context>` is `IState`, as on the class diagram.
+            target_qn = resolve_base(base, project)
+            if target_qn:
+                outgoing.add(target_qn)
         ctx.outgoing_refs[cls.qualified_name] = outgoing
         for tgt in outgoing:
             ctx.incoming_refs.setdefault(tgt, set()).add(cls.qualified_name)

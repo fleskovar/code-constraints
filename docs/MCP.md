@@ -193,6 +193,11 @@ side to change).
 | `cdec_parse` | Parse a source tree into a model file (`.xmi` or `.json`). |
 | `cdec_convert` | Convert a model between XMI 2.1 and editor JSON. |
 | `cdec_propose` | Put a proposed architecture up for review, diffed against the code. Saves it in `.cdec/proposals/`. Starts the viewer if needed. |
+| `cdec_show` | Open the browser on a walkthrough: steps that tell one story, with extracts of the code between the paragraphs and a diagram next to them. An open tab goes there in place. See [Show and discuss](#typical-flows). |
+| `cdec_comments` | Read the comments of the user, with the step of each one. `wait_seconds` waits until the user selects **Send to the agent**. |
+| `cdec_walkthroughs` | The saved walkthroughs: the reasons of earlier decisions. `text` finds a class, a file or a word. `id` gives the full text of one. |
+| `cdec_walkthrough_save` | Save the walkthrough that the user accepted to `.cdec/walkthroughs/`, with the code that the user saw and the names of the full models. `differs` names the files that the git commit has in another version. |
+| `cdec_walkthrough_open` | Open a saved walkthrough as it was when it was saved, at a `step`. |
 | `cdec_reference_set` | Promote an authored model to be the target architecture — what the code *should become*. The project history records it as a goal: pass `title` and `note`. |
 | `cdec_design` | Start a design file from a model: `code`, `reference`, `history:<id>`, `snapshot:<id>`, `proposal:<plan>` or a file. |
 | `cdec_info` | What a model is (snapshot or design), where it starts, and how far the code is from a design. |
@@ -292,6 +297,54 @@ the port. With `start_viewer=false` and no viewer, the tool returns no `url`. Th
 proposal waits in `.cdec/proposals/`, and the project shows it when the user opens
 `cdec ui`.
 
+**Show and discuss.** `cdec_show` opens the browser on what the user must look at. Each step
+has a story (`note`), with texts and extracts of the code, and a diagram next to it. The user goes
+on with **Next**, and can comment:
+
+```json
+{"tool": "cdec_propose", "arguments": {"model": "target.json", "start_viewer": false}}
+{"tool": "cdec_show", "arguments": {
+  "title": "Split billing from orders",
+  "steps": [
+    {"diagram": "class", "model": "proposal:target.json",
+     "focus": ["orders.Order", "orders.Billing"], "highlight": ["orders.Billing"],
+     "note": [
+       "`Order.total` computes the price. Today it also knows the tax:",
+       {"symbol": "orders.Order.total", "mark": ["* 1.21"]},
+       "The tax changes by region, and the order does not. `Billing` is new, and it holds the tax."]},
+    {"highlight": ["Order -> Billing"], "note": "`Billing` does not know `Order`."},
+    {"diagram": "sequence", "model": "proposal:target.json", "target": "Checkout"},
+    {"diagram": "spine", "target": "orders.Order.place", "note": "What `place` does today."}
+  ]}}
+{"tool": "cdec_comments", "arguments": {}}
+```
+
+- `diagram` is `class`, `package`, `activity` or `sequence` (a model), or `spine`, `components`
+  or `architecture` (the code: Python, C# and TypeScript).
+- `model` is `code`, `reference`, `proposal:<plan>`, `snapshot:<id>`, `history:<id>` or
+  `git:<ref>`. `against` is the older model for the diff colours.
+- A step with no `diagram` stays on the diagram of the step before. `highlight` takes the names
+  on the diagram, `Class.member`, or `A -> B` for a line. See
+  [`cdec show`](CLI_REFERENCE.md#cdec-show).
+- `note` is a text, or a list of texts and extracts of the source. `mark` is the text to mark, and
+  `text -> X` links it to another extract of the step, with the same number on the two. `text` is planned
+  code that does not exist yet. `diagram: "code"` shows the story with no diagram.
+- Write each name of the code exactly, in backticks. It has the same colour in the text, on the diagram
+  and in the code.
+- The tool warns about a text that a reader cannot follow: a class in common words, a removed member that
+  no text explains, a paragraph above 90 words. Correct the text and call again.
+- The tool checks each step. One fault refuses the call and gives the names that exist.
+- The same `title` refreshes the open tab and keeps the comments. The user stays on their step,
+  unless `step` names one. A new `title` starts a new review.
+- The tool opens a tab only when no tab shows the project. `open_browser=false` opens none.
+- When the user is happy with the explanation, ask to commit the code that it shows, and call
+  `cdec_walkthrough_save`. Then commit the files that it names. Before the next design, `cdec_walkthroughs(text="Order")` gives the
+  earlier reasons. A new walkthrough names them: `see` on a step, and `replaces` on `cdec_show`. See
+  [`cdec walkthrough`](CLI_REFERENCE.md#cdec-walkthrough).
+- The viewer opens the browser, on the machine that runs it. In a container or over SSH, give
+  the `url` to the user.
+- Set `wait_seconds` below the tool timeout of the harness. 50 is safe everywhere.
+
 **Follow a locked plan.** The user locks the plan (in the Timeline drawer of the Diagrams page, or by asking
 for `cdec_plan_lock`). Build until `cdec_check` passes, then record the step:
 
@@ -317,6 +370,9 @@ above.
 **Tools report "missing .cdec/rules.yaml"** — the project isn't scaffolded, or
 the server's project root isn't the repo. Check `cdec_status`'s `project_root`,
 and run `cdec init` in the target project.
+
+**`cdec_show` says that the viewer is from an older version** — a `cdec ui` from before an
+upgrade still runs on the port. Stop it and call the tool again.
 
 **`cdec_propose` can't reach the viewer** — port 8765 is the default. Note port
 8000 is reserved by Windows `http.sys` on some machines; pass `port` explicitly

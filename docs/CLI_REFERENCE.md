@@ -870,7 +870,7 @@ The viewer has these pages for an open folder:
 |---|---|
 | **Project** | The home of the project: every diagram and model file, the proposals to review, the folder of each step, a progress bar of the journey (greenfield or brownfield), and one button for each task. For a folder with no `.cdec/` folder, it creates the project config. A folder opens on this page. |
 | **Diagrams** | The class, package, activity and sequence diagrams. **Open…** lists every model and file. **New** chooses the model. **Original** adds an earlier model, and **Original / Changes / New** switches between the two models and their differences. In **Edit** mode, **Set as goal…** writes the edited diagram to `.cdec/reference.xmi` and records a goal. |
-| **Behaviour** | What the code does, in three tabs, drawn as `cdec esd`, `cdec components` and `cdec architecture` draw it. **Spine**: every function of the behaviour model (filter by name, by "writes", by "calls something unresolved"); the execution spine of the one you pick, with pan and zoom. Click a step for its effects and their provenance, and for **Open its spine** on a call to a known function; click a lane for its type; click a hazard to mark the steps it spans. **Show … on the class diagram** opens the class on the **Diagrams** page. With trace files in `.cdec/traces/`, **Traces** lays them over the spine (`--traces`) and lists the disagreements. **Components**: the component view of a scope (`all`, `subsystem:`, `context:`, `lane:`, `neighbourhood:`); click a component for its edges, an edge for the functions and lines behind it. **Architecture**: containers, topics, data stores and external systems against `.cdec/architecture.yaml` and the baseline, with the findings; click a finding to mark its relation, a relation for its evidence. **Watched spines** (functions tagged `@spine`) come first in the Spine list, with the state of their lock. **From the class diagram**: right-click a method for *Execution spine* or *Components around it*; right-click a class for *Component diagram* (the class and its neighbours, scope `component:`), *Solution architecture* (the container that holds its file selected) or *Spines of its methods*. **Keep and compare**: above every diagram, *Save to view* adds it to a shared view of `.cdec/views/` (a new one or one that exists) with a copy of it as it is now, the commit and the time. *Compare with* picks an older version: the copy a view recorded, a snapshot, a recent commit or any git revision. The changes are marked on the drawing (green added, amber changed, red removed) and listed; *Show the older version* draws the old one with what went away. *View* lists the diagrams a view keeps; one click opens each against its copy, and *Record all again* makes the code of now the new baseline. Spine and Components need a language of the behaviour model; Architecture works for any repository. The page writes only to `.cdec/views/`, and only when you save. |
+| **Behaviour** | What the code does, in three tabs, drawn as `cdec esd`, `cdec components` and `cdec architecture` draw it. **Spine**: every function of the behaviour model (filter by name, by "writes", by "calls something unresolved"); the execution spine of the one you pick, with pan and zoom. Click a step for its effects and their provenance, and for **Open its spine** on a call to a known function; click a lane for its type; click a hazard to mark the steps it spans. **Show … on the class diagram** opens the class on the **Diagrams** page. With trace files in `.cdec/traces/`, **Traces** lays them over the spine (`--traces`) and lists the disagreements. **Components**: the component view of a scope (`all`, `subsystem:`, `context:`, `lane:`, `neighbourhood:`); click a component for its edges, an edge for the functions and lines behind it. **Architecture**: containers, topics, data stores and external systems against `.cdec/architecture.yaml` and the baseline, with the findings; click a finding to mark its relation, a relation for its evidence. **Watched spines** (functions tagged `@spine`) come first in the Spine list, with the state of their lock. **From the class diagram**: right-click a method for *Execution spine* or *Components around it*; right-click a class for *Component diagram* (the class and its neighbours, scope `component:`), *Solution architecture* (the container that holds its file selected) or *Spines of its methods*. **Keep and compare**: above every diagram, *Save to view* adds it to a shared view of `.cdec/views/` (a new one or one that exists). The view keeps no copy: it names a snapshot of the code of now, and the snapshot keeps the diagram, the commit and the time. A snapshot that a view names cannot be deleted. *Compare with* picks an older version: the snapshot of a view, another snapshot, a recent commit or any git revision. The changes are marked on the drawing (green added, amber changed, red removed) and listed; *Show the older version* draws the old one with what went away. *View* lists the diagrams a view keeps; one click opens each against its snapshot, and *Record all again* takes a snapshot of the code of now as the new baseline. Spine and Components need a language of the behaviour model; Architecture works for any repository. The page writes only to `.cdec/views/` and `.cdec/snapshots/`, and only when you save. |
 | **Rules** | What the project demands, in three tabs. **Rules**: each entry of `rules.yaml`, with its severity, **Change…** and **Remove**. **Constraints in the code**: each constraint tag, with the class or the method that has it. **Locks**: each locked element with the state of its digest. |
 | **Checks** | `cdec check`, in two tabs. **Run cdec check**: the options of the CLI (**Fail on**, the rule files, the baseline, the bypass of the locks), the command line, the verdict and the exit code, the issues to filter and group, and the change since the run before. Each issue has **Diagram**, **Editor** (the file at the line) and **Accept…**. **Text output** is the text of the CLI; **Download JSON** is `--format json`. **Accepted issues**: the `exceptions:` list, with **Withdraw** and the removal of stale entries. |
 | **Diagrams**, the **Timeline** drawer | A drawer at the bottom of the Diagrams page. A step shows on the diagram of the page. The snapshots of `.cdec/snapshots/` are on one line, oldest first from the epoch; the newest is the code of today. Two lanes above the line mark the changes of the rules and of the locks. Each plan (a proposal) is a branch below the line, from the snapshot that it starts from to the snapshot where the code reached it. A right click on a snapshot sets the epoch, renames or deletes it. A right click on a plan locks it: the plan becomes the goal, the rule `locked-plan` makes `cdec check` fail until the code matches it, and a Stop hook in `.claude/settings.local.json` makes Claude Code run `cdec check` before it ends a turn. **Decision log** lists `.cdec/history/`. |
@@ -925,6 +925,9 @@ Each task of the CLI has a place in the viewer:
 | Rename or delete a snapshot, set the epoch | **Diagrams**, Timeline drawer, right-click a snapshot | `cdec snapshot rename`, `cdec snapshot delete`, `cdec snapshot epoch` |
 | Add or edit a plan | **Diagrams**, Timeline drawer, right-click a snapshot or a plan; **Diagrams**, **Edit**, **Save as plan** | `cdec propose MODEL`, `cdec plan set`, `cdec design --from snapshot:ID` |
 | Accept or dismiss a waiting plan | **Project**, the proposal | `cdec plan accept`, `cdec plan dismiss` |
+| Discuss diagrams with an agent | **Review** (it shows after the first `cdec show`) | `cdec show`, `cdec comments` |
+| Keep an explanation as a document | **Review**, **Save** | `cdec walkthrough save` |
+| Find and open an earlier explanation | **Project**, **Walkthroughs** (it shows after the first save) | `cdec walkthrough list`, `cdec walkthrough open` |
 | Delete a plan | **Diagrams**, Timeline drawer, right-click the plan | `cdec plan delete` |
 | Go back to a snapshot, or restart the timeline | **Diagrams**, Timeline drawer, **Go back to this snapshot…** or **Restart…** | `cdec timeline rollback`, `cdec timeline restart` |
 | Lock a plan for the coding agent | **Diagrams**, Timeline drawer, right-click the plan, **Lock the plan…** | `cdec plan lock`, `cdec plan unlock` |
@@ -999,6 +1002,178 @@ is reused. If none runs, a server is started (blocking) with the proposal pre-lo
 you pass `--no-browser`.
 
 Once the design is agreed, freeze it with `cdec reference set MODEL`.
+
+#### `cdec show`
+
+Open the browser on a walkthrough. Each step has a story on the left and a diagram on the right. The
+story has texts and extracts of the source, in the order of `note`. The page shows one step at a time,
+with no other tools. The user selects **Next**, and can write a comment. The last page asks for the
+answer to the whole walkthrough, and sends it to the agent.
+
+```
+cdec show FILE [--step N] [--no-browser] [--config .cdec] [--host 127.0.0.1] [--port 8765]
+```
+
+`FILE` is YAML or JSON. `-` reads stdin.
+
+```yaml
+title: Split billing
+steps:
+  - diagram: class
+    model: proposal:target.json
+    focus: [billing.Invoice.settle, billing.TaxPolicy]
+    highlight: [billing.TaxPolicy, billing.Invoice.settle]
+    note:                                # texts and extracts, in the order of the page
+      - "`Invoice.settle` computes the amount to pay. Today it also knows the tax rate:"
+      - symbol: billing.Invoice.settle
+        mark: ["amount * 1.21"]
+      - "The rate in `amount * 1.21` changes by region. `TaxPolicy` is new, and it holds the rate:"
+      - symbol: billing.TaxPolicy.rate
+        file: src/billing.py
+        text: |                          # planned code: it is not in the source yet
+          def rate(self, region: str) -> float:
+              return self.rates[region]
+  - highlight: [Invoice -> TaxPolicy]    # no `diagram`: stay on the one before
+    note: "`TaxPolicy` does not know `Invoice`."
+  - diagram: spine
+    target: billing.Invoice.settle
+```
+
+| Key of a step | Default | Meaning |
+|--------|---------|---------|
+| `diagram` | — | `class`, `package`, `activity`, `sequence`: a model. `spine`, `components`, `architecture`: what the code does. `code`: no diagram, the story fills the page. Not given: the diagram of the step before, and the step has `title`, `note`, `highlight` and `see` only. |
+| `title` | — | A short name. |
+| `note` | — | A text, or a list of texts and extracts of the source. An empty line starts a new paragraph. Backticks mark a name of the code. No other Markdown renders. See below for an extract. |
+| `highlight` | — | The elements to mark, by the names on the diagram. See below. |
+| `model` | `code` | `code`, `reference`, `proposal:NAME`, `snapshot:ID`, `history:ID` or `git:REF`. |
+| `against` | the baseline of a proposal, else none | The older model, for the diff colours. |
+| `target` | — | `sequence`, `activity`: its name. `spine`: the function. `components`: the scope, as in `cdec components --scope`. `architecture`: a source file. |
+| `focus` | the highlighted and the changed classes, and the ones next to them, when the model has more than 20 | `class` only: show these classes and hide the others. `pkg.Class.member` shows only that member of the class. When a later step adds names, the classes that are there keep their place. |
+| `see` | — | Earlier decisions that the step builds on: a list of saved walkthroughs (`ID`, or `ID#3` for a step) and entries of the decision log (`history:ID`). The user selects one to open it. |
+
+`replaces: ID`, next to `title`, says that this walkthrough replaces a saved one.
+
+Names for `highlight`. `A -> B` is a line on each diagram that has lines.
+
+| Diagram | Name |
+|--------|---------|
+| `class` | `pkg.Class`, or `pkg.Class.member` for an attribute or a method. The short class name works too. `A -> B` goes in the direction of the dependency: `Child -> Base`. |
+| `package` | The package. |
+| `sequence` | A lifeline, a message, or the label of a frame. `A -> B` marks each message from A to B. |
+| `activity` | The text of a node. |
+| `spine` | A step id (`s3`, from `cdec esd`), the text of a step, or a lane. |
+| `components`, `architecture` | The id or the label of a component or a container. |
+
+**Colours.** A name in backticks gets one colour in the text, on the diagram and in the code, when
+`highlight`, a `mark` or the `symbol` of an extract has the same name. There are 5 colours for a step.
+
+An extract in `note` has these keys. The older form, with a `code` list next to a text `note`, is the same as a
+`note` that has the text first and then the extracts.
+
+| Key | Meaning |
+|--------|---------|
+| `symbol` | A function, a method or a class, in each supported language. `Class.method` is enough when it is the only one. With `file`, the symbol of that file, also in another codebase. Tags and comments directly above it belong to it. |
+| `file` | A text file of the project, relative to the project folder. With no `lines` it shows the text around the marks. |
+| `lines` | The lines of `file`: `12` or `12-40`. |
+| `mark` | A list of texts to mark, copied from the code. The white space does not count. `a ... b` marks all from `a` to `b`. `text -> X` also links the text to the extract `X` of the same step (its symbol or its file): the two get the same number. |
+| `at` | `code` (the default), or `git:REF` for the text at a revision. The same symbol two times gives before and after. Two extracts in a row are side by side when the page has room. |
+| `text` | Code that does not exist yet. `file` is then the file that will hold it, and `symbol` its name. The page shows it as **planned**. A `mark` works in it too. |
+
+The server keeps the text in the review, so the page shows what the agent explained, also after an
+edit. Run `cdec show` again to refresh it. A long extract hides the lines that are far from a mark.
+The limit is 300 lines. The tool finds the marked text, but it does not prove that a link between two extracts is a call.
+
+The command also warns about a walkthrough that a reader cannot follow:
+
+- A paragraph above 90 words, a file above 20 steps, a step above 5 extracts or 5 colours, and an extract
+  above 30 lines with no mark.
+- A class diagram above 20 classes, and a large behaviour diagram with no `highlight`.
+- A text that names a class in common words ("the chase handler") and not as `ChaseHandler`. An exact
+  class name with no backticks gets them from the tool.
+- An element or a text that a step marks and does not name.
+- A class or a member that a diagram shows as removed or new, and that no text names.
+
+The command checks each step. If one shows nothing, the command shows none of them, gives the
+names that exist, and exits 1. It starts a viewer in the background when none runs, and it
+always returns. It opens a tab only when no tab shows the project.
+
+A second `cdec show` with the same title refreshes the open tab and keeps the comments. The
+user stays on their step, unless `--step` names one. A comment follows its step by the title of the step. There is one review for each codebase, in
+`.cdec_cache/`: it is a part of a chat, and it is not committed. To keep it, use
+[`cdec walkthrough save`](#cdec-walkthrough).
+
+#### `cdec comments`
+
+Print the comments that the user wrote. `NEW` marks a comment that was not read before.
+
+```
+cdec comments [--wait SECONDS] [--json] [--config .cdec] [--host 127.0.0.1] [--port 8765]
+```
+
+`--wait` returns when the user selects **Send to the agent** in the browser, or after that time.
+
+#### `cdec walkthrough`
+
+Keep the walkthroughs as documents of the project, and open them again later.
+
+```
+cdec walkthrough save [--config .cdec] [--host 127.0.0.1] [--port 8765]
+cdec walkthrough list [TEXT...] [--json] [--config .cdec]
+cdec walkthrough open NAME [--step N] [--no-browser] [--config .cdec] [--host 127.0.0.1] [--port 8765]
+```
+
+`save` writes the walkthrough that the viewer shows to `.cdec/walkthroughs/<time>-<title>.yaml`. It
+is the button **Save as a document** on the last page of a review. The file has the text of each step, the code that the user
+saw, the comments, the author and the commit.
+
+It has no diagram. Each step names a full model, and what to show of it:
+
+```yaml
+models:
+  proposal:target.json: 9c1b3f2a7d40e815
+  snapshot:20261220-101500-3f2a9c1b: 3f2a9c1b52d08e64
+steps:
+- diagram: class
+  model: proposal:target.json
+  against: snapshot:20261220-101500-3f2a9c1b
+  focus: [orders.PricingPolicy, orders.Cart]   # a filter: the model has all the classes
+```
+
+Thus there is one model for each point in time. The walkthrough, the Timeline and the Diagrams page
+use the same one.
+
+| The step showed | The saved step names |
+| --- | --- |
+| `code` | The snapshot of that code. If the Timeline has none, `save` adds one. |
+| `git:<ref>` | The snapshot of that commit. A new one gets the date of the commit. |
+| `proposal:<plan>` | The plan. The fingerprint in `models` finds it after it moves. |
+| `reference` | The same model in the decision log, or the snapshot or plan with that model. |
+| `spine`, `components`, `architecture` | The snapshot of the code. It records these diagrams next to its model, because a model has no function bodies. |
+
+`save` prints the files to commit: the walkthrough, and the models that git does not have.
+
+- `save` uses the code that the user saw. An edit after `cdec show` does not change the document.
+- A new snapshot is a step of the Timeline. As with `cdec snapshot take`, it ends a locked plan that
+  the code reached.
+- `cdec` refuses to delete a snapshot, a plan or an entry of the log that a walkthrough shows. It names
+  the walkthroughs. When a new version of a plan takes its file, the old version moves to
+  `.cdec/proposals/reviewed/` with the decision `revised`.
+- Do not edit by hand a plan file that a walkthrough shows. Its steps then keep their text only.
+- Commit the code first, then save. If the commit has another version of an extract, `save`
+  continues and names the file. The document then records it in `differs`. To correct this, commit
+  the code and save again.
+- A second save of the same discussion replaces the file.
+- `save` exits 1 in these cases: no walkthrough is in the viewer, the project has no git commit, or
+  a plan changed after the user saw it. For a changed plan, run `cdec show` again first.
+
+`list` gives the saved walkthroughs, newest first. With `TEXT` it gives the ones that contain each
+word: a class, a file, the id of a snapshot, a part of the text, of the code or of a comment.
+
+`open` opens a browser tab on one. `NAME` is the id, or its part after the time. The app makes the
+diagrams from the models of `.cdec/`, with no git history and no parse of the code. **Open the full
+model** shows the same classes on the Diagrams page. **Compare with the code of today** shows what
+changed since then. If somebody removed a model by hand, the step keeps its text and its code, and
+says what is missing.
 
 ### 2.7 The project history (`cdec history`)
 
@@ -1104,8 +1279,8 @@ watched spine, with an older version of it. `V` is one of:
 
 - `rev:<git ref>`: the code at a commit, branch or tag (`rev:main`, `rev:HEAD~3`), parsed
   from a temporary checkout;
-- `snapshot:<id>`: the copy a snapshot recorded (every snapshot records the watched spines);
-- `view:<name>`: the copy a shared view of `.cdec/views/` recorded (see the Behaviour page);
+- `snapshot:<id>`: the diagrams that a snapshot recorded (every snapshot records the watched spines);
+- `view:<name>`: the snapshot that a shared view of `.cdec/views/` names (see the Behaviour page);
 - a `.json` file written by `--format json`.
 
 The text output lists the steps added (`+`), removed (`-`) and changed (`~`, with their

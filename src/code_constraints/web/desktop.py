@@ -189,3 +189,14 @@ def open_in_editor(path: Path, line: int | None = None) -> None:
         _spawn(["open", "-t", str(path)])
     else:
         _spawn(["xdg-open", str(path)])
+
+
+def open_url(url: str) -> bool:
+    """Open a page of the viewer in the browser. False when there is none. The
+    server makes the URL: a client never names one."""
+    import webbrowser
+
+    try:
+        return webbrowser.open(url)
+    except (webbrowser.Error, OSError):
+        return False

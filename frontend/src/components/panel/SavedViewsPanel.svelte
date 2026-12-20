@@ -190,7 +190,7 @@
             {#if v.diagrams && behaviourNav.enabled}
               <button
                 class="action-btn"
-                title="Open the behaviour diagrams of this view, each compared with the copy it recorded"
+                title="Open the behaviour diagrams of this view, each compared with the snapshot it names"
                 onclick={() => openBehaviour({ tab: "spine", view: v.filename })}
               >{v.diagrams} diagram{v.diagrams === 1 ? "" : "s"}</button>
             {/if}

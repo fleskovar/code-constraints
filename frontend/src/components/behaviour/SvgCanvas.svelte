@@ -7,18 +7,23 @@
   // marked. `diff` marks what changed against an older version: selectors by
   // status (added, changed, removed). Drag to pan, wheel to zoom.
   import { tick } from "svelte";
+  import { openStep } from "../../lib/state/review.svelte";
+  import { boxOf, readingView } from "../../lib/walkthrough";
 
   let {
     svg,
     highlight = [],
     selected = [],
     diff = {},
+    reading = false,
     onpick,
   }: {
     svg: string;
     highlight?: string[];
     selected?: string[];
     diff?: Partial<Record<"added" | "changed" | "removed", string[]>>;
+    /** A step of a review: the view starts on its marks, with no controls. */
+    reading?: boolean;
     onpick?: (data: Record<string, string>) => void;
   } = $props();
 
@@ -66,6 +71,16 @@
     }
   });
 
+  // In a review: on each step, and when the canvas gets another size.
+  let moved = $state(false);
+  $effect(() => {
+    if (!reading || !host) return;
+    void openStep();
+    const size = new ResizeObserver(() => requestAnimationFrame(fit));
+    size.observe(host);
+    return () => size.disconnect();
+  });
+
   export function fit() {
     const el = inner?.querySelector("svg");
     if (!host || !el) return;
@@ -73,6 +88,13 @@
     const h = Number(el.getAttribute("height")) || el.clientHeight;
     const box = host.getBoundingClientRect();
     if (!w || !h || !box.width) return;
+    moved = false;
+    if (reading) {
+      const marks = openStep()?.marks ?? [];
+      const on = marks.length ? boxOf(el.querySelectorAll(marks.join(",")), box, { x: tx, y: ty, zoom: scale }) : null;
+      ({ x: tx, y: ty, zoom: scale } = readingView({ x: 0, y: 0, width: w, height: h }, on, box));
+      return;
+    }
     scale = Math.min(1.5, Math.max(0.2, Math.min((box.width - 24) / w, (box.height - 24) / h)));
     tx = Math.max(12, (box.width - w * scale) / 2);
     ty = 12;
@@ -87,6 +109,7 @@
     tx = px - ((px - tx) * next) / scale;
     ty = py - ((py - ty) * next) / scale;
     scale = next;
+    moved = true;
   }
 
   function onwheel(e: WheelEvent) {
@@ -106,7 +129,7 @@
     const dy = e.clientY - drag.y;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
     if (!drag.moved) host?.setPointerCapture(e.pointerId);
-    drag.moved = true;
+    drag.moved = moved = true;
     tx = drag.tx + dx;
     ty = drag.ty + dy;
   }
@@ -134,11 +157,15 @@
     <!-- Server-rendered SVG: every label is escaped by the renderer. -->
     {@html svg}
   </div>
-  <div class="zoom">
-    <button onclick={() => zoom(1.25)} title="Zoom in">+</button>
-    <button onclick={() => zoom(0.8)} title="Zoom out">−</button>
-    <button onclick={fit} title="Fit to the canvas">Fit</button>
-  </div>
+  {#if !reading}
+    <div class="zoom">
+      <button onclick={() => zoom(1.25)} title="Zoom in">+</button>
+      <button onclick={() => zoom(0.8)} title="Zoom out">−</button>
+      <button onclick={fit} title="Fit to the canvas">Fit</button>
+    </div>
+  {:else if moved}
+    <div class="zoom"><button onclick={fit}>Reset the view</button></div>
+  {/if}
 </div>
 
 <style>

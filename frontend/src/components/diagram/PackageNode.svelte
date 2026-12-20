@@ -23,6 +23,9 @@
     <div class="badge">{data.classCount} class{data.classCount === 1 ? "" : "es"}</div>
   </div>
   <Handle type="source" position={Position.Bottom} />
+  <!-- For a line that goes up (`upward`). After the two above: those are the default ones. -->
+  <Handle type="source" id="up" position={Position.Top} isConnectable={false} style="opacity: 0; pointer-events: none;" />
+  <Handle type="target" id="up-t" position={Position.Bottom} isConnectable={false} style="opacity: 0; pointer-events: none;" />
 </div>
 
 <style>

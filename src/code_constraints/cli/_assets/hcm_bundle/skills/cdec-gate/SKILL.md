@@ -284,7 +284,7 @@ These commands change what the gate accepts. Do not run them on your own initiat
 | `cdec check --automatic-exceptions effects` / `spines` | New effect signatures or spine shapes. They only add. |
 | `cdec check --automatic-exceptions effects` / `spines` `--target <glob> --force` | A changed behaviour of the named functions. Only a lead approves this. |
 | `cdec architecture --derive`, `cdec architecture --pin` | A new declared architecture, or a new baseline of it. |
-| **Record all again** on a shared view of `cdec ui` | A new copy that the team compares with. |
+| **Record all again** on a shared view of `cdec ui` | A new snapshot that the team compares with. |
 | `cdec reference set` | A new target architecture. |
 | `cdec plan lock`, `cdec plan accept` | A plan as the new target. The lock also adds the rule `locked-plan` and the Stop hook. |
 | `cdec plan unlock`, `cdec plan delete` | The end of the lock on a plan. |
@@ -298,6 +298,9 @@ the same effects and need the same approval.
 
 `cdec snapshot take` (MCP: `cdec_snapshot_take`) needs no approval. It only adds a
 snapshot, and it writes nothing when the code did not change.
+
+`cdec` refuses to delete a snapshot, a plan or the decision log that a saved walkthrough shows.
+Do not delete a file of `.cdec/walkthroughs/` to get past this. Ask a person.
 
 ## Things that you must not do
 

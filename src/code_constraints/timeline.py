@@ -18,13 +18,16 @@ argument of the exception, for each of the three.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from code_constraints import agent_hook, proposals, snapshots
+from code_constraints import agent_hook, journal, proposals, snapshots, walkthroughs
 from code_constraints.core import codebases
 from code_constraints.core.codebases import project_root
 from code_constraints.core.model import Project
@@ -170,6 +173,50 @@ def model_file(cfg_dir: Path, ref: str) -> Path | None:
     return None
 
 
+def find_model(cfg_dir: Path, ref: str, fingerprint: str) -> tuple[str, Path] | None:
+    """The model that a document names, and the name that it has now. The
+    fingerprint is the identity: a plan that moved to `reviewed/`, or a goal that
+    another one replaced, is found again. None: no file has that model now."""
+    if not fingerprint:
+        return None
+
+    def first() -> Iterator[tuple[str, Path]]:
+        kind, _, name = ref.partition(":")
+        if kind == "proposal":
+            for n in (name, f"{proposals.REVIEWED_DIRNAME}/{name}"):
+                yield f"proposal:{n}", proposals.proposals_dir(cfg_dir) / n
+        elif kind == "history":
+            yield ref, journal.model_path(cfg_dir, name)
+        elif kind == "file":
+            yield ref, cfg_dir / name
+        for snap in snapshots.listing(cfg_dir):
+            if snap.fingerprint == fingerprint:
+                yield f"snapshot:{snap.id}", snapshots.model_path(cfg_dir, snap.id)
+        for entry in reversed(journal.entries(cfg_dir)):
+            yield f"history:{entry.id}", journal.model_path(cfg_dir, entry.id)
+        for item in [*proposals.listing(cfg_dir), *proposals.listing(cfg_dir, reviewed=True)]:
+            yield f"proposal:{item.name}", item.path
+        # Last: the next goal replaces this file.
+        yield "reference", reference_path(cfg_dir)
+
+    root = cfg_dir.resolve()
+    for name, path in first():
+        # The name can come from a file of the repository.
+        if path.is_file() and (name == "reference" or path.resolve().is_relative_to(root)):
+            with contextlib.suppress(ValueError):  # a file that nobody can read
+                if snapshots.fingerprint(_load(path)) == fingerprint:
+                    return name, path
+    return None
+
+
+def _not_shown(cfg_dir: Path, what: str, users: list[str]) -> None:
+    if users:
+        raise Refused(
+            f"{what}: the saved walkthroughs {', '.join(users)} show it. To remove it, delete these files "
+            f"from {walkthroughs.folder(cfg_dir)} first."
+        )
+
+
 def rules_editable(cfg_dir: Path) -> bool:
     """True when the rules are in `rules.yaml`. The tool never writes into
     `.cdec/rules/`."""
@@ -196,7 +243,6 @@ def write_reference(
 ) -> Path:
     """Make `model` the reference. A configured project records it in the
     history. `code` is the folder of the proposals: a goal starts from it."""
-    from code_constraints import journal
     from code_constraints.core.model_io import save_model
 
     if kind == "goal":
@@ -215,7 +261,6 @@ def write_reference(
 def record_rule_change(cfg_dir: Path, title: str) -> None:
     """A rule change of the tool, as an entry of the history. The rule is
     written already: a fault here must not make the edit fail."""
-    from code_constraints import journal
     from code_constraints.lint.config import load_project_config
     from code_constraints.lint.pipeline import parse_source
 
@@ -252,6 +297,16 @@ def take_snapshot(cfg_dir: Path, model: Project, name: str = "") -> tuple[snapsh
     if reached:  # The lock rule went with the plan: the snapshot records the rules after it.
         snap = snapshots.restamp(cfg_dir, snap)
     return snap, created, reached
+
+
+def keep_snapshot(
+    cfg_dir: Path, model: Project, shown: snapshots.Diagrams, *, at: datetime | None = None, current: bool = False
+) -> snapshots.Snapshot:
+    """The snapshot that a document about `model` names (`snapshots.keep`)."""
+    snap, created = snapshots.keep(cfg_dir, model, shown, at=at, current=current)
+    if created and current and converge(cfg_dir, model, snap.id):
+        snap = snapshots.restamp(cfg_dir, snap)
+    return snap
 
 
 def converge(cfg_dir: Path, model: Project, snapshot_id: str) -> str:
@@ -297,7 +352,18 @@ def delete_snapshot(cfg_dir: Path, snapshot_id: str) -> None:
 
 
 def forget_snapshots(cfg_dir: Path, gone: set[str]) -> None:
-    """Delete snapshots, and the plan ends that name them."""
+    """Delete snapshots, and the plan ends that name them. Refuses all of them
+    when a saved walkthrough shows one, or a shared view names one."""
+    from code_constraints.diagrams import view_users
+
+    for snapshot_id in sorted(gone):
+        _not_shown(cfg_dir, f"the snapshot {snapshot_id} stays", walkthroughs.users(cfg_dir, f"snapshot:{snapshot_id}"))
+        views = view_users(cfg_dir, snapshot_id)
+        if views:
+            raise Refused(
+                f"the snapshot {snapshot_id} stays: the shared views {', '.join(views)} show its diagrams. "
+                f"To remove it, record these views again or remove their diagrams first."
+            )
     for snapshot_id in gone:
         snapshots.delete(cfg_dir, snapshot_id)
     for plan in [*proposals.listing(cfg_dir), *proposals.listing(cfg_dir, reviewed=True)]:
@@ -326,13 +392,17 @@ def restart(cfg_dir: Path, model: Project, *, plans: bool = True, log: bool = Fa
     """Start the tracking again: delete every snapshot, and on request every
     plan and the decision log. `model`, the code of today, is then the first
     snapshot. The reference and the rules stay."""
-    from code_constraints import journal
-
+    every = [*proposals.listing(cfg_dir), *proposals.listing(cfg_dir, reviewed=True)] if plans else []
+    for item in every:
+        _not_shown(cfg_dir, f"the plan {item.name} stays", _plan_users(cfg_dir, item))
+    if log:
+        for entry in journal.entries(cfg_dir):
+            _not_shown(cfg_dir, f"the decision log stays, with {entry.id}", walkthroughs.users(cfg_dir, f"history:{entry.id}"))
     forget_snapshots(cfg_dir, {s.id for s in snapshots.listing(cfg_dir)})
     if plans:
         locked = False
-        for plan in [*proposals.listing(cfg_dir), *proposals.listing(cfg_dir, reviewed=True)]:
-            locked |= proposals.delete(cfg_dir, plan.name).locked
+        for item in every:
+            locked |= proposals.delete(cfg_dir, item.name).locked
         if locked and (cfg_dir / RULES_FILENAME).is_file() and rules_editable(cfg_dir):
             set_lock_rule(cfg_dir, False)
     if log:
@@ -394,11 +464,24 @@ def save_plan(
 
 
 def delete_plan(cfg_dir: Path, name: str) -> proposals.Proposal:
-    """Delete a plan. The lock of a locked plan goes with it; the goal stays."""
-    item = proposals.delete(cfg_dir, plan(cfg_dir, name).name)
+    """Delete a plan. The lock of a locked plan goes with it; the goal stays.
+    Refuses a plan that a saved walkthrough shows."""
+    _not_shown(cfg_dir, f"the plan {name} stays", _plan_users(cfg_dir, plan(cfg_dir, name)))
+    item = proposals.delete(cfg_dir, name)
     if item.locked and (cfg_dir / RULES_FILENAME).is_file() and rules_editable(cfg_dir):
         set_lock_rule(cfg_dir, False)
     return item
+
+
+def _plan_users(cfg_dir: Path, item: proposals.Proposal) -> list[str]:
+    """The saved walkthroughs that show this plan. By its model: the plan can have
+    another name now."""
+    if not walkthroughs.fingerprints(cfg_dir):
+        return []
+    try:
+        return walkthroughs.users(cfg_dir, "proposal:", snapshots.fingerprint(_load(item.path)))
+    except ValueError:
+        return []  # A file that nobody can read shows nothing.
 
 
 def review(

@@ -378,6 +378,18 @@ def test_web_view_keeps_a_diagram_and_compares_with_its_copy(repo: Path) -> None
     view = json.loads((repo / ".cdec" / "views" / "loop.json").read_text(encoding="utf-8"))
     assert view["schema"] == "code-constraints/view@2"
     assert any(v.endswith("Game") for v in view["visible"])
+    # One source of truth: the view names a snapshot and keeps no copy of the diagram.
+    (entry,) = view["diagrams"]
+    assert set(entry) == {"kind", "target", "snapshot"}
+    from code_constraints import snapshots, timeline
+    from code_constraints.diagrams import snapshot_diagrams
+
+    first = entry["snapshot"]
+    assert summary["diagrams"][0]["recorded"]["snapshot"] == first
+    assert qn in (snapshot_diagrams(repo / ".cdec", first) or {})["spine"]
+    with pytest.raises(timeline.Refused, match="loop.json"):
+        timeline.delete_snapshot(repo / ".cdec", first)
+    assert snapshots.find(repo / ".cdec", first) is not None
 
     # The class diagram saves the view again: its diagrams stay.
     put = client.put(base, json={"schema": "code-constraints/view@2", "name": "Loop", "visible": []})
@@ -404,14 +416,37 @@ def test_web_view_keeps_a_diagram_and_compares_with_its_copy(repo: Path) -> None
     assert [v["filename"] for v in versions["views"]] == ["loop.json"]
     assert versions["commits"] and versions["commits"][0]["summary"] == "first"
 
-    # Record again: the copy is the code of now, so no change is left.
+    # Record again: a new snapshot of the code of now, so no change is left.
     assert client.post(f"{base}/record").status_code == 200
     cmp = client.get(f"/api/projects/{pid}/behaviour/compare",
                      params={"kind": "spine", "target": qn, "against": "view:loop.json"}).json()
     assert cmp["diff"]["same"] is True
+    again = json.loads((repo / ".cdec" / "views" / "loop.json").read_text(encoding="utf-8"))
+    assert again["diagrams"][0]["snapshot"] != first
+    timeline.delete_snapshot(repo / ".cdec", first)  # no view names it now
 
     removed = client.delete(f"{base}/diagrams", params={"kind": "spine", "target": qn})
     assert removed.status_code == 200 and removed.json()["diagrams"] == []
+
+
+def test_a_view_of_0_1_3_keeps_its_copy_until_it_is_recorded_again(repo: Path) -> None:
+    client = _client()
+    pid = _register(client, repo)
+    qn = next(s["qn"] for s in client.get(f"/api/projects/{pid}/behaviour").json()["spines"])
+    old_doc = client.get(f"/api/projects/{pid}/behaviour/compare",
+                         params={"kind": "spine", "target": qn, "against": "rev:HEAD"}).json()["old"]["doc"]
+    legacy = {"schema": "code-constraints/view@2", "name": "Old", "visible": [], "diagrams": [
+        {"kind": "spine", "target": qn, "recorded": {"at": "2026-01-02T03:04:05+00:00", "commit": "abc", "doc": old_doc}}]}
+    path = repo / ".cdec" / "views" / "old.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+
+    cmp = client.get(f"/api/projects/{pid}/behaviour/compare",
+                     params={"kind": "spine", "target": qn, "against": "view:old.json"}).json()
+    assert cmp["diff"]["same"] is True and "2026-01-02" in cmp["label"]
+    assert client.post(f"/api/projects/{pid}/views/old.json/record").status_code == 200
+    (entry,) = json.loads(path.read_text(encoding="utf-8"))["diagrams"]
+    assert "recorded" not in entry and entry["snapshot"]
 
 
 def test_web_compare_errors(game: Path) -> None:

@@ -91,8 +91,8 @@ Each diagram command takes `--against <version>`:
 | Version | Is |
 | --- | --- |
 | `rev:<git ref>` | The code at a commit, a branch or a tag: `rev:main`, `rev:HEAD~5`, `rev:v1.2`. |
-| `snapshot:<id>` | The copy a snapshot recorded. Each snapshot records the watched spines. |
-| `view:<name>` | The copy a shared view of `.cdec/views/` recorded. |
+| `snapshot:<id>` | The diagrams that a snapshot recorded. Each snapshot records the watched spines. |
+| `view:<name>` | The snapshot that a shared view of `.cdec/views/` names. |
 | a `.json` file | A document that `--format json` wrote before. |
 
 ```bash
@@ -107,9 +107,11 @@ comparison: moved code is not a change.
 
 ## Keep diagrams in a shared view
 
-A shared view is a file of `.cdec/views/`. It holds classes of the class diagram and
-behaviour diagrams, each with a copy as it was when it was saved, the commit and the time.
-Commit it. Then each later reader can compare the same diagrams with that copy.
+A shared view is a file of `.cdec/views/`. It names classes of the class diagram and
+behaviour diagrams. It keeps no copy of a diagram: each diagram names the snapshot of the
+moment when it was saved. The snapshot has the diagram, the commit and the time. Commit
+the view and `.cdec/snapshots/`. Then each later reader can compare the same diagrams with
+that snapshot. A snapshot that a view names cannot be deleted.
 
 In `cdec ui`, on the **Behaviour** page:
 
@@ -117,11 +119,11 @@ In `cdec ui`, on the **Behaviour** page:
    *Components around it*. Right-click a class for *Component diagram*, *Solution
    architecture* or *Spines of its methods*.
 2. Use **Save to view** to add it to a new view or to one that exists.
-3. Use **Compare with** to see the changes since the copy of a view, a snapshot, a commit
+3. Use **Compare with** to see the changes since the snapshot of a view, another snapshot, a commit
    or any git revision. Added steps and edges are green, changed amber, removed red.
    **Show the older version** draws the old one.
-4. Use **View** to open the diagrams of a view, each compared with its copy. **Record all
-   again** makes the code of now the new copy. Ask before you do this: it moves the
+4. Use **View** to open the diagrams of a view, each compared with its snapshot. **Record
+   all again** takes a snapshot of the code of now, and the view names it. Ask before you do this: it moves the
    baseline that the team compares with.
 
 ## Watch the functions that matter

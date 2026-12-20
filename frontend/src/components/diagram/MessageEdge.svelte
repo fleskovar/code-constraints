@@ -3,6 +3,7 @@
   import type { MessageEdgeData } from "./sequenceTypes";
 
   let {
+    id,
     sourceX,
     sourceY,
     targetX,
@@ -35,17 +36,17 @@
 
   const path = $derived.by(() => {
     if (d.selfCall) {
-      const r = 24;
-      return `M ${sourceX} ${sourceY} h ${r} v ${r} h -${r}`;
+      return `M ${sourceX} ${sourceY} h 24 v 14 h -24`;
     }
     return `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
   });
 
   const labelX = $derived(
-    d.selfCall ? sourceX + 28 : (sourceX + targetX) / 2,
+    d.selfCall ? sourceX + 30 : (sourceX + targetX) / 2,
   );
   const labelY = $derived(
-    d.selfCall ? sourceY + 12 : (sourceY + targetY) / 2 - 8,
+    // Clear of the line: a label has a background, and a short line hid behind it.
+    d.selfCall ? sourceY + 4 : (sourceY + targetY) / 2 - 16,
   );
 </script>
 
@@ -54,8 +55,8 @@
   {path}
   style="stroke: {color}; stroke-width: 1.6; stroke-dasharray: {strokeDash}; fill: none;"
 />
-<EdgeLabel x={labelX} y={labelY}>
-  <div class="msg-label status-{d.status}" title={d.guard ? `guard: ${d.guard}` : undefined}>
+<EdgeLabel x={labelX} y={labelY} transparent>
+  <div class="msg-label status-{d.status}" class:self={d.selfCall} data-message={id} title={d.guard ? `guard: ${d.guard}` : undefined}>
     {#if d.guard}<span class="guard">[{d.guard}]</span> {/if}{d.label}
   </div>
 </EdgeLabel>
@@ -69,6 +70,10 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     color: #1f2937;
     white-space: nowrap;
+  }
+  /* On the right of its loop, not over it. */
+  .msg-label.self {
+    transform: translateX(50%);
   }
   .msg-label.status-added {
     color: #166534;

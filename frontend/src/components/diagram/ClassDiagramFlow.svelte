@@ -25,9 +25,10 @@
     type ClassGraphNode,
     type XmiInfo,
   } from "../../lib/api";
-  import { layoutGroups, layoutNodes } from "../../lib/layout/dagre";
+  import { layoutGroups, layoutNodes, upward } from "../../lib/layout/dagre";
   import {
     diagramState,
+    requestRelayout,
     setSelected,
     selectSet,
     toggleSelected,
@@ -54,9 +55,10 @@
   } from "../../lib/namespaces";
   import { refStyle } from "../../lib/refGroups";
   import FitOnSelect from "./FitOnSelect.svelte";
+  import ReadingFit, { READING } from "./ReadingFit.svelte";
   import NodeContextMenu from "./NodeContextMenu.svelte";
   import DiagramLegend from "./DiagramLegend.svelte";
-  import type { ClassFlowNode, ClassNodeData } from "./types";
+  import { sizeOfClass, type ClassFlowNode, type ClassNodeData } from "./types";
   import {
     setEdgeFocusGraph,
     openEdgeFocus,
@@ -64,12 +66,19 @@
 
   let {
     xmi = null,
+    given = null,
+    frame = null,
     source = null,
     onconnect,
     onedgeedit,
   }: {
     /** View mode: the model to show. */
     xmi?: XmiInfo | null;
+    /** Reading mode: the graph of a step of a review, with no controls. */
+    given?: ClassGraph | null;
+    /** Reading mode: the graph that gives the places. It has the classes of the next
+     *  steps too, so a class stays where it is while the diagram grows. */
+    frame?: ClassGraph | null;
     /** Edit mode: the graph of the draft. A new graph keeps the place of each class. */
     source?: ClassGraph | null;
     /** Edit mode: the user drew a line from one class to another. */
@@ -94,15 +103,9 @@
   let nodes = $state<Node[]>([]);
   let edges = $state<Edge[]>([]);
 
-  const NODE_WIDTH = 220;
   const HEADER_HEIGHT = 40;
-  const ROW_HEIGHT = 18;
-  function estimateHeight(c: ClassGraphNode): number {
-    const rows =
-      (diagramState.showAttributes ? c.attributes.length : 0) +
-      (diagramState.showOperations ? c.operations.length : 0);
-    return HEADER_HEIGHT + rows * ROW_HEIGHT + 16;
-  }
+  const sizeOf = (c: ClassGraphNode) =>
+    sizeOfClass(c, diagramState.showAttributes, diagramState.showOperations);
 
   // Namespaces. A node box is sized from its label. An area has `AREA_PAD`
   // around its classes and `AREA_HEADER` more on top for the label.
@@ -130,7 +133,7 @@
   // dagre over these classes, with the namespaces of the current mode: Node
   // adds a node for each namespace, ranked above its top classes; Area lays
   // out each namespace as one block, so the areas do not overlap.
-  function layoutClasses(cls: ClassGraphNode[]) {
+  function layoutClasses(cls: ClassGraphNode[], lines: ClassGraphEdge[] = graph?.edges ?? []) {
     const ids = new Set(cls.map((c) => c.id));
     // The model orientation (child→parent), NOT the rendered `edges`:
     // inheritance edges are swapped there, which under BT would flip the base
@@ -140,16 +143,16 @@
       e.kind === "inheritance"
         ? diagramState.showInheritanceEdges
         : refColor(e) !== null;
-    const model = (graph?.edges ?? []).filter(
+    const model = lines.filter(
       (e) => shown(e) && ids.has(e.source) && ids.has(e.target),
     );
     const layoutN = cls.map((n) => ({
       id: n.id,
-      width: NODE_WIDTH,
-      height: estimateHeight(n),
+      ...sizeOf(n),
     }));
     const layoutE = toLayoutEdges(model);
-    const opts = { direction: "BT", nodeSep: 60, rankSep: 100, align: "top" } as const;
+    // A reader sees the diagram next to a text: closer levels make it larger.
+    const opts = { direction: "BT", nodeSep: 60, rankSep: given ? 56 : 100, align: "top" } as const;
     const mode = diagramState.namespaceMode;
     if (mode === "area") {
       const groups = new Map(
@@ -194,8 +197,7 @@
         abovePosition(
           linked.map((n) => ({
             ...n.position,
-            width: NODE_WIDTH,
-            height: estimateHeight(n.data),
+            ...sizeOf(n.data),
           })),
           nsWidth(pkg),
           NS_HEIGHT + 60,
@@ -226,8 +228,8 @@
       placed.map((n) => ({
         chain: chainOf(n.data),
         ...n.position,
-        width: NODE_WIDTH,
-        height: compact ? HEADER_HEIGHT : estimateHeight(n.data),
+        ...sizeOf(n.data),
+        ...(compact ? { height: HEADER_HEIGHT } : {}),
       })),
       AREA_PAD,
       AREA_HEADER,
@@ -363,7 +365,7 @@
     const selEdge = diagramState.selectedEdgeId;
     edges = [
       ...nsEdges,
-      ...visibleE.map((e) =>
+      ...(source ? visibleE : upward(visibleE, placed)).map((e) =>
         e.id === selEdge
           ? { ...e, style: "stroke:#2563eb;stroke-width:3", zIndex: 1000 }
           : e,
@@ -372,15 +374,15 @@
   });
 
   $effect(() => {
-    if (source || !xmi) return;
-    const xmiId = xmi.id;
+    if (source || !(xmi || given)) return;
+    const xmiId = xmi?.id ?? "";
     error = "";
     graph = null;
     allNodes = [];
     allEdges = [];
     setEdgeFocusGraph(null);
-    api
-      .classGraph(xmiId)
+    if (given) setLodTier("full");
+    (given ? Promise.resolve(given) : api.classGraph(xmiId))
       .then((g) => load(g, false))
       .catch((e: Error) => (error = e.message));
   });
@@ -413,7 +415,9 @@
         // A class that the user added at a point (a right click) goes there.
         const isNew = (n: ClassGraphNode) => !before || !before.has(n.id);
         const fresh = !before || g.nodes.some((n) => isNew(n) && !placements.has(n.qualifiedName));
-        const positions = fresh ? layoutClasses(g.nodes) : new Map<string, { x: number; y: number }>();
+        const inFrame = new Set(frame?.nodes.map((n) => n.id));
+        const whole = frame && g.nodes.every((n) => inFrame.has(n.id)) ? frame : g;
+        const positions = fresh ? layoutClasses(whole.nodes, whole.edges) : new Map<string, { x: number; y: number }>();
         const classIds = new Set(g.nodes.map((n) => n.id));
         if (fresh) nsSeed = new Map([...positions].filter(([id]) => !classIds.has(id)));
         const place = (n: ClassGraphNode) => {
@@ -438,7 +442,13 @@
             .map((n) => n.id);
           if (ids.length > 0) {
             setVisibleSet(ids);
-            setSelected(ids[0]);
+            if (ids.length === 1) setSelected(ids[0]);
+            else {
+              // Show all of them: their places in the full layout can be far
+              // apart. No selection, because a selection says "this one".
+              setSelected(null);
+              requestRelayout();
+            }
           }
           diagramState.pendingFocusQnames = null;
         }
@@ -543,7 +553,7 @@
 {:else if !graph}
   <p class="muted">Loading class graph…</p>
 {:else}
-  <div class="flow-wrap">
+  <div class="flow-wrap" class:reading={given}>
     <!-- Custom hollow-triangle marker for UML generalization (referenced by
          inheritance edges via markerStart="url(#uml-inheritance)"). -->
     <svg style="position:absolute;width:0;height:0" aria-hidden="true">
@@ -578,13 +588,14 @@
         elevateNodesOnSelect={false}
         elevateEdgesOnSelect={false}
         proOptions={{ hideAttribution: true }}
+        {...given ? READING : {}}
         onnodeclick={({ node, event }) => {
           if (node.type !== "class") return;
           if (event.shiftKey) toggleSelected(node.id);
           else setSelected(node.id, false);
         }}
         onnodecontextmenu={({ node, event }) => {
-          if (node.type === "class") contextMenu?.open(event, node);
+          if (node.type === "class" && !given) contextMenu?.open(event, node);
           else event.preventDefault();
         }}
         onselectionend={() => {
@@ -603,7 +614,7 @@
         onpanecontextmenu={({ event }) => {
           if (editable) contextMenu?.openPane(event);
         }}
-        onedgeclick={({ edge }) => onEdgeClick(edge)}
+        onedgeclick={({ edge }) => !given && onEdgeClick(edge)}
         onpaneclick={() => {
           setSelected(null);
           clearEdgeSelection();
@@ -611,12 +622,15 @@
         onnodedragstop={onDragStop}
         nodesConnectable={editable}
         onconnect={(c) => onconnect?.(c)}
-        onmoveend={(_e, viewport) => setLodTier(tierForZoom(viewport.zoom))}
+        onmoveend={(_e, viewport) => !given && setLodTier(tierForZoom(viewport.zoom))}
       >
-        <Background />
-        <Controls />
-        <MiniMap pannable zoomable />
+        {#if !given}
+          <Background />
+          <Controls />
+          <MiniMap pannable zoomable />
+        {/if}
       </SvelteFlow>
+      {#if given}<ReadingFit />{:else}
       <FitOnSelect allIds={allNodes.map((n) => n.id)} />
       <NodeContextMenu
         bind:this={contextMenu}
@@ -624,8 +638,9 @@
         xmiId={xmi?.id}
         {editable}
       />
+      {/if}
     </SvelteFlowProvider>
-    <DiagramLegend />
+    {#if !given}<DiagramLegend />{/if}
   </div>
 {/if}
 

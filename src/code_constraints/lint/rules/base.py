@@ -9,6 +9,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from code_constraints.core.associations import base_name, resolve_base
 from code_constraints.core.keys import make_key
 from code_constraints.core.model import Class, DiffStatus, Project, SourceLocation
 from code_constraints.core.sources import Source
@@ -212,9 +213,8 @@ def ancestors(cls: Class, ctx: RuleContext) -> Iterator[tuple[str, Class | None]
     as `(base text, the project class it resolves to)`.
 
     The class is `None` for a base outside the project (a framework type), and
-    the walk stops there. A base resolves by qualified name first, then by short
-    name, with generic arguments dropped — the same fallback the engine uses to
-    build the reference graph."""
+    the walk stops there. A base resolves as on the class diagram and in the
+    reference graph of the engine (`resolve_base`)."""
     stack: list[str] = list(cls.bases)
     seen: set[str] = set()
     while stack:
@@ -222,13 +222,7 @@ def ancestors(cls: Class, ctx: RuleContext) -> Iterator[tuple[str, Class | None]
         if base in seen:
             continue
         seen.add(base)
-        parent = ctx.class_by_qn.get(base)
-        if parent is None:
-            simple = short_name(base)
-            parent = next(
-                (c for qn, c in ctx.class_by_qn.items() if qn.split(".")[-1] == simple),
-                None,
-            )
+        parent = ctx.class_by_qn.get(resolve_base(base, ctx.project) or "")
         yield base, parent
         if parent is not None:
             stack.extend(parent.bases)
@@ -236,7 +230,7 @@ def ancestors(cls: Class, ctx: RuleContext) -> Iterator[tuple[str, Class | None]
 
 def short_name(type_text: str) -> str:
     """`app.repos.Repository<Order>` -> `Repository`."""
-    return type_text.split("<")[0].split(".")[-1]
+    return base_name(type_text).split(".")[-1]
 
 
 def changed_classes(ctx: RuleContext, only_status: DiffStatus | None = None) -> Iterable[Class]:

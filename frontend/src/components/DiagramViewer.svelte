@@ -263,7 +263,11 @@
       .diagrams(xmi.id)
       .then((l) => {
         listing = l;
-        if (wanted && inListing(l, wanted)) selected = wanted;
+        const asked = diagramState.pendingDiagram;
+        if (asked && inListing(l, asked)) {
+          selected = asked;
+          diagramState.pendingDiagram = null;
+        } else if (wanted && inListing(l, wanted)) selected = wanted;
         else if (l.classes) selected = { diagram: "class" };
         else if (l.packages) selected = { diagram: "package" };
         else if (l.activities[0]) selected = { diagram: "activity", name: l.activities[0] };

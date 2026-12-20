@@ -8,7 +8,7 @@
   // A right click on a method or a class of the class diagram opens here.
   //
   // Above every diagram, the bar keeps it (a shared view of `.cdec/views/`)
-  // and compares it with an older version: the copy a view recorded, a
+  // and compares it with an older version: the snapshot of a view, a
   // snapshot, a commit. The changes are marked on the drawing and listed.
   import { api, type BehaviourIndex, type CompareView, type ProjectInfo, type ViewDiagram } from "../../lib/api";
   import type { CurrentDiagram } from "../../lib/diffMarks";
@@ -102,9 +102,10 @@
     notice = "";
     tab = req.tab;
     showOld = false;
+    if (req.against !== undefined) against = req.against;
     if (req.view) {
       activeView = req.view;
-      // A view alone: open its first diagram, against the copy it recorded.
+      // A view alone: open its first diagram, against the snapshot it names.
       if (!req.fn && !req.member && !req.scope && !req.focusFile) void openFirst(req.view);
       return;
     }
@@ -146,7 +147,7 @@
     tab = d.kind;
     if (d.kind === "spine") fn = d.target;
     else if (d.kind === "components") scope = d.target || "all";
-    // A diagram of a view opens against the copy the view recorded.
+    // A diagram of a view opens against the snapshot that the view names.
     against = `view:${view}`;
   }
 

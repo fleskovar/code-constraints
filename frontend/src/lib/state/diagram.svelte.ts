@@ -68,6 +68,9 @@ export interface DiagramState {
    *  us to pre-filter to. Consumed (and cleared) by the class canvas once the
    *  graph is loaded and qnames can be resolved to node ids. */
   pendingFocusQnames: string[] | null;
+  /** The diagram that the next model must open on (a step of a review).
+   *  Consumed by DiagramViewer once it knows what the model has. */
+  pendingDiagram: { diagram: string; name?: string } | null;
 }
 
 /** Zoom-driven detail tiers. `full` = everything; `mid` = header-only nodes,
@@ -120,6 +123,7 @@ export const diagramState: DiagramState = $state({
   groupBy: "namespace" as GroupBy,
   legendOpen: true,
   pendingFocusQnames: null as string[] | null,
+  pendingDiagram: null as DiagramState["pendingDiagram"],
 });
 
 // ---------- mutators (free functions; all of them mutate the singleton) ----------

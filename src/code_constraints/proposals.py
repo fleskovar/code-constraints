@@ -14,6 +14,10 @@ the plan starts from (`base`), the snapshot where the code reached it
 (`merged`), `locked` while `cdec check` holds the code to the plan, and the
 plan that this plan revises (`parent`).
 
+A saved walkthrough names a plan that it shows, with the fingerprint of the
+model. So another model never replaces such a plan: the old one gets a name of
+its own in `reviewed/` first.
+
 The location is the state, so the files are the whole record: git shows who
 proposed a design and when a person decided, and no second store can disagree.
 """
@@ -30,7 +34,7 @@ from pathlib import Path
 import yaml
 
 from code_constraints.core.model import Project
-from code_constraints.core.model_io import save_model
+from code_constraints.core.model_io import load_model, save_model
 from code_constraints.core.provenance import actor, as_design
 from code_constraints.lint.config import find_config_dir
 
@@ -117,7 +121,10 @@ def save(
     if target.parent != folder.resolve():
         project.info = as_design(project.info)
         target = folder / f"{_safe_stem(model_path.stem)}.json"
+        aside = _set_aside(config_dir, target, project)
         save_model(project, target)
+        if aside:
+            _write_sidecar(target, {"base": aside.base, "parent": aside.name})
     kept = {k: v for k, v in _read_sidecar(target).items() if k in PLAN_KEYS}
     _write_sidecar(
         target,
@@ -172,16 +179,55 @@ def write_plan(
         return _read(item.path, item.reviewed)
     folder = proposals_dir(config_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    stem = _safe_stem(project.info.title or "plan")
-    taken = {p.path.stem for p in [*listing(config_dir), *listing(config_dir, reviewed=True)]}
-    candidates = itertools.chain([stem], (f"{stem}-{n}" for n in itertools.count(2)))
-    free = next(s for s in candidates if s not in taken)
-    target = folder / f"{free}.json"
+    target = folder / f"{_free_stem(config_dir, _safe_stem(project.info.title or 'plan'))}.json"
     save_model(project, target)
     meta: dict[str, object] = {"against": "source", "focus": [], "author": actor(), "proposed": _iso(datetime.now(UTC))}
     meta.update({k: v for k, v in (("base", base), ("parent", parent)) if v})
     _write_sidecar(target, meta)
     return _read(target, reviewed=False)
+
+
+def _free_stem(config_dir: Path, stem: str) -> str:
+    taken = {p.path.stem for p in [*listing(config_dir), *listing(config_dir, reviewed=True)]}
+    candidates = itertools.chain([stem], (f"{stem}-{n}" for n in itertools.count(2)))
+    return next(s for s in candidates if s not in taken)
+
+
+def _set_aside(config_dir: Path, path: Path, model: Project | None = None) -> Proposal | None:
+    """Another model (`model`) takes the file `path`. When a saved walkthrough shows the other
+    model that is there, that one gets a free name in `reviewed/`."""
+    from code_constraints import walkthroughs
+    from code_constraints.snapshots import fingerprint
+
+    used = walkthroughs.fingerprints(config_dir) if path.is_file() else set()
+    if not used:
+        return None
+    try:
+        old = fingerprint(load_model(path))
+    except Exception:  # noqa: BLE001 - a file that nobody can read is not in use
+        return None
+    if old not in used or (model is not None and old == fingerprint(model)):
+        return None
+    item = _read(path, path.parent.name == REVIEWED_DIRNAME)
+    folder = proposals_dir(config_dir) / REVIEWED_DIRNAME
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{_free_stem(config_dir, path.stem)}{path.suffix}"
+    meta = _read_sidecar(path)
+    if not item.reviewed:
+        meta |= {"decision": REVISED, "reviewed": _iso(datetime.now(UTC)), "reviewer": actor()}
+    return _move(config_dir, item, target, meta)
+
+
+def _move(config_dir: Path, item: Proposal, target: Path, meta: dict[str, object]) -> Proposal:
+    os.replace(item.path, target)
+    _sidecar(item.path).unlink(missing_ok=True)
+    _write_sidecar(target, meta)
+    moved = _read(target, reviewed=True)
+    # The revisions of the plan follow it to its new name.
+    for child in [*listing(config_dir), *listing(config_dir, reviewed=True)]:
+        if child.parent == item.name:
+            set_plan(config_dir, child.name, parent=moved.name)
+    return moved
 
 
 def delete(config_dir: Path, name: str) -> Proposal:
@@ -204,20 +250,13 @@ def mark_reviewed(config_dir: Path, name: str, decision: str) -> Proposal:
     folder = proposals_dir(config_dir) / REVIEWED_DIRNAME
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / item.path.name
-    sidecar = _sidecar(item.path)
+    if target.is_file():
+        _set_aside(config_dir, target)
     meta = _read_sidecar(item.path)
-    os.replace(item.path, target)
-    sidecar.unlink(missing_ok=True)
-    _write_sidecar(
-        target,
+    return _move(
+        config_dir, item, target,
         {**meta, "decision": decision, "reviewed": _iso(datetime.now(UTC)), "reviewer": actor()},
     )
-    moved = _read(target, reviewed=True)
-    # The revisions of the plan follow it to its new name.
-    for child in [*listing(config_dir), *listing(config_dir, reviewed=True)]:
-        if child.parent == name:
-            set_plan(config_dir, child.name, parent=moved.name)
-    return moved
 
 
 def settle(config_dir: Path, model_path: Path) -> Proposal | None:

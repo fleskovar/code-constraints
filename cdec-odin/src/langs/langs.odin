@@ -92,7 +92,7 @@ enforce :: proc(root: string, lang: string) -> (findings: [dynamic]core.Finding,
 	if len(sealed) > 0 {
 		for c in classes {
 			for base in c.bases {
-				short := core.last_segment(base)
+				short := core.last_segment(core.base_name(base)) // `Base<T>` subclasses `Base`
 				if short in sealed && short != c.name {
 					loc, has := c.location.?
 					append(&findings, core.Finding{rule = "sealed", qualified_name = c.qualified_name, message = fmt.aprintf("'%s' subclasses sealed class '%s'; sealed types may not be subclassed.", c.qualified_name, short), detail = fmt.aprintf("base:%s", short), file = loc.file if has else "", line = loc.start_line if has else 0})

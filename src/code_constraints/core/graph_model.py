@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
-from code_constraints.core.associations import resolve_association
+from code_constraints.core.associations import base_name, resolve_association
 from code_constraints.core.model import (
     Attribute,
     Class,
@@ -78,8 +78,7 @@ def build_class_graph(project: Project) -> dict[str, Any]:
     # rather than orphaned.
     external_node_ids: set[str] = set()
 
-    def _external_base_node(base: str) -> str:
-        simple = base.split(".")[-1].split("<")[0].strip() or base
+    def _external_base_node(simple: str) -> str:
         nid = f"external::{simple}"
         if nid not in external_node_ids:
             external_node_ids.add(nid)
@@ -105,12 +104,13 @@ def build_class_graph(project: Project) -> dict[str, Any]:
     for cls in classes:
         source_id = cls.stable_id()
         for base in cls.bases:
-            target_id = qname_to_id.get(base) or short_to_id.get(base.split(".")[-1])
+            plain = base_name(base)  # `IState<Npc, Context>` is the class `IState`.
+            simple = plain.split(".")[-1]
+            target_id = qname_to_id.get(plain) or short_to_id.get(simple)
             if target_id is None:
-                simple = base.split(".")[-1].split("<")[0].strip()
                 if simple in _PRIMITIVE_BASE_NAMES:
                     continue
-                target_id = _external_base_node(base)
+                target_id = _external_base_node(simple or base)
             if target_id == source_id:
                 continue
             pair = (source_id, target_id)

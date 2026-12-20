@@ -11,14 +11,12 @@
 
   import Modal from "../editor/Modal.svelte";
   import ClassNode from "./ClassNode.svelte";
-  import type { ClassFlowNode, ClassNodeData } from "./types";
+  import { sizeOfClass, type ClassFlowNode, type ClassNodeData } from "./types";
   import { edgeFocus, closeEdgeFocus } from "../../lib/state/edgeFocus.svelte";
 
   const nodeTypes = { class: ClassNode };
 
-  // Node width mirrors ClassDiagramFlow; place the two nodes side by side, close
-  // together, with a small horizontal gap.
-  const NODE_WIDTH = 220;
+  // The two nodes are side by side, with a small gap.
   const GAP = 80;
 
   // Reactive bindable copies SvelteFlow drives. Rebuilt whenever the focused
@@ -58,7 +56,7 @@
         id: target.id,
         type: "class",
         data: target as ClassNodeData,
-        position: { x: NODE_WIDTH + GAP, y: 0 },
+        position: { x: sizeOfClass(source).width + GAP, y: 0 },
       },
     ];
     // Reproduce ClassDiagramFlow's render rules: inheritance renders base→derived

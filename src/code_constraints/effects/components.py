@@ -513,7 +513,7 @@ def render_svg(doc: dict[str, Any]) -> str:
     for c in comps:
         x, y = pos[c["id"]]
         label = c["label"] if len(c["label"]) <= 28 else "…" + c["label"][-27:]
-        out.append(f'<g class="comp {c["kind"]}" data-component="{escape(c["id"], quote=True)}">'
+        out.append(f'<g class="comp {escape(c["kind"], quote=True)}" data-component="{escape(c["id"], quote=True)}">'
                    f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="5"/>'
                    f'<text x="{x + 8}" y="{y + 21}">{escape(label)}</text></g>')
     for i, e in enumerate(edges):

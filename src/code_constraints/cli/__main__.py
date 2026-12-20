@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import quote
 
 import typer
+import yaml
 from git import Repo
 from typer.core import TyperGroup
 
@@ -2205,10 +2207,12 @@ def propose(
 
     # --- fast path: a server is already running; push over HTTP and let any
     # open viewer tab hot-swap via its proposal polling.
-    if _server_running(base_url):
+    from code_constraints.web import client
+
+    if client.server_alive(base_url):
         payload = project_to_json(proposal_proj)
         try:
-            proj_info = _http_json(
+            proj_info = client.http_json(
                 "POST", f"{base_url}/api/projects",
                 opened.model_dump(),
             )
@@ -2216,7 +2220,7 @@ def propose(
                 f"{base_url}/api/projects/{proj_info['id']}/proposal"
                 f"?against={against}&focus={focus_q}"
             )
-            result = _http_json("POST", push_url, payload)
+            result = client.http_json("POST", push_url, payload)
         except Exception as exc:
             typer.echo(f"pushing proposal to running server failed: {exc}", err=True)
             raise typer.Exit(code=1) from exc
@@ -2285,6 +2289,250 @@ def propose(
     typer.echo(f"iterate with: cdec propose {model}   (refreshes the open tab)")
     typer.echo(f"when agreed, lock it with: cdec reference set {model}")
     _run_server(host, port, open_url=None if no_browser else view_url)
+
+
+@app.command()
+def show(
+    file: Path = typer.Argument(
+        ..., exists=True, dir_okay=False, allow_dash=True,
+        help="The review as YAML or JSON: `title` and `steps`. `-` reads stdin.",
+    ),
+    step: int = typer.Option(0, "--step", help="Move the user to this step (from 1)."),
+    config_dir: Path = _CONFIG_OPTION,
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Print the URL, open no tab."),
+) -> None:
+    """Open the browser on a walkthrough: a story with code and diagrams.
+
+    An agent uses this to explain a design to the user. Each step has paragraphs
+    and extracts of the code, in order, and a diagram next to them. The user goes
+    on with Next, and can comment:
+
+    \b
+        title: Split billing
+        steps:
+          - diagram: class
+            model: proposal:target.json
+            focus:
+              - billing.Invoice
+              - billing.TaxPolicy
+            highlight:
+              - billing.TaxPolicy
+            note:
+              - "`Invoice.settle` knows the tax rate today:"
+              - symbol: billing.Invoice.settle
+                mark:
+                  - amount * 1.21
+              - "The rate changes by region, so `TaxPolicy` gets it."
+          - highlight:
+              - Invoice -> TaxPolicy
+            note: "`TaxPolicy` does not know `Invoice`."
+          - diagram: sequence
+            model: proposal:target.json
+            target: Checkout
+          - diagram: spine
+            target: billing.Invoice.settle
+
+    `class`, `package`, `activity` and `sequence` show a model: code, reference,
+    proposal:NAME, snapshot:ID or git:REF, and `against` names the older one.
+    `spine`, `components` and `architecture` show what the code does. A step with
+    no `diagram` stays on the diagram of the step before it.
+
+    `highlight` takes the names on the diagram, CLASS.MEMBER, or "A -> B" for a
+    line. `focus` shows only these classes, or only CLASS.MEMBER of a class: start
+    small, and add names from step to step.
+
+    `note` is a text, or a list of texts and extracts of the source: a `symbol`,
+    or a `file` with `lines`. `mark` is the text to mark, and "text -> X" puts one
+    number on it and on the extract X. `text` is planned code that does not exist
+    yet. `diagram: code` has no diagram. A name in backticks has the same colour
+    in the text, on the diagram and in the code.
+
+    `see` names earlier decisions: the id of a saved walkthrough, ID#3 for its
+    step 3, or history:ID. `replaces`, next to `title`, names the walkthrough
+    whose decision this one changes. `cdec walkthrough save` keeps the result.
+
+    A tab that is open goes to the review in place. The command starts a viewer in
+    the background when none runs, so it always returns. A second `cdec show` with
+    the same title refreshes the review and keeps the comments. Read the comments
+    with `cdec comments`.
+    """
+    from code_constraints.web import client
+
+    try:
+        document = yaml.safe_load(
+            sys.stdin.read() if str(file) == "-" else file.read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise typer.BadParameter(f"cannot read {file}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise typer.BadParameter("the review is a mapping with `title` and `steps`")
+    if step:
+        document["step"] = step
+    document["browser"] = not no_browser
+    try:
+        registration = _viewer_project(config_dir)
+        client.ensure_viewer(host, port, Path.cwd())
+        result = client.show(f"http://{host}:{port}", registration, document)
+    except RuntimeError as exc:
+        typer.echo(f"nothing was shown: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for warning in result["warnings"]:
+        typer.echo(f"warning: {warning}", err=True)
+    where = (
+        "the open tab shows it" if result["tab_updated"]
+        else "opened a browser tab" if result["tab_opened"] else "open the URL to see it"
+    )
+    typer.echo(f"showing {result['title']!r} ({result['steps']} steps): {where}")
+    typer.echo(result["url"])
+    _print_comments([c for c in result["comments"] if c["new"]])
+
+
+@app.command()
+def comments(
+    wait: int = typer.Option(
+        0, "--wait", min=0, metavar="SECONDS",
+        help="Wait until the user sends the answers in the browser, at most this long.",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+    config_dir: Path = _CONFIG_OPTION,
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+) -> None:
+    """Read the comments that the user wrote on the diagrams of `cdec show`."""
+    from code_constraints.web import client
+
+    try:
+        registration = _viewer_project(config_dir)
+        client.ensure_viewer(host, port, Path.cwd())
+        result = client.comments(f"http://{host}:{port}", registration, wait)
+    except RuntimeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        import json
+
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    if result.get("timed_out"):
+        typer.echo("the user is not done yet")
+        return
+    if not result["comments"]:
+        typer.echo("no comments")
+    _print_comments(result["comments"])
+    if result["sent"]:
+        typer.echo("the user sent the answers")
+
+
+walkthrough_app = typer.Typer(
+    no_args_is_help=True,
+    help=(
+        "Keep the walkthroughs of `cdec show` in `.cdec/walkthroughs/`, and open "
+        "them again. Each one keeps its text, its code and its diagrams, and names a commit."
+    ),
+)
+app.add_typer(walkthrough_app, name="walkthrough")
+
+
+@walkthrough_app.command("list")
+def walkthrough_list(
+    text: list[str] = typer.Argument(
+        None, help="Only the ones with these words: a class, a file, a part of the text."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+    config_dir: Path = _CONFIG_OPTION,
+) -> None:
+    """List the saved walkthroughs, newest first. Read a file for its reasons."""
+    from code_constraints import walkthroughs
+
+    every = walkthroughs.listing(config_dir)
+    later = {w.replaces: w.id for w in reversed(every) if w.replaces}
+    found = walkthroughs.listing(config_dir, " ".join(text or []))
+    if as_json:
+        import json
+
+        typer.echo(json.dumps([{
+            "id": w.id, "title": w.title, "created": w.created, "author": w.author,
+            "commit": w.commit, "replaces": w.replaces, "replaced_by": later.get(w.id, ""),
+            "file": str(walkthroughs.path_of(config_dir, w.id)),
+        } for w in found], indent=2, ensure_ascii=False))
+        return
+    for w in found:
+        note = f" (replaced by {later[w.id]})" if w.id in later else ""
+        typer.echo(f"{w.id}  {w.title}{note}")
+        typer.echo(f"    {w.author or 'unknown'}, commit {w.commit[:10]}, {len(w.steps)} steps: "
+                   f"{walkthroughs.path_of(config_dir, w.id)}")
+    if not found:
+        typer.echo("no saved walkthrough" + (" has these words" if text and every else ""))
+
+
+@walkthrough_app.command("save")
+def walkthrough_save(
+    config_dir: Path = _CONFIG_OPTION,
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+) -> None:
+    """Save the walkthrough that the viewer shows, with the answers of the user.
+
+    It writes the text and the code as the user saw them, and the commit that git
+    is on. A diagram is not copied: each step names a full model, the snapshot of
+    the code or the plan, and what to show of it. A model with no snapshot gets
+    one on the Timeline. A later change of the code does not change the document.
+    """
+    from code_constraints.web import client
+
+    try:
+        registration = _viewer_project(config_dir)
+        client.ensure_viewer(host, port, Path.cwd())
+        result = client.save(f"http://{host}:{port}", registration)
+    except RuntimeError as exc:
+        typer.echo(f"nothing was saved: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"saved {result['id']} on commit {result['commit'][:10]}")
+    if result["differs"]:
+        typer.echo(
+            f"note: that commit has another version of {', '.join(result['differs'])}. "
+            "To name the commit that has this code, commit the code and save again."
+        )
+    typer.echo("commit these files:")
+    for file in result["files"]:
+        typer.echo(f"  {file}")
+
+
+@walkthrough_app.command("open")
+def walkthrough_open(
+    name: str = typer.Argument(..., help="The id, or its part after the time."),
+    step: int = typer.Option(1, "--step", min=1, help="The step to start at."),
+    config_dir: Path = _CONFIG_OPTION,
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Print the URL, open no tab."),
+) -> None:
+    """Open a saved walkthrough in the browser, as it was when it was saved."""
+    from code_constraints.web import client
+
+    try:
+        registration = _viewer_project(config_dir)
+        client.ensure_viewer(host, port, Path.cwd())
+        result = client.open_saved(f"http://{host}:{port}", registration, name, step, not no_browser)
+    except RuntimeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"showing {result['title']!r}, saved on commit {result['commit'][:10]}")
+    typer.echo(result["url"])
+
+
+def _print_comments(found: list[dict[str, Any]]) -> None:
+    for c in found:
+        about = f" ({', '.join(c['about'])})" if c["about"] else ""
+        typer.echo(f"{'NEW ' if c['new'] else ''}[{c['step_title']}]{about} {c['text']}")
+
+
+def _viewer_project(config_dir: Path) -> dict[str, Any]:
+    source_path, lang, _ref = _resolve_reference_inputs(None, None, None, config_dir)
+    registration: dict[str, Any] = _opened_as(config_dir, None, source_path, lang).model_dump()
+    return registration
 
 
 reference_app = typer.Typer(
@@ -3014,37 +3262,6 @@ def hcm_update(ctx: typer.Context) -> None:
 
 
 # ---------- helpers ----------
-
-def _server_running(base_url: str) -> bool:
-    """True if a code-constraints server answers at `base_url`."""
-    import urllib.error
-    import urllib.request
-
-    try:
-        with urllib.request.urlopen(f"{base_url}/api/projects", timeout=1.5):
-            return True
-    except (urllib.error.URLError, OSError, TimeoutError):
-        return False
-
-
-def _http_json(method: str, url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Minimal JSON-over-HTTP client (stdlib only). Raises on non-2xx."""
-    import json as _json
-    import urllib.error
-    import urllib.request
-
-    data = _json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method)
-    if data is not None:
-        req.add_header("content-type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            body = resp.read()
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{exc.code} {exc.reason}: {detail}") from exc
-    return cast(dict[str, Any], _json.loads(body or b"null"))
-
 
 def _load_model_cli(path: Path) -> Project:
     """`load_model` with typer-friendly error reporting."""

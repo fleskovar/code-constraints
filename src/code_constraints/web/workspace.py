@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -53,11 +54,19 @@ def ensure_cache(cache_root: Path) -> Path:
     return cache_root
 
 
+# Windows refuses to replace a file that another thread reads, and to read one
+# that it replaces. One server process owns the cache, so one lock is enough.
+# ponytail: two `cdec ui` in one folder can still collide. Then retry the replace.
+_io = threading.Lock()
+
+
 def _read_json(path: Path, default: Any) -> Any:
     """A missing or damaged file reads as `default`: the cache must never stop
     the viewer."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        with _io:
+            text = path.read_text(encoding="utf-8")
+        return json.loads(text)
     except (OSError, ValueError):
         return default
 
@@ -68,7 +77,8 @@ def _write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    with _io:
+        os.replace(tmp, path)
 
 
 # ---------- recent paths ----------

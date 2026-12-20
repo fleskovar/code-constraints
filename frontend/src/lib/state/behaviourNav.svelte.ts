@@ -26,6 +26,8 @@ export interface BehaviourRequest {
   focusFile?: string;
   /** Open a shared view of `.cdec/views/` (its file name). */
   view?: string;
+  /** Compare with this older version (a step of a review). "" compares with none. */
+  against?: string;
   /** Changes on every request, so the same request twice still opens. */
   seq: number;
 }

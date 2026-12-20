@@ -1,10 +1,14 @@
-"""Resolve a typed attribute to a project class for association edges.
+"""Resolve a typed attribute or a base to a project class.
 
 Shared by every graph builder in `graph_model.py` so the class and package
-canvases apply the same wrapper-stripping and lookup rules.
+canvases apply the same wrapper-stripping and lookup rules, and by `cdec check`
+(`lint/engine.py`), so a rule sees the lines that the diagram draws.
+`cdec-odin/src/core/diff.odin` is the twin.
 """
 
 from __future__ import annotations
+
+import re
 
 from code_constraints.core.model import Project
 
@@ -49,6 +53,20 @@ def build_class_index(project: Project) -> dict[str, str]:
 
     object.__setattr__(project, "_assoc_index", index)
     return index
+
+
+def base_name(base: str) -> str:
+    """The class of a base as the code writes it, without the generic
+    arguments: `IState<Npc, Context>` is `IState`, `Generic[T]` is `Generic`."""
+    return re.split(r"[<\[]", base, maxsplit=1)[0].strip()
+
+
+def resolve_base(base: str, project: Project) -> str | None:
+    """The project class of a base: by its qualified name, else by a short
+    name that only one class has. None for a base outside the project."""
+    plain = base_name(base)
+    index = build_class_index(project)
+    return index.get(plain) or index.get(plain.split(".")[-1])
 
 
 def resolve_association(raw_type: str, project: Project) -> tuple[str | None, str]:

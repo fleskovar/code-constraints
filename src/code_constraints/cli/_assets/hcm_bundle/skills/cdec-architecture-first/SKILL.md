@@ -132,14 +132,18 @@ guidance in its file `shape.md`.
 
 ### Phase 3 — Propose, and stop for approval
 
-1. Show the model as a diff against the current code:
+1. Save the model as a proposal. Then walk the reviewer through the design in the
+   browser:
 
    ```bash
-   cdec propose .cdec/proposals/<change>.json --focus pkg.ClassA,pkg.ClassB
+   cdec propose .cdec/proposals/<change>.json --no-browser --focus pkg.ClassA,pkg.ClassB
+   cdec show <review>.yaml
    ```
 
-   Green is what the code must add. Red is what the code must remove. The
-   `cdec-architecture-loop` skill tells you how to run the viewer and how to iterate.
+   Write the review with the `cdec-walkthrough` skill. Start with what the code does today and with
+   its problem. Then add the changes part by part, with the code of today and the planned code.
+   Green is what the code must add. Red is what the code must remove: the text says why each red
+   element goes, and what does its work now.
 2. Give the reviewer a review summary with these parts:
    - The viewer URL and the path of the model file.
    - The classes and members that the proposal adds, removes and changes.
@@ -150,8 +154,8 @@ guidance in its file `shape.md`.
    - Each conflict, with the options and your recommendation.
    - The new tags and the new rules that you propose as guardrails.
    - The open questions.
-3. Change the model when the reviewer asks, and run `cdec propose` again. Repeat until the
-   reviewer agrees.
+3. Read the comments of the reviewer with `cdec comments`. Change the model when the reviewer
+   asks, and run the two commands again with the same title. Repeat until the reviewer agrees.
 4. **Stop here.** Do not write production code, do not run `cdec reference set`, and do not
    edit `.cdec/rules.yaml`. Continue only when a senior developer approves the current
    model in explicit words.

@@ -1,6 +1,6 @@
 // Self-check for lib/layout/dagre.ts. Run: node src/lib/layout/dagre.check.ts
 import assert from "node:assert/strict";
-import { layoutNodes } from "./dagre.ts";
+import { layoutNodes, upward } from "./dagre.ts";
 
 const box = (id: string, height = 50) => ({ id, width: 200, height });
 // Inheritance as the class canvas feeds it: child → base, with BT the base is on top.
@@ -61,5 +61,12 @@ for (let i = 0; i < placed.length; i++)
 
 // An edge to a class that is not on the canvas is ignored.
 assert.equal(layoutNodes([box("A")], [inh("A", "Hidden")], opts).size, 1);
+
+// A line that goes up leaves at the top of its source.
+const at = (id: string, y: number) => ({ id, position: { x: 0, y } });
+assert.deepEqual(
+  upward([{ source: "a", target: "b" }, { source: "b", target: "a" }], [at("a", 0), at("b", 90)]),
+  [{ source: "a", target: "b" }, { source: "b", target: "a", sourceHandle: "up", targetHandle: "up-t" }],
+);
 
 console.log("dagre.check: ok");
