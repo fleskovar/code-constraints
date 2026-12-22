@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import sys
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -86,11 +87,17 @@ if wheel is not None:
         else:
             ok(f"JS bundle: {', '.join(Path(n).name for n in sorted(js))}")
 
-    shims = sorted(n for n in names if n.startswith(SHIMS))
-    if len(shims) != 5:
-        fail(f"{wheel.name}: expected 5 rule shims under {SHIMS}, found {len(shims)}: {shims}")
+    # The shims are the force-include entries of pyproject.toml: a new language adds one there.
+    pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    force = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    expected = {t for t in force.values() if t.startswith(SHIMS)}
+    missing = sorted(expected - names)
+    if not expected:
+        fail(f"pyproject.toml force-includes no rule shims under {SHIMS}")
+    elif missing:
+        fail(f"{wheel.name}: rule shims missing under {SHIMS}: {missing}")
     else:
-        ok("all 5 rule shims present")
+        ok(f"all {len(expected)} rule shims present")
 
     # `cdec hcm init` registers this folder; without it the command is a dead end.
     if HCM_BUNDLE not in names:
