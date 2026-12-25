@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The folders that hold the code. cdec analyzes them and nothing else.
+  // A part of the Options page: the folders that hold the code. cdec analyzes them and nothing else.
   // Each step that reads the code can have its own folders (`scopes:` in
   // rules.yaml). The table shows the folders that each step reads now.
   import { api, type JourneyStatus, type ProjectInfo, type ScopeRow } from "../../lib/api";
@@ -78,8 +78,7 @@
   }
 </script>
 
-<section class="card">
-  <h2>Code folders</h2>
+<div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if code}
     <div class="row current">
@@ -161,7 +160,7 @@
       </p>
     {/if}
   </details>
-</section>
+</div>
 
 {#if picking}
   {@const r = picking}

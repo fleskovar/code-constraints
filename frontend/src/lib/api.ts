@@ -575,6 +575,12 @@ export interface WorkspaceViewState {
   /** `null` means "everything visible". */
   visibleClassIds: string[] | null;
   nodePositions: Record<string, { x: number; y: number }>;
+  /** The view of the class diagram: `Loc.view`. Absent in an older layout. */
+  view?: string;
+  /** The classes of a saved view were moved, and the view does not have it. */
+  moved?: boolean;
+  /** Where the classes are in the default view, while another view is open. */
+  home?: Record<string, { x: number; y: number }>;
   display: {
     lodEnabled: boolean;
     showAttributes: boolean;
@@ -619,7 +625,7 @@ export interface RecentPath {
 
 /** An Error for a failed response. FastAPI puts the reason in a JSON
  *  `detail` field; show that text rather than the raw JSON body. */
-// ---------- behaviour views (the Behaviour page) ----------
+// ---------- behaviour views (the Diagrams page) ----------
 
 /** One function of the behaviour model, for the function list. */
 export interface BehaviourFunction {
@@ -1081,6 +1087,26 @@ export interface SnapshotInfo {
   rules: { id: string; type: string; severity: string }[] | null;
   /** The approved lock digests then, by target. null: not recorded. */
   locks: Record<string, string> | null;
+  language: Lang | "";
+  /** Why the snapshot is not about the code that the codebase reads now: another
+   *  language, or other folders. Empty when it is. */
+  outdated: string;
+}
+
+/** The diagrams that one model has (`ModelViews` in web/app.py). */
+export interface ModelViews {
+  ref: string;
+  classes: number;
+  packages: boolean;
+  activities: string[];
+  sequences: string[];
+  spines: { target: string; title: string }[];
+  /** The spine of every other function can be drawn too. */
+  functions: boolean;
+  components: boolean;
+  architecture: boolean;
+  /** Why a diagram is not there. */
+  note: string;
 }
 
 /** A plan on the Timeline: a proposal that starts from one snapshot and can
@@ -1314,6 +1340,14 @@ export const api = {
     return postJson(`/api/projects/${projectId}/scope`, { step, folders }, "PUT");
   },
   /** `cdec set --backend`: the engine that parses and analyzes the code. */
+  /** The language of the codebase, and the one that its files show. */
+  language(projectId: string): Promise<{ lang: Lang; detected: Lang | null }> {
+    return jsonFetch(`/api/projects/${projectId}/language`);
+  },
+  /** Write `language:`. The answer is the project to open now: it has another id. */
+  setLanguage(projectId: string, lang: Lang): Promise<ProjectInfo> {
+    return postJson(`/api/projects/${projectId}/language`, { lang }, "PUT");
+  },
   setBackend(projectId: string, backend: Backend): Promise<JourneyStatus> {
     return postJson(`/api/projects/${projectId}/backend`, { backend }, "PUT");
   },
@@ -1360,6 +1394,9 @@ export const api = {
     return postJson(`/api/projects/${projectId}/models/show`, { show, against });
   },
   /** Add a model file (.xmi or .json) to the models of the project. */
+  modelViews(projectId: string, ref: string): Promise<ModelViews> {
+    return jsonFetch(`/api/projects/${projectId}/models/views?${new URLSearchParams({ ref })}`);
+  },
   uploadModel(projectId: string, file: File): Promise<ModelChoice> {
     const fd = new FormData();
     fd.append("model", file);
@@ -1422,19 +1459,20 @@ export const api = {
   ): Promise<{ path: string; classes: number; history: string }> {
     return postJson(`/api/projects/${projectId}/reference/snapshot`, { title, note });
   },
-  behaviour(projectId: string): Promise<BehaviourIndex> {
-    return jsonFetch(`/api/projects/${projectId}/behaviour`);
+  /** `at` is a snapshot (`snapshot:<id>`), here and below. Empty: the code of today. */
+  behaviour(projectId: string, at = ""): Promise<BehaviourIndex> {
+    return jsonFetch(`/api/projects/${projectId}/behaviour?${new URLSearchParams({ at })}`);
   },
-  esd(projectId: string, fn: string, traces = false): Promise<EsdView> {
-    const q = new URLSearchParams({ fn, traces: String(traces) });
+  esd(projectId: string, fn: string, traces = false, at = ""): Promise<EsdView> {
+    const q = new URLSearchParams({ fn, traces: String(traces), at });
     return jsonFetch(`/api/projects/${projectId}/behaviour/esd?${q}`);
   },
-  components(projectId: string, scope: string): Promise<ComponentsView> {
-    const q = new URLSearchParams({ scope });
+  components(projectId: string, scope: string, at = ""): Promise<ComponentsView> {
+    const q = new URLSearchParams({ scope, at });
     return jsonFetch(`/api/projects/${projectId}/behaviour/components?${q}`);
   },
-  architecture(projectId: string, traces = false, focus = ""): Promise<ArchitectureView> {
-    const q = new URLSearchParams({ traces: String(traces), focus });
+  architecture(projectId: string, traces = false, focus = "", at = ""): Promise<ArchitectureView> {
+    const q = new URLSearchParams({ traces: String(traces), focus, at });
     return jsonFetch(`/api/projects/${projectId}/architecture?${q}`);
   },
   /** A diagram now against an older version: `rev:<ref>`, `snapshot:<id>`, `view:<file>`. */
@@ -1631,6 +1669,9 @@ export const api = {
   },
   walkthroughs(projectId: string, text = ""): Promise<SavedWalkthrough[]> {
     return jsonFetch(`/api/projects/${projectId}/walkthroughs?text=${encodeURIComponent(text)}`);
+  },
+  deleteWalkthrough(projectId: string, id: string): Promise<void> {
+    return voidFetch(`/api/projects/${projectId}/walkthroughs/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
   walkthrough(projectId: string, id: string): Promise<WalkthroughDocument> {
     return jsonFetch(`/api/projects/${projectId}/walkthroughs/${encodeURIComponent(id)}`);

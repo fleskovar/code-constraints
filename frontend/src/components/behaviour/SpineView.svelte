@@ -19,6 +19,7 @@
 
   let {
     project,
+    at = "",
     index,
     fn = $bindable(""),
     query = $bindable(""),
@@ -28,6 +29,8 @@
     oncurrent,
   }: {
     project: ProjectInfo;
+    /** The version of the code: a snapshot, or "" for the code of today. */
+    at?: string;
     index: BehaviourIndex;
     fn?: string;
     query?: string;
@@ -68,12 +71,12 @@
   });
 
   let loadSeq = 0;
-  async function load(name: string, traces: boolean) {
+  async function load(name: string, traces: boolean, version: string) {
     const seq = ++loadSeq;
     busy = true;
     error = "";
     try {
-      const v = await api.esd(project.id, name, traces);
+      const v = await api.esd(project.id, name, traces, version);
       if (seq === loadSeq) view = v;
     } catch (e) {
       if (seq === loadSeq) {
@@ -86,7 +89,8 @@
   }
 
   $effect(() => {
-    if (fn) void load(fn, withTraces);
+    if (fn) void load(fn, withTraces, at);
+    else view = null;
   });
 
   function open(name: string) {
@@ -182,7 +186,7 @@
             ><input type="checkbox" bind:checked={withTraces} /> Traces</label
           >
         {/if}
-        <code class="cmd" title="The same diagram in a terminal">{command}</code>
+        {#if !at}<code class="cmd" title="The same diagram in a terminal">{command}</code>{/if}
         {#if busy}<span class="muted">Drawing…</span>{/if}
       </div>
       {#if error}

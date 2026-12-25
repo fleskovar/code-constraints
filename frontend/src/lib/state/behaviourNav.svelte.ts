@@ -1,10 +1,10 @@
-// The way from the class diagram to the Behaviour page.
+// The way from the class diagram to the behaviour diagrams of the Diagrams page.
 //
 // A right click on a method or a class of the class diagram asks for a
 // behaviour diagram: the spine of the method, the components around it or
 // around the class, the container the class runs in. The menu calls
-// `openBehaviour`; the app switches to the Behaviour page, which reads the
-// request and opens the diagram.
+// `openBehaviour`; the app opens the diagram in the tree, and `BehaviourPage`
+// reads the rest of the request.
 //
 // `pendingMember` carries the method under the pointer from the method row
 // (ClassNode) to the node menu (NodeContextMenu): the row sees the right
@@ -28,6 +28,9 @@ export interface BehaviourRequest {
   view?: string;
   /** Compare with this older version (a step of a review). "" compares with none. */
   against?: string;
+  /** The version of the code: a snapshot, or "" for the code of today. The default is
+   *  the model that the class diagram shows (`behaviourNav.at`). */
+  at?: string;
   /** Changes on every request, so the same request twice still opens. */
   seq: number;
 }
@@ -36,12 +39,14 @@ export const behaviourNav = $state<{
   request: BehaviourRequest | null;
   /** False when the project's language has no behaviour model: no menu items. */
   enabled: boolean;
-}>({ request: null, enabled: false });
+  /** The snapshot on the canvas, or "" for every other model. */
+  at: string;
+}>({ request: null, enabled: false, at: "" });
 
 let seq = 0;
 
 export function openBehaviour(req: Omit<BehaviourRequest, "seq">): void {
-  behaviourNav.request = { ...req, seq: ++seq };
+  behaviourNav.request = { at: behaviourNav.at, ...req, seq: ++seq };
 }
 
 export const pendingMember: { method: string | null; at: number } = { method: null, at: 0 };

@@ -110,6 +110,13 @@ def find(config_dir: Path, name: str) -> Walkthrough | None:
     return exact or next((w for w in every if _slug_of(w.id) == name), None)
 
 
+def delete(config_dir: Path, walkthrough_id: str) -> None:
+    """Delete one walkthrough by its id. The models that it shows stay, and nothing keeps them now."""
+    if not any(w.id == walkthrough_id for w in listing(config_dir)):
+        raise KeyError(walkthrough_id)
+    path_of(config_dir, walkthrough_id).unlink()
+
+
 def replaced_by(config_dir: Path, walkthrough_id: str) -> Walkthrough | None:
     """The walkthrough that changed the decision of this one, if there is one."""
     return next((w for w in listing(config_dir) if w.replaces == walkthrough_id), None)

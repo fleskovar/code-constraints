@@ -554,6 +554,7 @@ def _checked(
             # HEAD is another commit after the next one. The step keeps its meaning.
             step.model, step.against = _fixed(reader, step.model), _fixed(reader, step.against)
             found: list[str] = []
+            turned = _later_first(step)
             if step.diagram == "code":
                 views[_view(step)] = _Elements()
             if _view(step) not in views:
@@ -581,7 +582,7 @@ def _checked(
         words = max(len(p.split()) for p in re.split(r"\n\s*\n", step.note))
         if words > MAX_WORDS:
             found.append(f"a paragraph has {words} words. Make two of it, or put the code between them.")
-        warnings += [f"step {number}: {w}" for w in found]
+        warnings += [f"step {number}: {w}" for w in [*turned, *found]]
         subject = step.target or step.model
         if step.diagram == "code":
             subject = step.code[0].symbol or step.code[0].file
@@ -1014,6 +1015,15 @@ def _behaviour_elements(diagram: str, doc: dict[str, Any]) -> _Elements:
 
 
 # ---------- the check of one step ----------
+
+
+def _later_first(step: ReviewStep) -> list[str]:
+    """A plan is always the new side. The other way round, the diagram shows what the plan
+    adds as removed."""
+    if not (step.against or "").startswith("proposal:") or step.model.startswith("proposal:"):
+        return []
+    step.model, step.against = str(step.against), step.model
+    return [f"a plan is the new model: the step shows {step.model} against {step.against}"]
 
 
 def _check_model(

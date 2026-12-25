@@ -380,6 +380,19 @@ def _shown(project_id: str, step: dict[str, Any], maker: _Maker) -> live.ShownSt
     return shown
 
 
+@router.delete("/api/projects/{project_id}/walkthroughs/{name}", status_code=204)
+def delete_walkthrough(project_id: str, name: str, request: Request) -> None:
+    """Delete the file of a saved walkthrough, by its id. A snapshot or a plan that only
+    this walkthrough showed can go after that."""
+    from code_constraints.web.app import _cdec_dir, _registry, _require_local
+
+    _require_local(request)
+    try:
+        walkthroughs.delete(_cdec_dir(_registry.project(project_id)), name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"{name} is not a walkthrough") from exc
+
+
 @router.post("/api/projects/{project_id}/walkthroughs/{name}/open")
 def open_walkthrough(
     project_id: str, name: str, request: Request, step: int = 1, browser: bool = True

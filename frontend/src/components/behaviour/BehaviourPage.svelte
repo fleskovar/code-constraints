@@ -1,17 +1,19 @@
 <script lang="ts">
-  // The Behaviour page: what the code does, in three views.
+  // The behaviour diagrams on the Diagrams page: what the code does.
   //   Spine         one function's execution spine (`cdec esd`)
   //   Components    who reads, writes, calls and holds whom (`cdec components`)
   //   Architecture  services, stores, topics, external systems (`cdec architecture`)
-  // The views link to each other: a function in a component edge or in a
-  // relation's evidence opens its spine; a class opens on the class diagram.
-  // A right click on a method or a class of the class diagram opens here.
+  // The tree of the page chooses the diagram (`kind`, `target`) and the version of the
+  // code (`at`: a snapshot, or "" for the code of today). The diagrams link to each
+  // other: a function in a component edge opens its spine, a class opens on the class
+  // diagram. `onnavigate` asks the page for the other diagram.
   //
-  // Above every diagram, the bar keeps it (a shared view of `.cdec/views/`)
-  // and compares it with an older version: the snapshot of a view, a
-  // snapshot, a commit. The changes are marked on the drawing and listed.
+  // A diagram shows alone. For the code of today, "Compare with…" in the bar marks what
+  // changed since an older version, and "Save to view" keeps the diagram.
+  import { untrack } from "svelte";
   import { api, type BehaviourIndex, type CompareView, type ProjectInfo, type ViewDiagram } from "../../lib/api";
   import type { CurrentDiagram } from "../../lib/diffMarks";
+  import type { BehaviourKind } from "../../lib/explorer";
   import { behaviourNav, type BehaviourRequest } from "../../lib/state/behaviourNav.svelte";
   import ArchitectureView from "./ArchitectureView.svelte";
   import ComponentView from "./ComponentView.svelte";
@@ -19,23 +21,29 @@
   import DiffPanel from "./DiffPanel.svelte";
   import SpineView from "./SpineView.svelte";
 
-  type Tab = "spine" | "components" | "architecture";
-
   let {
     project,
+    at = "",
+    kind,
+    target,
+    stamp = "",
+    onnavigate,
     onShowClasses,
   }: {
     project: ProjectInfo;
+    /** `snapshot:<id>`, or "" for the code of today. */
+    at?: string;
+    kind: BehaviourKind;
+    target: string;
+    /** Changes when the code was read again: the functions load again. */
+    stamp?: string;
+    onnavigate: (kind: BehaviourKind, target: string) => void;
     onShowClasses?: (names: string[]) => void;
   } = $props();
 
-  let tab = $state<Tab>("spine");
   let index = $state<BehaviourIndex | null>(null);
   let indexError = $state("");
-  let loading = $state(false);
-  let fn = $state("");
   let filter = $state("");
-  let scope = $state("all");
   let focusFile = $state("");
   let notice = $state("");
 
@@ -48,29 +56,29 @@
   let compareError = $state("");
   let showOld = $state(false);
 
-  async function loadIndex() {
-    loading = true;
+  let loadSeq = 0;
+  async function loadIndex(version: string) {
+    const seq = ++loadSeq;
+    index = null;
     indexError = "";
     try {
-      index = await api.behaviour(project.id);
+      const found = await api.behaviour(project.id, version);
+      if (seq !== loadSeq) return;
+      index = found;
     } catch (e) {
-      index = null;
-      indexError = (e as Error).message;
-    } finally {
-      loading = false;
+      if (seq === loadSeq) indexError = (e as Error).message;
     }
-    if (pending) apply(pending);
+    if (seq === loadSeq && pending) apply(pending);
   }
 
-  let lastProject = "";
   $effect(() => {
-    if (project.id !== lastProject) {
-      lastProject = project.id;
-      fn = "";
-      against = "";
-      activeView = "";
-      void loadIndex();
-    }
+    void project.id;
+    void stamp;
+    const version = at;
+    against = "";
+    activeView = "";
+    notice = "";
+    void loadIndex(version);
   });
 
   // ---- requests from the class diagram ----------------------------------
@@ -79,10 +87,13 @@
   let lastSeq = 0;
   $effect(() => {
     const req = behaviourNav.request;
-    if (!req || req.seq === lastSeq) return;
+    // A request for another version of the code waits until the page shows that one.
+    if (!req || req.seq === lastSeq || (req.at ?? "") !== at) return;
     lastSeq = req.seq;
+    // Consumed: the next visit of the page must not open it again.
+    behaviourNav.request = null;
     pending = req;
-    if (index || req.tab === "architecture") apply(req);
+    if (untrack(() => index) || req.tab === "architecture") untrack(() => apply(req));
   });
 
   /** The function of a method of the class diagram: same owner and name, or
@@ -100,13 +111,12 @@
   function apply(req: BehaviourRequest) {
     pending = null;
     notice = "";
-    tab = req.tab;
     showOld = false;
     if (req.against !== undefined) against = req.against;
     if (req.view) {
       activeView = req.view;
-      // A view alone: open its first diagram, against the snapshot it names.
-      if (!req.fn && !req.member && !req.scope && !req.focusFile) void openFirst(req.view);
+      // A view alone: open its first diagram.
+      if (req.fn === undefined && req.scope === undefined && req.tab !== "architecture") void openFirst(req.view);
       return;
     }
     let qn = req.fn ?? "";
@@ -115,10 +125,10 @@
       if (!qn) notice = `No function ${req.member.owner}.${req.member.method}() in the behaviour model.`;
     }
     if (req.tab === "spine") {
-      if (qn) fn = qn;
+      if (qn) onnavigate("spine", qn);
       filter = req.filter ?? "";
     } else if (req.tab === "components") {
-      scope = req.scope ?? (qn ? `neighbourhood:${qn}` : scope);
+      onnavigate("components", req.scope ?? (qn ? `neighbourhood:${qn}` : target || "all"));
     } else {
       focusFile = req.focusFile ?? "";
     }
@@ -135,20 +145,15 @@
     }
   }
 
-  function spine(qn: string) {
-    fn = qn;
-    tab = "spine";
-  }
+  const spine = (qn: string) => onnavigate("spine", qn);
 
   // ---- views and comparison -------------------------------------------------
 
   function openFromView(d: ViewDiagram, view: string) {
     showOld = false;
-    tab = d.kind;
-    if (d.kind === "spine") fn = d.target;
-    else if (d.kind === "components") scope = d.target || "all";
-    // A diagram of a view opens against the snapshot that the view names.
-    against = `view:${view}`;
+    against = "";
+    activeView = view;
+    onnavigate(d.kind, d.target);
   }
 
   // The diagram on screen changes: no comparison of the old one lingers.
@@ -193,26 +198,9 @@
 </script>
 
 <div class="behaviour">
-  <nav class="tabs">
-    <button class:active={tab === "spine"} onclick={() => (tab = "spine")}
-      title="One function: its steps, the lanes it touches, where it waits, its hazards">Spine</button>
-    <button class:active={tab === "components"} onclick={() => (tab = "components")}
-      title="Which components read, write, call, create and hold which">Components</button>
-    <button class:active={tab === "architecture"} onclick={() => (tab = "architecture")}
-      title="Services, data stores, topics and external systems, and their relations">Architecture</button>
-    <span class="grow"></span>
-    {#if index}
-      <span class="muted" title={index.source}>
-        {index.functions.length} functions · {index.language}
-        {#if index.spines.length}· {index.spines.length} watched{/if}
-        {#if index.unresolved}· {index.unresolved} unresolved call sites{/if}
-      </span>
-    {/if}
-    <button class="ghost" onclick={loadIndex} disabled={loading} title="Read the source again">
-      {loading ? "Analysing…" : "Refresh"}
-    </button>
-  </nav>
-  <DiagramBar {project} {current} bind:against bind:activeView onopen={openFromView} />
+  {#if !at}
+    <DiagramBar {project} {current} bind:against bind:activeView onopen={openFromView} />
+  {/if}
   {#if against && current}
     <DiffPanel
       compare={comparing}
@@ -227,21 +215,21 @@
   {/if}
   {#if notice}<p class="notice-line">{notice}</p>{/if}
   <div class="view">
-    {#if tab === "architecture"}
-      <ArchitectureView {project} {index} onspine={spine} {focusFile} compare={comparing} {showOld}
+    {#if kind === "architecture"}
+      <ArchitectureView {project} {at} {index} onspine={spine} {focusFile} compare={comparing} {showOld}
         oncurrent={(c) => (current = c)} />
     {:else if indexError}
       <div class="notice">
         <p>{indexError}</p>
-        <p class="muted">The Architecture tab works for any repository.</p>
+        <p class="muted">The Architecture diagram works for any repository.</p>
       </div>
     {:else if !index}
       <p class="muted">Analysing what the code does…</p>
-    {:else if tab === "spine"}
-      <SpineView {project} {index} bind:fn bind:query={filter} {onShowClasses} compare={comparing} {showOld}
+    {:else if kind === "spine"}
+      <SpineView {project} {at} {index} bind:fn={() => target, spine} bind:query={filter} {onShowClasses} compare={comparing} {showOld}
         oncurrent={(c) => (current = c)} />
     {:else}
-      <ComponentView {project} {index} bind:scope onspine={spine} {onShowClasses} compare={comparing} {showOld}
+      <ComponentView {project} {at} {index} bind:scope={() => target || "all", (s) => onnavigate("components", s)} onspine={spine} {onShowClasses} compare={comparing} {showOld}
         oncurrent={(c) => (current = c)} />
     {/if}
   </div>
@@ -256,34 +244,6 @@
     padding: 0.75rem 1rem;
     box-sizing: border-box;
     font-size: 0.9rem;
-  }
-  .tabs {
-    display: flex;
-    gap: 0.25rem;
-    align-items: center;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 0.5rem;
-  }
-  .tabs > button:not(.ghost) {
-    border: none;
-    background: none;
-    padding: 0.45rem 0.8rem;
-    cursor: pointer;
-    font: inherit;
-    border-bottom: 2px solid transparent;
-    color: var(--muted);
-  }
-  .tabs > button.active {
-    color: var(--fg);
-    border-bottom-color: var(--accent);
-    font-weight: 600;
-  }
-  .ghost {
-    margin-left: 0.5rem;
-    margin-bottom: 0.25rem;
-  }
-  .grow {
-    flex: 1;
   }
   .view {
     flex: 1;

@@ -1305,7 +1305,7 @@ def spines(
 
     With `--against`, each is compared with an older version, so a pull
     request shows how its main loops and handlers changed. Draw one with
-    `cdec esd <function>`; the Behaviour page of `cdec ui` lists them first.
+    `cdec esd <function>`; the Diagrams page of `cdec ui` lists them first.
     """
     import json
 
@@ -2674,7 +2674,7 @@ def reference_show(
         f"&path={quote(label)}&lang={chosen_lang}"
     )
     typer.echo(f"comparing {source_path} (current) against target {ref_path}; opening {url}")
-    _run_server(host, port, open_url=url)
+    _run_server(host, port, open_url=url, own_state=True)
 
 
 @reference_app.command("test", hidden=True, context_settings=_PASSTHROUGH)
@@ -3508,9 +3508,48 @@ def _opened_as(
     )
 
 
-def _run_server(host: str, port: int, open_url: str | None = None) -> None:
+def _joins_viewer(host: str, port: int, open_url: str | None, own_state: bool) -> bool:
+    """True when a viewer runs on this port and shows `open_url`. An agent starts a viewer
+    with no terminal, so the user often does not know that one runs."""
+    import webbrowser
+
+    from code_constraints.web import client
+
+    base_url = f"http://{host}:{port}"
+    if not client.server_alive(base_url):
+        return False
+    viewer = client.viewer_state(base_url)
+    if not viewer["outdated"] and not own_state:
+        typer.echo(f"a viewer runs already at {base_url} (process {viewer['pid']}): using it")
+        if open_url is not None:
+            webbrowser.open(open_url)
+        return True
+    why = (
+        "runs an older version of code-constraints, and still draws with it"
+        if viewer["outdated"]
+        else "is another process, and cannot show this comparison"
+    )
+    if viewer["pid"]:
+        stop = f"kill {viewer['pid']}" if sys.platform != "win32" else f"taskkill /F /PID {viewer['pid']}"
+    else:
+        stop = (
+            f"kill $(lsof -ti tcp:{port} -sTCP:LISTEN)" if sys.platform != "win32"
+            else f"Stop-Process -Id (Get-NetTCPConnection -LocalPort {port} -State Listen).OwningProcess"
+        )
+    typer.secho(
+        f"the viewer at {base_url} {why}.\n"
+        f"Stop it, and run this command again:\n  {stop}\n"
+        "Or use another port with --port.",
+        fg="red", err=True,
+    )
+    raise typer.Exit(code=1)
+
+
+def _run_server(host: str, port: int, open_url: str | None = None, own_state: bool = False) -> None:
     """Run uvicorn (blocking). If `open_url` is set, pop the browser once the
-    server has had a moment to bind."""
+    server has had a moment to bind. `own_state`: the page needs what this process holds."""
+    if _joins_viewer(host, port, open_url, own_state):
+        return
     import uvicorn
 
     from code_constraints.web import app as web_app

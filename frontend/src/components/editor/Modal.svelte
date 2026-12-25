@@ -5,6 +5,8 @@
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
+
   // Minimal dialog primitive. Backdrop click + Esc close.
   // No focus-trap library: the first input inside is focused on mount, which
   // is enough for the small forms in this editor.
@@ -27,6 +29,19 @@
     return () => void stack.splice(stack.indexOf(me), 1);
   });
 
+  // `autofocus` alone does nothing when a button has the focus, and a button opens most
+  // dialogs. The dialog takes the focus itself, so the user can type at once.
+  let dialog: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (!open || !dialog || dialog.contains(document.activeElement)) return;
+    const box = dialog;
+    // After the form has its values: a field that selects its text on focus needs them.
+    void tick().then(() => {
+      if (!box.contains(document.activeElement))
+        box.querySelector<HTMLElement>(".body :is(input, textarea, select):not([type=checkbox], [type=radio], :disabled)")?.focus();
+    });
+  });
+
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape" && open && stack.at(-1) === me) onclose();
   }
@@ -42,6 +57,7 @@
   ></div>
   <div
     class="dialog"
+    bind:this={dialog}
     style:width={width}
     role="dialog"
     aria-modal="true"

@@ -24,7 +24,12 @@
   import { layerState } from "../../lib/state/editor.svelte";
 
   // View mode names a model (`xmi`). Edit mode gives the graph of the draft (`source`).
-  let { xmi = null, source = null }: { xmi?: XmiInfo | null; source?: ClassGraph | null } = $props();
+  // `inTree`: the page has the saved views in its tree, and a button that saves one.
+  let {
+    xmi = null,
+    source = null,
+    inTree = false,
+  }: { xmi?: XmiInfo | null; source?: ClassGraph | null; inTree?: boolean } = $props();
 
   let graph = $state<ClassGraph | null>(null);
   let error = $state("");
@@ -351,7 +356,7 @@
       </div>
     {/if}
 
-    {#if xmi}<SavedViewsPanel {graph} {xmi} />{/if}
+    {#if xmi}<SavedViewsPanel {graph} {xmi} filesOnly={inTree} />{/if}
     <div class="classes">
       <CollapsibleSection title="Classes" indent>
         <div class="search">

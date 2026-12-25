@@ -9,25 +9,30 @@
     type ReviewStep,
     type Seen,
     type StartInfo,
-    type WalkthroughDocument,
+    type ViewDiagram,
     type WorkspaceView,
     type XmiInfo,
   } from "./lib/api";
-  import { orderPair, reviewNotice, type Side } from "./lib/assets";
-  import { assets, pollProposals, refreshAssets, waiting } from "./lib/state/assets.svelte";
+  import { orderPair, reviewNotice } from "./lib/assets";
+  import { CODE, isKind, sameLoc, UNSAVED, type Loc } from "./lib/explorer";
+  import { askRename, shot, snapshotTarget, takeSnapshot } from "./lib/state/assetActions.svelte";
+  import { assets, pollProposals, refreshAssets, snapshots, waiting } from "./lib/state/assets.svelte";
+  import { forgetViews, syncViews } from "./lib/state/modelViews.svelte";
   import Icon from "./components/journey/Icon.svelte";
-  import GuidePage, { type GuideTarget } from "./components/journey/GuidePage.svelte";
   import RulesPage from "./components/journey/RulesPage.svelte";
-  import TimelineDrawer from "./components/journey/TimelineDrawer.svelte";
   import WizardHost from "./components/journey/WizardHost.svelte";
-  import { closeWizard, wizards } from "./components/journey/wizards.svelte";
+  import { closeWizard, projectChanged, wizards } from "./components/journey/wizards.svelte";
+  import AssetDialogs from "./components/AssetDialogs.svelte";
   import CodebaseForm from "./components/CodebaseForm.svelte";
+  import ComparePage from "./components/ComparePage.svelte";
+  import DiagramsPage from "./components/DiagramsPage.svelte";
   import HomePage, { type HomeIntent } from "./components/HomePage.svelte";
+  import LibraryPage from "./components/LibraryPage.svelte";
+  import OptionsPage from "./components/OptionsPage.svelte";
   import OverviewPage from "./components/OverviewPage.svelte";
-  import DiagramViewer from "./components/DiagramViewer.svelte";
-  import BehaviourPage from "./components/behaviour/BehaviourPage.svelte";
+  import ProjectPage from "./components/ProjectPage.svelte";
+  import TimelinePage from "./components/TimelinePage.svelte";
   import { behaviourNav, openBehaviour } from "./lib/state/behaviourNav.svelte";
-  import ModelBar from "./components/ModelBar.svelte";
   import ReviewPage from "./components/ReviewPage.svelte";
   import EditorPage from "./components/editor/EditorPage.svelte";
   import EditorModals from "./components/editor/EditorModals.svelte";
@@ -41,7 +46,8 @@
     setReview,
     stepOf,
   } from "./lib/state/review.svelte";
-  import { applyWorkspaceState } from "./lib/views";
+  import { classViews, viewKey } from "./lib/state/classViews.svelte";
+  import { applyWorkspaceState, viewOfLayout } from "./lib/views";
   import {
     exploreLink,
     fromQuery,
@@ -52,13 +58,27 @@
     type From,
   } from "./lib/links";
 
-  // One page for each part of a project: the codebase (`guide`, shown as
-  // "Project"), the diagrams (`browse`), the constraints and rules (`rules`),
-  // the check reports (`checks`), and what the code does (`behaviour`: spines,
-  // components, the solution architecture). The timeline is a drawer of the diagrams.
+  // The pages of a project:
+  //   guide     "Project": what the project has. The first page.
+  //   browse    "Diagrams": a tree of the models, and one diagram of one model
+  //   compare   the change from one model to another
+  //   timeline  the snapshots and the plans, in time
+  //   library   every asset, to open, rename and delete
+  //   rules, checks, options
   // `review` shows what an agent shows, and `document` a saved walkthrough
   // (`review.doc`). Both fill the window: the other pages are one click away.
-  type Mode = "guide" | "browse" | "behaviour" | "rules" | "checks" | "editor" | "review" | "document";
+  const PAGES = [
+    ["guide", "Project", "What the project has: diagrams, snapshots, plans, walkthroughs, rules"],
+    ["browse", "Diagrams", "One diagram of one model: the code, a snapshot or a plan"],
+    ["compare", "Compare", "What changed between two models"],
+    ["timeline", "Timeline", "The snapshots and the plans, in time"],
+    ["library", "Library", "Every asset: open it, rename it, delete it"],
+    ["rules", "Rules", "The rules of rules.yaml, the constraint tags in the code, the locks"],
+    ["checks", "Checks", "The report of the check: the rules on a model, against a baseline"],
+  ] as const;
+  type Mode =
+    | "guide" | "browse" | "compare" | "timeline" | "library" | "rules" | "checks" | "options"
+    | "editor" | "review" | "document";
 
   let project = $state<ProjectInfo | null>(null);
   // The folder that `cdec ui` ran in, for the home page.
@@ -69,26 +89,24 @@
   let overview = $state(false);
   // The dialog that sets up a project or adds a codebase.
   let setup = $state<{ site: StartInfo; sources: string[] } | null>(null);
-  // The model of the code: the parse. The project page and the wizards read it.
+  // The model of the code: the parse. A model from another command
+  // (`cdec reference show`) is here too, and has no project (`isSynthetic`).
   let xmi = $state<XmiInfo | null>(null);
-  // False when `xmi` came from another command (a proposal, a comparison).
-  let codeParsed = $state(false);
-  // The diagram page compares `against` (the original) with `shown` (the new
-  // model). Both are model references. `side` chooses what the canvas shows of
-  // the two. `shownXmi` is that diagram, when it is not the plain parse of the
-  // code.
-  let shown = $state("code");
-  let against = $state("");
-  let side = $state<Side>("changes");
-  // The diagrams of this comparison, so a switch of the side is immediate.
-  const frames = new Map<string, XmiInfo>();
-  let loadId = 0;
-  // "Explore" of a review shows the code as a model to look at, not as the
-  // workspace view: the classes of a step must not change the view of the user.
-  let framed = false;
-  let shownXmi = $state<XmiInfo | null>(null);
-  let modelBusy = $state(false);
-  let modelError = $state("");
+  // The Diagrams page: one diagram of one model.
+  let loc = $state<Loc>(CODE);
+  // The classes that the next page with a diagram shows, by qualified name.
+  let focus = $state<string[] | null>(null);
+  // "Explore" of a review shows the code as a model to look at, not in the layout of
+  // the user: the classes of a step must not change that layout.
+  let framed = $state(false);
+  // The Compare page: the new model and the original, as model references.
+  let pair = $state({ show: "", against: "" });
+  // One more when a plan on the canvas changed on the disk.
+  let planStamp = $state(0);
+  // The step that the Timeline page selects, and the open part of two pages.
+  let step = $state("");
+  let librarySection = $state("all");
+  let optionsSection = $state("codebase");
   let mode = $state<Mode>("browse");
   const reading = $derived(mode === "review" || mode === "document");
   // The page that the review covers: "Close" goes back to it.
@@ -101,36 +119,13 @@
   // The workspace view that is open, if the canvas shows a parsed path. The
   // viewer saves it while the user works. A diff or a proposal has none.
   let view = $state<WorkspaceView | null>(null);
-  // The text in the rename field of the header. `null`: the name is not being
-  // edited, the header shows the name and the pencil.
-  let editingName = $state<string | null>(null);
-  let renameError = $state("");
-  // What the guide knows about the project. The guide keeps it current.
+  // The settings and the counts of the project.
   let journey = $state<JourneyStatus | null>(null);
   // True for the next mount of the diagram: it opens in edit mode.
   let openInEdit = $state(false);
-  // The step that the timeline drawer selects when it opens. "" selects nothing.
-  let timelineStart = $state("");
-  // The timeline drawer of the Diagrams page is open. The choice stays for the next visit.
-  let timelineOpen = $state(readFlag("cdec.timeline-open"));
-  $effect(() => writeFlag("cdec.timeline-open", timelineOpen));
-  // A new value mounts the diagram again: an edit that starts on the Diagrams page.
+  // A new value mounts the diagram again, in edit mode.
   let editSeq = $state(0);
-
-  function readFlag(key: string): boolean {
-    try {
-      return localStorage.getItem(key) === "1";
-    } catch {
-      return false;
-    }
-  }
-  function writeFlag(key: string, on: boolean) {
-    try {
-      localStorage.setItem(key, on ? "1" : "0");
-    } catch {
-      // A private window: the drawer forgets its state.
-    }
-  }
+  let journeyError = $state("");
 
   // Leave edit mode, after a question when the draft has edits. False: the user keeps them.
   function leaveEdit(): boolean {
@@ -144,73 +139,120 @@
   // Change the page. The canvas state is one module-level object, so the view
   // of the diagram page must not filter the history or the diff, and a filter
   // from there must not end in the saved view.
-  function go(next: Mode, edit = false) {
+  function go(next: Mode) {
     if (next !== "document") leaveDocument();
     if (next === mode) return;
     // The edit mode is module-level state too. A page that shows a diagram
     // would open on the draft of the editor and not on its own model.
     if (!leaveEdit()) return;
     const reads = next === "review" || next === "document";
-    if (next === "browse" || mode === "browse" || reads || reading)
-      applyWorkspaceState(next === "browse" ? (view?.state ?? null) : null);
+    // The Diagrams page sets the state of its own diagram when it opens.
+    if (mode === "browse" || mode === "compare" || reads || reading) applyWorkspaceState(null);
     if (reads && !reading) behind = mode;
-    openInEdit = edit;
+    if (next !== "browse") openInEdit = false;
     mode = next;
   }
 
-  // The class diagram asks for a behaviour diagram (a right click on a method
-  // or a class): the Behaviour page reads the request and opens it.
+  // Show one diagram of one model on the Diagrams page. `edit` opens it as a draft.
+  // False: the user keeps the edits of another draft.
+  function openLoc(next: Loc, options: { edit?: boolean; focus?: string[] | null; frame?: boolean } = {}): boolean {
+    if (!leaveEdit()) return false;
+    focus = options.focus?.length ? options.focus : null;
+    // Some of the classes, and no saved view that names them: it is not the default view.
+    loc = { ...next, ...(focus && next.kind === "class" ? { view: UNSAVED } : {}) };
+    framed = options.frame ?? false;
+    openInEdit = options.edit ?? false;
+    if (openInEdit) editSeq++;
+    go("browse");
+    return true;
+  }
+
+  // Show two models on the Compare page. The later state is always the new model, or
+  // the colours say the opposite of what happened. `exact` keeps the order: the swap
+  // button, Back, and a goal that the assets do not list yet.
+  function openCompare(show: string, against: string, exact = false, classes: string[] | null = null) {
+    if (!leaveEdit()) return;
+    const [a, b] = against && !exact ? orderPair(show, against, assets.items) : [show, against];
+    pair = { show: a, against: b };
+    focus = classes?.length ? classes : null;
+    go("compare");
+  }
+
+  function openLibrary(section: string) {
+    librarySection = section;
+    go("library");
+  }
+  function openOptions(section: string) {
+    optionsSection = section;
+    go("options");
+  }
+  function openTimeline(next: string) {
+    step = next;
+    go("timeline");
+  }
+
+  // A snapshot or a plan that is gone (deleted here, or by `cdec`) leaves the pages that
+  // show it. An explore link keeps its models: the page says what is missing.
+  const missing = (ref: string) => /^(snapshot|proposal):/.test(ref) && !assets.items.some((m) => m.ref === ref);
+  $effect(() => {
+    if (!project || isSynthetic || !assets.ready || assets.projectId !== project.id || framed) return;
+    if (missing(loc.ref)) {
+      arriving = mode === "browse";
+      loc = CODE;
+    }
+    if (!pair.show || missing(pair.show) || !pair.against || missing(pair.against)) {
+      const newest = snapshots().find((s) => !s.outdated);
+      const against = newest ? `snapshot:${newest.id}` : assets.items.some((m) => m.ref === "reference") ? "reference" : "";
+      if (pair.show !== "code" || pair.against !== against) {
+        arriving = mode === "compare";
+        pair = { show: "code", against };
+      }
+    }
+  });
+
+  // The class diagram, a saved view or a review asks for a behaviour diagram: go to its
+  // place. `BehaviourPage` reads the rest of the request. This runs before the effects
+  // of the pages: the page that is open must not take a request for another model.
   $effect(() => {
     behaviourNav.enabled = !!project && !isSynthetic && ["python", "csharp", "typescript"].includes(project.lang);
   });
   let lastRequest = 0;
-  $effect(() => {
+  $effect.pre(() => {
     const req = behaviourNav.request;
-    if (req && req.seq !== lastRequest) {
-      lastRequest = req.seq;
-      go("behaviour");
-    }
+    if (!req || req.seq === lastRequest) return;
+    lastRequest = req.seq;
+    untrack(() => {
+      if (!openLoc({ ref: req.at || "code", kind: req.tab, target: req.fn ?? req.scope ?? "" })) behaviourNav.request = null;
+    });
   });
 
   // Edit a model on the Diagrams page as a plan. Save writes the plan
   // `plan.name` (a revision), or a new plan that starts from the snapshot `plan.base`.
-  async function editPlan(ref: string, plan: { name: string; base: string }) {
-    if (mode === "browse" && !leaveEdit()) return;
-    await selectModels(ref, "");
-    // On the Diagrams page already: the diagram mounts again, in edit mode.
-    if (mode === "browse") {
-      openInEdit = true;
-      editSeq++;
-    }
-    go("browse", true);
-    // After `go`: leaving edit mode clears the plan target. The diagram
+  function editPlan(ref: string, plan: { name: string; base: string }) {
+    if (!openLoc({ ref, kind: "class", target: "" }, { edit: true })) return;
+    // After `openLoc`: leaving edit mode clears the plan target. The diagram
     // mounts later and reads it when it starts the edit.
     editorState.plan = plan;
   }
-
-  // Open the timeline drawer of the Diagrams page, on a step or on none.
-  function openTimeline(step: string) {
-    go("browse");
-    timelineOpen = true;
-    timelineStart = step;
-  }
-
-  // A step of the timeline shows on the diagram. The drawer gives the exact pair.
-  async function showFromTimeline(show: string, vs: string) {
-    if (!leaveEdit()) return;
-    await selectModels(show, vs, true);
-  }
+  // A new plan from a model. It hangs below its snapshot on the timeline; with no
+  // snapshot, below the newest one.
+  const newPlan = (ref: string) =>
+    editPlan(ref, {
+      name: "",
+      base: ref.startsWith("snapshot:") ? ref.slice(9) : (assets.timeline?.plans.find((p) => p.ref === ref)?.base ?? ""),
+    });
 
   // ---- the browser history ----------------------------------------------
-  // Each page, and each pair of models on the Diagrams page, is one entry of
-  // the browser history, so Back and Forward move between them. The entry
+  // Each page, each diagram and each comparison is one entry of the browser
+  // history, so Back and Forward move between them. The entry
   // holds the project, so Back also goes from the home page to a project.
   type NavState = {
     page: Mode | "home" | "overview";
     project?: ProjectInfo;
     root?: string; // of the overview
-    shown?: string;
-    against?: string;
+    loc?: Loc;
+    pair?: { show: string; against: string };
+    section?: string; // of the Library and the Options
     doc?: string; // the id of a saved walkthrough, and its step
     step?: number;
   };
@@ -227,12 +269,29 @@
   let restoring = $state(!!(savedState?.project || savedState?.root));
   // A new tab with no deep link: the app looks for the project of this folder.
   let landing = $state(!savedState && !window.location.search);
-  const navKey = (s: NavState | null) =>
-    s?.root ? `overview|${s.root}` : !s?.project ? "home" : `${s.project.id}|${s.page}${s.page === "browse" ? `|${s.shown}|${s.against}` : s.page === "document" ? `|${s.doc}` : ""}`;
+  // The page opened another diagram than the user asked for: that is no new entry.
+  let arriving = false;
+  const navKey = (s: NavState | null) => {
+    if (s?.root) return `overview|${s.root}`;
+    if (!s?.project) return "home";
+    const place =
+      s.page === "browse"
+        ? `${s.loc?.ref}|${s.loc?.kind}|${s.loc?.target}|${s.loc?.view ?? ""}`
+        : s.page === "compare"
+          ? `${s.pair?.show}|${s.pair?.against}`
+          : s.page === "document"
+            ? s.doc
+            : (s.section ?? "");
+    return `${s.project.id}|${s.page}|${place}`;
+  };
   const navState = (): NavState =>
     project
       ? {
-          page: mode, project: $state.snapshot(project), shown, against,
+          page: mode, project: $state.snapshot(project),
+          ...(mode === "browse" ? { loc: $state.snapshot(loc) } : {}),
+          ...(mode === "compare" ? { pair: $state.snapshot(pair) } : {}),
+          ...(mode === "library" ? { section: librarySection } : {}),
+          ...(mode === "options" ? { section: optionsSection } : {}),
           ...(reading ? { step: review.step } : {}),
           ...(review.doc ? { doc: review.doc.record.id } : {}),
         }
@@ -260,10 +319,11 @@
 
   $effect(() => {
     const now = navState();
-    // While the drawer selects a step from another page, the page is in between: no entry.
-    if (restoring || landing || timelineStart || editorOnly || autoloading) return;
+    if (restoring || landing || editorOnly || autoloading) return;
     const address = addressOf(now);
-    if (navKey(history.state) !== navKey(now)) history.pushState(now, "", address);
+    const replaces = arriving;
+    arriving = false;
+    if (navKey(history.state) !== navKey(now)) history[replaces ? "replaceState" : "pushState"](now, "", address);
     // A reload and Back go to the step that the user read.
     // Before a project is open, the address is still the deep link that opens it.
     else if ((now.step && now.step !== history.state.step) || (now.project && address !== window.location.pathname + window.location.search))
@@ -285,11 +345,18 @@
       if (project?.id !== to.project.id && !(await openPath(to.project, "project"))) return;
       if (to.page === "document") return void (await openWalkthrough(to.doc ?? "", to.step));
       if (to.page === "review") return void (await openReview(to.step));
-      if (to.page === "browse" && (to.shown !== shown || to.against !== against))
-        await selectModels(to.shown ?? "code", to.against ?? "", true);
-      // An entry of the old Timeline page opens the Diagrams page with the drawer.
-      if ((to.page as string) === "history") openTimeline("");
-      else go(to.page as Mode);
+      // The entries of an older version have other pages: the diagram of a behaviour
+      // page was no part of the entry, and the timeline was a part of the diagrams.
+      const old = to as { page: string; shown?: string };
+      if (to.page === "browse") openLoc(to.loc ?? { ...CODE, ref: old.shown || "code" });
+      else if (to.page === "compare" && to.pair) openCompare(to.pair.show, to.pair.against, true);
+      else if (old.page === "behaviour") openLoc({ ref: "code", kind: "spine", target: "" });
+      else if (old.page === "history") go("timeline");
+      else {
+        if (to.page === "library") librarySection = to.section ?? "all";
+        if (to.page === "options") optionsSection = to.section ?? "codebase";
+        go(to.page as Mode);
+      }
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -347,9 +414,14 @@
   async function onFolders(root: string) {
     const found = await api.start(root).catch(() => null);
     const row = found?.codebases.find((c) => c.name === (project?.codebase ?? ""));
-    if (row && project && row.path !== project.path) await openPath(row, "project", true);
+    if (row && project && row.path !== project.path) await openCodebase(row);
     else await reparse();
+    projectChanged(); // the snapshots of the old folders are outdated now
   }
+
+  // The language changed. The id of a project has its language in it, so the
+  // project opens again, on the same page.
+  const onLanguage = (next: ProjectInfo) => openCodebase({ ...next, name: next.codebase, folders: [], error: "" });
 
   async function setUpIn(root: string, sources: string[]) {
     try {
@@ -403,92 +475,25 @@
     }
   }
 
-  // Load what the canvas shows of the two models. With two models the canvas
-  // stays on one diagram component, so positions survive a switch of the side.
-  async function loadSide() {
+  // A proposal opens with its own comparison and its own classes.
+  const reviewProposal = (m: ModelChoice) => openCompare(m.ref, m.against || "code", false, m.focus);
+
+  // A saved view: its classes on the class diagram of the code, or one of its other
+  // diagrams.
+  function openView(filename: string, diagram?: ViewDiagram, ref = "code") {
     if (!project) return;
-    const id = ++loadId;
-    const show = side === "before" ? against : shown;
-    const vs = side === "changes" ? against : "";
-    modelError = "";
-    modelBusy = true;
-    try {
-      if (show === "code" && !against && !framed) {
-        if (!codeParsed) {
-          xmi = await api.parse(project.id);
-          codeParsed = true;
-        }
-        if (id === loadId) shownXmi = null;
-      } else {
-        const key = `${show}|${vs}`;
-        const frame = frames.get(key) ?? (await api.showModel(project.id, show, vs));
-        frames.set(key, frame);
-        if (id === loadId) shownXmi = frame;
-      }
-    } catch (e) {
-      if (id === loadId) modelError = (e as Error).message;
-    } finally {
-      if (id === loadId) modelBusy = false;
+    if (diagram) {
+      const target = diagram.kind === "spine" ? { fn: diagram.target } : diagram.kind === "components" ? { scope: diagram.target } : {};
+      return openBehaviour({ tab: diagram.kind, ...target, at: "", view: filename });
     }
-  }
-
-  // Choose the models of the diagram page. The later state is always the new
-  // model, or the colours say the opposite of what happened. `exact` keeps the
-  // order: the swap button, and a goal that the assets do not list yet.
-  async function selectModels(show: string, vs: string, exact = false, asFrame = false) {
-    framed = asFrame;
-    [shown, against] = vs && !exact ? orderPair(show, vs, assets.items) : [show, vs];
-    side = "changes";
-    frames.clear();
-    await loadSide();
-  }
-
-  function selectSide(next: Side) {
-    side = next;
-    void loadSide();
-  }
-
-  async function fromGuide(target: GuideTarget) {
-    if (target === "edit") {
-      // A plan grows from the plan: with an open goal, edit the goal. With no
-      // goal, edit a copy of the code.
-      await selectModels(journey?.goal ? "reference" : "code", "");
-      go("browse", true);
-    } else if (target === "history") openTimeline("");
-    else go(target === "diagram" ? "browse" : target);
-  }
-
-  // Open an asset of a list on the diagram page. A proposal asks for its own
-  // comparison and its own classes. `against` replaces the comparison.
-  async function openAsset(model: ModelChoice, vs = model.against) {
-    if (!project) return;
-    if (model.kind === "view") {
-      try {
-        const saved = await api.getView(project.id, model.ref.slice("view:".length));
-        setPendingFocus(saved.visible);
-      } catch (e) {
-        modelError = (e as Error).message;
-        return;
-      }
-      await selectModels("code", "");
-    } else {
-      setPendingFocus(model.focus);
-      await selectModels(model.ref, vs);
-    }
-    go("browse");
-    // A filter of the workspace view must not hide the classes of another model.
-    if (shown !== "code" || against) applyWorkspaceState(null);
+    openLoc({ ...CODE, ref, view: filename });
   }
 
   // The user decided on the proposal on the canvas. Show what comes next: the
   // goal against the code, or the code.
-  async function onProposalDecided(decision: "accepted" | "dismissed") {
-    applyWorkspaceState(decision === "accepted" ? null : (view?.state ?? null));
-    await selectModels(
-      decision === "accepted" ? "reference" : "code",
-      decision === "accepted" ? "code" : "",
-      true,
-    );
+  function onProposalDecided(decision: "accepted" | "dismissed") {
+    if (decision === "accepted") openCompare("reference", "code", true);
+    else openLoc(CODE);
   }
 
   // ---- the review of an agent --------------------------------------------
@@ -517,15 +522,34 @@
   // reads the document, and the code of that time is in it.
   async function openWalkthrough(id: string, step = 1) {
     if (!project || !leaveEdit()) return;
-    walkthroughError = "";
+    pageError = "";
     try {
       enterDocument(await api.walkthrough(project.id, id), step);
       go("document");
     } catch (e) {
-      walkthroughError = (e as Error).message;
+      pageError = (e as Error).message;
     }
   }
-  let walkthroughError = $state("");
+  let pageError = $state("");
+
+  // The pages come from the disk, and the diagrams from a process that can be older: an
+  // agent starts a viewer that no terminal shows, and an update does not stop it.
+  const KILL = navigator.platform.startsWith("Win") ? "taskkill /F /PID" : "kill";
+  let oldViewer = $state<{ pid: number | null } | null>(null);
+  async function checkViewer() {
+    try {
+      const r = await fetch("/api/viewer");
+      const now = r.ok ? await r.json() : { pid: null, outdated: r.status === 404 };
+      oldViewer = now.outdated ? now : null;
+    } catch {
+      // No viewer answers. Each page says it with its own error.
+    }
+  }
+  $effect(() => {
+    void checkViewer();
+    window.addEventListener("focus", checkViewer);
+    return () => window.removeEventListener("focus", checkViewer);
+  });
 
   // "Explore this diagram": a new tab with the page that has all the tools, and a
   // link back to this step. The walkthrough stays open in its own tab.
@@ -541,22 +565,19 @@
   }
 
   // The same classes, in the full model, on the page with all the tools.
-  async function exploreNow(ask: Explore) {
-    const { diagram, target, show, against: vs } = ask;
+  function exploreNow(ask: Explore) {
+    const { diagram, target, show, against } = ask;
     if (diagram === "spine" || diagram === "components" || diagram === "architecture") {
       const key = { spine: "fn", components: "scope", architecture: "focusFile" }[diagram];
-      return openBehaviour({ tab: diagram, [key]: target, against: vs });
+      const at = !against && show.startsWith("snapshot:") ? show : "";
+      return openBehaviour({ tab: diagram, [key]: target, against, at });
     }
-    setPendingFocus(diagram === "class" ? ask.focus : null);
+    if (!isKind(diagram)) return;
+    const classes = diagram === "class" ? ask.focus : null;
+    framed = true;
+    if (!against) return void openLoc({ ref: show, kind: diagram, target }, { focus: classes, frame: true });
+    openCompare(show, against, false, classes);
     diagramState.pendingDiagram = { diagram, ...(target ? { name: target } : {}) };
-    await selectModels(show, vs, true, true);
-    if (modelError) {
-      // Nothing takes these requests now. They must not act on the next model.
-      setPendingFocus(null);
-      diagramState.pendingDiagram = null;
-    }
-    go("browse");
-    applyWorkspaceState(null);
   }
 
   // The link of an explore tab back to its step. In this tab: no new load.
@@ -569,8 +590,7 @@
 
   function openDecision(d: Seen) {
     if (!d.ref.startsWith("history:")) return openWalkthrough(d.ref, d.step);
-    void selectModels(d.ref, "", true);
-    go("browse");
+    openLoc({ ref: d.ref, kind: "class", target: "" });
   }
 
   $effect(() => {
@@ -578,19 +598,28 @@
     if (id) return untrack(() => followReview(id, onReviewPush));
   });
 
-  // The Checks page asks for the classes of its issues on the class diagram.
-  async function onShowClasses(qualifiedNames: string[]) {
-    if (qualifiedNames.length === 0) return;
-    setPendingFocus(qualifiedNames);
-    await selectModels("code", "");
-    go("browse");
+  // Show these classes on the class diagram: the issues of a check, or the class of a
+  // function. `ref` is the model.
+  function showClasses(qualifiedNames: string[], ref = "code") {
+    if (qualifiedNames.length > 0) openLoc({ ref, kind: "class", target: "" }, { focus: qualifiedNames });
   }
 
-  // A wizard asks for the code against the reference on the diagram page.
-  async function showOnDiagram() {
-    await selectModels("reference", "code");
-    go("browse");
-  }
+  $effect(() => {
+    const id = project && !isSynthetic ? project.id : null;
+    void wizards.done; // a page changed the project: read the counts again
+    if (!id) return;
+    api
+      .journey(id)
+      .then((s) => project?.id === id && ((journey = s), (journeyError = "")))
+      .catch((e: Error) => project?.id === id && (journeyError = e.message));
+  });
+  const codeFolders = $derived((journey?.diagrams_folders ?? []).map((f) => (f === "." ? (project?.path ?? f) : f)));
+
+  // The trees read the diagrams of each model again after a new parse.
+  $effect.pre(() => {
+    const [id, code] = [project?.id, xmi?.id];
+    if (id && code) untrack(() => syncViews(id, code));
+  });
 
   // A project with no `.cdec/` opens on the guide, once. After that the path
   // opens on its diagram, and the guide is one click away.
@@ -609,20 +638,30 @@
   function launch(intent: HomeIntent) {
     leaveDocument();
     view = intent.kind === "parse" ? (intent.view ?? null) : null;
-    cancelRename();
     // Every launch starts from the state of its view, or from a clean canvas.
     // The canvas state is one module-level object, so without this the filter
     // of the last project stays on the next one.
     applyWorkspaceState(view?.state ?? null);
     journey = null;
     openInEdit = false;
-    shownXmi = null;
-    against = "";
-    side = "changes";
-    frames.clear();
-    modelError = "";
-    shown = intent.kind === "parse" ? "code" : "given";
-    codeParsed = intent.kind === "parse";
+    const first = view?.state?.diagram;
+    loc = first && isKind(first.diagram) ? { ref: "code", kind: first.diagram, target: first.name ?? "", view: viewOfLayout(view?.state) } : CODE;
+    if (intent.kind === "parse") {
+      const key = (v: string) => viewKey(intent.project.id, "code", v);
+      const home = view?.state?.home ?? (loc.view ? {} : view?.state?.nodePositions);
+      classViews.homes[key("")] = new Map(loc.kind === "class" ? Object.entries(home ?? {}) : []);
+      // The project opens with every class. The filter of the last visit is one row below
+      // it in the tree. A layout that the user chose on the home page opens as it was.
+      if (loc.view === UNSAVED && intent.landing === "project") {
+        classViews.drafts[key(UNSAVED)] = { visible: diagramState.visibleClassIds, positions: diagramState.nodePositions, moved: false };
+        loc.view = "";
+      }
+    }
+    pair = { show: "", against: "" };
+    focus = null;
+    framed = false;
+    step = "";
+    pageError = "";
     if (intent.kind === "editor") {
       newBlank();
       setMode("edit");
@@ -645,45 +684,27 @@
     if (intent.kind === "parse") void loadSite(intent.project);
   }
 
+  // The short name of the project in the header.
+  const projectName = $derived(
+    (site?.root ?? project?.path ?? "").split("/").filter(Boolean).at(-1) ?? "",
+  );
+
   // Synthetic projects (uploaded-XMI diffs) have ids starting with `u` and a
   // placeholder path. They can't be re-parsed or diffed against git refs.
   const isSynthetic = $derived(
     !!project && (project.path.startsWith("uploaded:") || project.id.startsWith("u")),
   );
 
+  let parsing = $state(false);
   async function reparse() {
     if (!project) return;
+    parsing = true;
     try {
       xmi = await api.parse(project.id);
-      codeParsed = true;
-      shownXmi = null;
-      shown = "code";
-      against = "";
-      side = "changes";
-      frames.clear();
-      modelError = "";
     } catch (e) {
-      error = (e as Error).message;
-    }
-  }
-
-  function cancelRename() {
-    editingName = null;
-    renameError = "";
-  }
-
-  // Rename the open view in place (Enter or the OK button). A name the server
-  // refuses stays in the field with the reason, so the user can correct it.
-  async function renameView() {
-    if (!project || !view || editingName === null) return;
-    const name = editingName.trim();
-    if (name === view.name) return cancelRename();
-    try {
-      const saved = await api.saveWorkspaceView(project.id, view.id, { name });
-      view.name = saved.name;
-      cancelRename();
-    } catch (e) {
-      renameError = (e as Error).message;
+      pageError = (e as Error).message;
+    } finally {
+      parsing = false;
     }
   }
 
@@ -695,7 +716,6 @@
     overview = false;
     xmi = null;
     view = null;
-    cancelRename();
     editorOnly = false;
     setMode("view");
     error = "";
@@ -710,29 +730,30 @@
   const pending = $derived(project && assets.projectId === project.id ? waiting() : []);
   const notice = $derived(reviewNotice(pending));
   const noticeKey = $derived(pending.map((m) => m.ref).join("|"));
-  // The Project page lists them, the diagram of a proposal has its own bar, and
-  // in a review the agent leads to it.
+  // The Project page and the Library list them, the diagram of a proposal has its own
+  // bar, and in a review the agent leads to it.
   const showNotice = $derived(
     pending.length > 0 &&
       noticeKey !== hiddenNotice &&
       mode !== "guide" &&
+      mode !== "library" &&
       !reading &&
-      !(mode === "browse" && pending.some((m) => m.ref === shown)),
+      !pending.some((m) => m.ref === (mode === "browse" ? loc.ref : mode === "compare" ? pair.show : "")),
   );
 
   $effect(() => {
     const id = project && !isSynthetic ? project.id : null;
     void wizards.done; // a page changed the models of the project
+    void review.data?.is_saved; // a save adds a walkthrough
     if (!id) return;
     refreshAssets(id).catch(() => {});
     const timer = setInterval(async () => {
       try {
         const changed = await pollProposals(id);
+        if (!changed.length) return;
+        forgetViews(changed);
         // A new push of the proposal on the canvas refreshes the diagram.
-        if (changed.includes(shown) || changed.includes(against)) {
-          frames.clear();
-          await loadSide();
-        }
+        if ([loc.ref, pair.show, pair.against].some((ref) => changed.includes(ref))) planStamp++;
       } catch {
         // The server is away for a moment. The next round tries again.
       }
@@ -745,9 +766,16 @@
   });
 
   function reviewNow() {
-    if (pending.length === 1) void openAsset(pending[0]);
-    else go("guide");
+    if (pending.length === 1) reviewProposal(pending[0]);
+    else openLibrary("review");
   }
+
+  // The message about a new snapshot goes away by itself.
+  $effect(() => {
+    if (!shot.message) return;
+    const timer = setTimeout(() => (shot.message = ""), 15000);
+    return () => clearTimeout(timer);
+  });
 
   // ---- proposal live-refresh -------------------------------------------
   // When entered via a `cdec propose` deep link (?proposal=1), poll the
@@ -843,7 +871,8 @@
       } else if (isReview && project) {
         await openReview(step);
       } else if (ask && project) {
-        await exploreNow(ask);
+        exploreNow(ask);
+        await tick(); // A behaviour diagram opens from an effect.
         history.replaceState(navState(), "");
         exploredKey = navKey(navState());
       }
@@ -870,16 +899,15 @@
 <div class="app">
   {#if !reading}
   <header>
-    <h1>code-constraints</h1>
+    <button class="home" onclick={reset} title="All projects">code-constraints</button>
     {#if overview && site}
       <span class="path" title={site.root}>{site.root}</span>
-      <button class="reset end" onclick={reset}>Home</button>
     {/if}
     {#if project}
-      <span class="path" title={project.path}>{project.path}
-        <span class="lang">{project.lang}</span>
-      </span>
+      <span class="sep" aria-hidden="true">/</span>
+      <span class="name" title={project.path}>{projectName}</span>
       {#if site && site.codebases.length > 1 && !isSynthetic}
+        <span class="sep" aria-hidden="true">/</span>
         <select
           class="codebase"
           aria-label="Codebase"
@@ -891,107 +919,47 @@
           <option value="/all">All codebases…</option>
         </select>
       {/if}
-      {#if view && mode === "browse" && !shownXmi && editingName === null}
-        <span class="view-title">
-          <span
-            class="view-name"
-            title="{view.name} — the viewer saves this view while you work">{view.name}</span
-          >
-          <button
-            class="rename-btn"
-            title="Rename this view"
-            aria-label="Rename this view"
-            onclick={() => (editingName = view!.name)}>✎</button
-          >
-        </span>
-      {:else if view && mode === "browse" && !shownXmi}
-        <!-- A form: Enter in the field and the OK button both submit it. -->
-        <form
-          class="view-title"
-          onsubmit={(e) => {
-            e.preventDefault();
-            void renameView();
-          }}
-        >
-          <!-- svelte-ignore a11y_autofocus -->
-          <input
-            class="view-name-input"
-            aria-label="View name"
-            maxlength="80"
-            autofocus
-            bind:value={editingName}
-            onfocus={(e) => e.currentTarget.select()}
-            onkeydown={(e) => e.key === "Escape" && cancelRename()}
-          />
-          <button type="submit" class="rename-ok" title="Rename the view (Enter)">OK</button>
-          {#if renameError}<span class="rename-error" role="alert">{renameError}</span>{/if}
-        </form>
-      {/if}
-      <nav>
-        {#if !isSynthetic}
-          <button
-            class:active={mode === "guide"}
-            onclick={() => go("guide")}
-            title="The diagrams and files of the project, the progress, and every task"
-            >Project{#if pending.length > 0}<span
-                class="count"
-                aria-label="{pending.length} to review">{pending.length}</span
-              >{/if}</button
-          >
-        {/if}
-        <button
-          class:active={mode === "browse"}
-          onclick={() => go("browse")}
-          title="The model of the code, the target, a snapshot. Show one, or compare two."
-          >Diagrams</button
-        >
-        {#if !isSynthetic}
-          <button
-            class:active={mode === "behaviour"}
-            onclick={() => go("behaviour")}
-            title="What the code does: execution spines, the component view, the services and their relations"
-            >Behaviour</button
-          >
-          <button
-            class:active={mode === "rules"}
-            onclick={() => go("rules")}
-            title="The rules of rules.yaml, the constraint tags in the code, the locks"
-            >Rules</button
-          >
-          <button
-            class:active={mode === "checks"}
-            onclick={() => go("checks")}
-            title="The report of the check: the rules on a model, against a baseline"
-            >Checks</button
-          >
+      {#if !isSynthetic}
+        <nav aria-label="The pages of the project">
+          {#each PAGES as [id, label, hint] (id)}
+            <button class:active={mode === id} aria-current={mode === id ? "page" : undefined} title={hint} onclick={() => go(id)}
+              >{label}{#if id === "guide" && pending.length > 0}<span class="count" aria-label="{pending.length} to review">{pending.length}</span
+                >{/if}</button
+            >
+          {/each}
           {#if review.data}
             <button onclick={() => openReview(review.step)} title="What the agent shows you, and your comments">Review</button>
           {/if}
-        {/if}
-      </nav>
-      {#if !isSynthetic}
-        <button class="ghost" onclick={reparse} title="Read the source code again"
-          >Re-parse</button
+        </nav>
+        <button class="tool" disabled={parsing} onclick={reparse} title="Read the source code again" aria-label="Read the source code again"
+          ><Icon name="refresh" size={17} /></button
         >
-      {/if}
-      {#if xmi}
-        <a
-          class="export"
-          href={`/api/xmi/${xmi.id}/source`}
-          download={`${xmi.id}.xmi`}
-          title="Download the XMI for the current view (equivalent to cdec parse --out)"
+        <button
+          class="tool"
+          class:active={mode === "options"}
+          aria-current={mode === "options" ? "page" : undefined}
+          onclick={() => openOptions(optionsSection)}
+          title="Options: the language, the code folders, the engine, the automatic checks"><Icon name="gear" size={17} /> Options</button
         >
-          Download XMI
-        </a>
+      {:else if xmi}
+        <a class="tool end" href={`/api/xmi/${xmi.id}/source`} download={`${xmi.id}.xmi`}>Download the XMI</a>
       {/if}
-      <button class="reset" onclick={reset}>Home</button>
     {/if}
   </header>
   {/if}
-  {#if walkthroughError}
+  {#if oldViewer}
     <div class="review-notice" role="alert">
-      <span class="grow">{walkthroughError}</span>
-      <button onclick={() => (walkthroughError = "")}>Close</button>
+      <span class="grow"
+        >This viewer runs an older version of code-constraints than the one that is installed, so its diagrams are the old ones.
+        Stop it{#if oldViewer.pid}&nbsp;with <code>{KILL} {oldViewer.pid}</code>{/if}, then run
+        <code>cdec ui</code> again and reload this page.</span
+      >
+    </div>
+  {/if}
+  {#if pageError}
+    <div class="review-notice" role="alert">
+      <span class="grow">{pageError}</span>
+      <button onclick={() => (pageError = "")}>Close</button>
     </div>
   {/if}
   {#if showNotice}
@@ -1041,24 +1009,80 @@
     {:else if error}
       <p class="error">{error}</p>
     {:else if mode === "guide"}
-      <GuidePage
+      <ProjectPage
         {project}
-        {xmi}
-        bind:status={journey}
-        onGo={fromGuide}
-        onOpen={openAsset}
-        {onFolders}
-        onSetUp={setUpIn}
-        onTimeline={openTimeline}
-        onEdit={editPlan}
-        onWalkthrough={openWalkthrough}
+        status={journey}
+        name={projectName}
+        several={(site?.codebases.length ?? 0) > 1}
+        error={journeyError}
+        onopen={openLoc}
+        oncompare={openCompare}
+        onreview={reviewProposal}
+        onview={openView}
+        onwalkthrough={openWalkthrough}
+        onplan={newPlan}
+        ontimeline={openTimeline}
+        onlibrary={openLibrary}
+        onoptions={openOptions}
+        ongo={go}
+        onsetup={setUpIn}
+        onlanguage={onLanguage}
       />
-    {:else if mode === "behaviour"}
-      <BehaviourPage {project} {onShowClasses} />
+    {:else if mode === "compare"}
+      <ComparePage
+        {project}
+        show={pair.show}
+        against={pair.against}
+        stamp={`${xmi?.id}|${planStamp}`}
+        bind:focus
+        onselect={openCompare}
+        onopen={(ref) => openLoc({ ref, kind: "class", target: "" })}
+        ondecided={onProposalDecided}
+      />
+    {:else if mode === "timeline"}
+      <TimelinePage
+        {project}
+        bind:step
+        onopen={openLoc}
+        oncompare={openCompare}
+        onEdit={editPlan}
+        onoptions={openOptions}
+        onlibrary={openLibrary}
+      />
+    {:else if mode === "library"}
+      <LibraryPage
+        {project}
+        section={librarySection}
+        onsection={(id) => (librarySection = id)}
+        onopen={openLoc}
+        oncompare={openCompare}
+        onreview={reviewProposal}
+        onview={openView}
+        onwalkthrough={openWalkthrough}
+        onplan={newPlan}
+        ontimeline={openTimeline}
+      />
+    {:else if mode === "options"}
+      <OptionsPage
+        {project}
+        {site}
+        status={journey}
+        {xmi}
+        section={optionsSection}
+        onsection={(id) => (optionsSection = id)}
+        onstatus={(next) => (journey = next)}
+        onlanguage={onLanguage}
+        onfolders={onFolders}
+        oncodebase={(c) => openCodebase(c)}
+        onsetup={setUpIn}
+        onreparse={reparse}
+        onreference={() => openLoc({ ref: "reference", kind: "class", target: "" })}
+        onlibrary={openLibrary}
+      />
     {:else if mode === "rules"}
-      <RulesPage {project} {xmi} section="rules" onSetUp={() => go("guide")} onGo={go} {onShowClasses} />
+      <RulesPage {project} {xmi} section="rules" onSetUp={() => go("guide")} onGo={go} onShowClasses={showClasses} />
     {:else if mode === "checks"}
-      <RulesPage {project} {xmi} section="checks" onSetUp={() => go("guide")} onGo={go} {onShowClasses} />
+      <RulesPage {project} {xmi} section="checks" onSetUp={() => go("guide")} onGo={go} onShowClasses={showClasses} />
     {:else if reading && (review.doc ?? review.data)}
       <ReviewPage
         {project}
@@ -1069,48 +1093,36 @@
         onclose={() => go(behind)}
       />
     {:else if mode === "browse"}
-      <div class="diagrams">
-        {#if !isSynthetic}
-          <ModelBar
-            {project}
-            show={shown}
-            {against}
-            busy={modelBusy}
-            error={modelError}
-            {side}
-            diff={side === "changes" && against ? shownXmi : null}
-            onselect={selectModels}
-            onside={selectSide}
-            onswap={() => selectModels(against, shown, true)}
-            onopen={openAsset}
-            ondecided={onProposalDecided}
-          />
-        {/if}
-        <div class="canvas">
-          <!-- The workspace view belongs to the parse of the code. Another
-               model is a diagram to look at: the viewer does not save it. -->
-          {#key editSeq}
-            {#if shownXmi}
-              <DiagramViewer xmi={shownXmi} startInEdit={openInEdit} />
-            {:else if xmi}
-              <DiagramViewer {xmi} bind:view startInEdit={openInEdit} />
-            {/if}
-          {/key}
-        </div>
-        {#if !isSynthetic}
-          <TimelineDrawer
-            {project}
-            {shown}
-            {against}
-            bind:open={timelineOpen}
-            start={timelineStart}
-            onstarted={() => (timelineStart = "")}
-            onSetUp={() => go("guide")}
-            onShow={showFromTimeline}
-            onEdit={editPlan}
-          />
-        {/if}
-      </div>
+      <DiagramsPage
+        {project}
+        {xmi}
+        {loc}
+        bind:view
+        bind:focus
+        folders={codeFolders}
+        {framed}
+        startInEdit={openInEdit}
+        {editSeq}
+        stamp={planStamp}
+        busy={shot.busy}
+        synthetic={isSynthetic}
+        onopen={(next) => {
+          if (!sameLoc(next, loc) || framed || editorState.mode === "edit") openLoc(next);
+        }}
+        onarrive={(next) => {
+          arriving = true;
+          loc = next;
+        }}
+        onview={openView}
+        oncompare={openCompare}
+        onplan={newPlan}
+        onsnapshot={() => project && takeSnapshot(project.id)}
+        onlibrary={openLibrary}
+        onoptions={() => openOptions("codebase/language")}
+        onlanguage={onLanguage}
+        ondecided={onProposalDecided}
+        onShowClasses={(names) => showClasses(names, loc.ref)}
+      />
     {/if}
   </div>
 </div>
@@ -1119,15 +1131,25 @@
   <WizardHost
     {project}
     {xmi}
-    onParsed={(x) => {
-      xmi = x;
-      codeParsed = true;
-    }}
-    onShow={showOnDiagram}
+    onParsed={(x) => (xmi = x)}
+    onShow={() => openCompare("reference", "code")}
   />
+  {#if shot.message || shot.error}
+    <div class="toast" class:bad={!!shot.error} role="status">
+      <Icon name="camera" />
+      <span class="grow">{shot.error || shot.message}</span>
+      {#if shot.taken}
+        {@const s = shot.taken}
+        <button onclick={() => ((shot.message = ""), openLoc({ ref: `snapshot:${s.id}`, kind: "class", target: "" }))}>Open</button>
+        <button onclick={() => ((shot.message = ""), askRename(snapshotTarget(s)))}>Rename…</button>
+      {/if}
+      <button aria-label="Close" onclick={() => (shot.message = shot.error = "")}>×</button>
+    </div>
+  {/if}
 {/if}
 
 <EditorModals />
+{#if project}<AssetDialogs {project} />{/if}
 
 {#if setup}
   <CodebaseForm
@@ -1165,26 +1187,44 @@
   header {
     display: flex;
     align-items: center;
-    gap: 1rem;
-    padding: 0.75rem 1.25rem;
+    gap: 0.6rem;
+    padding: 0.5rem 1rem;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
-  h1 { margin: 0; font-size: 1.1rem; white-space: nowrap; }
-  /* The path gives way first: the page names and the actions stay on one line. */
+  .home {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .home:hover {
+    color: var(--accent);
+  }
+  .sep {
+    color: var(--muted);
+  }
   header button,
-  header .export {
+  header .tool {
     white-space: nowrap;
     flex-shrink: 0;
   }
-  nav { flex-shrink: 0; }
+  /* The name gives way first: the page names stay on one line. */
+  .name {
+    font-weight: 600;
+    min-width: 3rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .path {
     color: var(--muted);
     font-size: 0.875rem;
     font-family: ui-monospace, SFMono-Regular, monospace;
-    max-width: 40rem;
-    min-width: 4rem;
-    flex-shrink: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1193,135 +1233,54 @@
     font: inherit;
     font-size: 0.85rem;
     font-weight: 600;
-    padding: 0.25rem 0.4rem;
+    padding: 0.2rem 0.4rem;
     border: 1px solid var(--border);
     border-radius: 4px;
     background: var(--surface);
     color: var(--fg);
     flex-shrink: 0;
   }
-  .view-title {
+  nav {
+    display: flex;
+    gap: 0.15rem;
+    margin: 0 auto 0 1rem;
+    flex-shrink: 0;
+  }
+  nav button,
+  .tool {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    margin: 0;
-    flex-shrink: 0;
-  }
-  .view-name {
-    font-size: 0.875rem;
-    font-weight: 600;
-    max-width: 16rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .rename-btn {
-    background: transparent;
-    border: 1px solid transparent;
+    gap: 0.35rem;
+    background: none;
+    border: 0;
     border-radius: 4px;
-    padding: 0 0.3rem;
-    cursor: pointer;
-    color: var(--muted);
-    font-size: 0.85rem;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.88rem;
     line-height: 1.4;
-  }
-  .rename-btn:hover {
-    background: var(--hover);
-    color: var(--fg);
-  }
-  .view-name-input {
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 600;
-    width: 14rem;
-    padding: 0.15rem 0.4rem;
-    border: 1px solid var(--accent);
-    border-radius: 4px;
-    background: var(--surface);
-    color: var(--fg);
-  }
-  .rename-ok {
-    background: var(--accent);
-    color: white;
-    border: 1px solid var(--accent);
-    border-radius: 4px;
-    padding: 0.15rem 0.55rem;
-    cursor: pointer;
-    font-size: 0.8rem;
-    line-height: 1.4;
-  }
-  .rename-ok:hover {
-    background: #1d4ed8;
-  }
-  .rename-error {
-    color: #c63a3a;
-    font-size: 0.78rem;
-    white-space: nowrap;
-  }
-  .lang {
-    background: var(--hover);
-    border-radius: 4px;
-    padding: 0.05rem 0.4rem;
-    margin-left: 0.4rem;
-    font-size: 0.75rem;
-    color: var(--fg);
-  }
-  nav { margin-left: auto; display: flex; gap: 0.25rem; }
-  nav button,
-  .ghost,
-  .reset,
-  .export {
-    background: transparent;
-    border: 1px solid var(--border);
-    padding: 0.3rem 0.75rem;
-    border-radius: 4px;
-    cursor: pointer;
     color: var(--fg);
     text-decoration: none;
-    font-size: 0.85rem;
-    line-height: 1.4;
-    display: inline-flex;
-    align-items: center;
+    cursor: pointer;
   }
-  nav button.active {
-    background: var(--accent);
-    color: white;
-    border-color: var(--accent);
+  nav button:hover,
+  .tool:hover {
+    background: var(--hover);
   }
-  .export {
-    background: var(--accent);
-    color: white;
-    border-color: var(--accent);
+  nav button.active,
+  .tool.active {
+    background: #dbeafe;
+    color: #1e40af;
+    font-weight: 600;
+  }
+  .tool:disabled {
+    opacity: 0.5;
   }
   .end {
     margin-left: auto;
-  }
-  .reset, .ghost {
-    color: var(--muted);
-  }
-  .reset:hover, .ghost:hover, nav button:hover, .export:hover {
-    background: var(--hover);
-  }
-  /* The page that is open keeps its colour under the pointer. */
-  nav button.active:hover {
-    background: var(--accent);
-  }
-  .export:hover {
-    background: #1d4ed8;
   }
   .content {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-  }
-  .diagrams {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
-  .canvas {
-    flex: 1;
-    min-height: 0;
   }
   .count {
     margin-left: 0.35rem;
@@ -1369,6 +1328,33 @@
     background: var(--accent);
     border-color: var(--accent);
     color: white;
+  }
+  .toast {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    max-width: 36rem;
+    padding: 0.6rem 0.8rem;
+    border-radius: 8px;
+    background: #0f172a;
+    color: white;
+    font-size: 0.875rem;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.3);
+  }
+  .toast.bad {
+    background: #991b1b;
+  }
+  .toast button {
+    background: rgba(255, 255, 255, 0.14);
+    border: 0;
+    border-radius: 4px;
+    padding: 0.25rem 0.6rem;
+    color: inherit;
+    cursor: pointer;
   }
   .error { color: #c63a3a; padding: 1rem; }
   .autoload { color: var(--muted); padding: 1rem; }

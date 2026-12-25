@@ -171,6 +171,21 @@ def test_a_step_that_shows_nothing_refuses_the_push(project, client, opened) -> 
     assert out.json()["warnings"] == ["step 1: not in proposal:target.json: Missing"]
 
 
+def test_a_plan_is_always_the_new_side(project, client, opened) -> None:
+    """The other way round, what the plan adds shows as removed."""
+    url = _url(client, project)
+    out = client.put(url, json={"title": "Tax", "steps": [
+        {"diagram": "class", "model": "code", "against": "proposal:target.json", "focus": ["TaxPolicy"]},
+        PROPOSAL | {"against": "code"},
+    ]})
+    assert out.status_code == 200, out.text
+    steps = client.get(url).json()["steps"]
+    assert [(s["model"], s["against"]) for s in steps] == [("proposal:target.json", "code")] * 2
+    assert out.json()["warnings"] == [
+        "step 1: a plan is the new model: the step shows proposal:target.json against code"
+    ]
+
+
 SEQUENCE = {
     "name": "Checkout",
     "lifelines": [{"name": "cart", "represents": "Invoice"}, {"name": "tax", "represents": "TaxPolicy"}],
@@ -735,7 +750,7 @@ def test_a_model_that_a_walkthrough_shows_stays(project, client) -> None:
     entry = journal.entries(config)[0]
     client.put(url, json={"title": "Log", "steps": [{"diagram": "class", "model": f"history:{entry.id}"}], "browser": False})
     log = client.post(f"{url}/save").json()["id"]
-    with pytest.raises(timeline.Refused, match=log):
+    with pytest.raises(timeline.Refused, match="“Log”"):
         timeline.restart(config, parse_project(project / "src"), plans=False, log=True)
     (config / "walkthroughs" / f"{log}.yaml").unlink()
 
@@ -745,8 +760,8 @@ def test_a_model_that_a_walkthrough_shows_stays(project, client) -> None:
         client.post(f"{base}/timeline/restart", json={"plans": False}),
         client.post(f"{base}/timeline/restart", json={"plans": True}),
     ):
-        assert out.status_code == 409 and name in out.json()["detail"], out.text
-    with pytest.raises(timeline.Refused, match=name):
+        assert out.status_code == 409 and "“Tax”" in out.json()["detail"], out.text
+    with pytest.raises(timeline.Refused, match="“Tax”"):
         timeline.delete_plan(config, "target.json")
     assert snapshots.listing(config) == [snap] and proposals.find(config, "target.json")
 
@@ -767,7 +782,10 @@ def test_a_model_that_a_walkthrough_shows_stays(project, client) -> None:
     timeline.delete_plan(config, "reviewed/target.json")  # no walkthrough shows this one
 
     # Without the walkthrough, the models are free again.
-    (config / "walkthroughs" / f"{name}.yaml").unlink()
+    assert client.delete(f"{base}/walkthroughs/nothing").status_code == 404
+    assert client.delete(f"{base}/walkthroughs/{name}").status_code == 204
+    assert client.delete(f"{base}/walkthroughs/{name}").status_code == 404
+    assert client.get(url).status_code == 200  # the review that is open stays
     assert client.delete(f"{base}/snapshots/{snap.id}").status_code == 204
 
 
@@ -806,7 +824,8 @@ def test_a_save_finds_one_home_for_each_version(project, client) -> None:
     assert (now, also) == (f"snapshot:{today.id}", then)
     [newest, oldest] = snapshots.listing(config)
     assert (then, oldest.commit, oldest.created[:4], oldest.rules) == (f"snapshot:{oldest.id}", first, "2020", None)
-    assert newest.id == today.id and set(snapshot_diagrams(config, today.id) or {}) == {"spine"}
+    # The spine joins what every snapshot keeps (`standard_diagrams`).
+    assert newest.id == today.id and "spine" in (snapshot_diagrams(config, today.id) or {})
     assert save(compare) == [(now, then)] and len(snapshots.listing(config)) == 2
 
     # An equal model with another body is another version of the code.

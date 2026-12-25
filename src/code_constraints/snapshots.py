@@ -7,12 +7,14 @@ moment. One snapshot is two files:
     .cdec/snapshots/20261119-101500-3f2a9c1b.xmi    the model
 
 and, when the project watches behaviour diagrams (`@spine` functions, the
-diagrams of the shared views), a third:
+diagrams of the shared views), or its language has them, a third:
 
     .cdec/snapshots/20261119-101500-3f2a9c1b.diagrams.json   those diagrams then
 
 so a main loop can be compared from one step of the Timeline to the next
-(`code_constraints.diagrams`).
+(`code_constraints.diagrams`). Every new snapshot also keeps the component view
+and the solution architecture, so each one can be read alone. Those two are not
+watched: a change in them only does not make a new snapshot.
 
 The fingerprint is a hash of the model structure. Source locations, the canvas
 layout and the provenance are not part of it, so a blank line in a file does
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,7 +47,8 @@ import yaml
 
 from code_constraints.core.editor_io import project_to_json
 from code_constraints.core.model import Project, _walk_packages
-from code_constraints.core.provenance import stamp_snapshot
+from code_constraints.core.provenance import repo_path, stamp_snapshot
+from code_constraints.core.sources import Source
 from code_constraints.core.xmi_writer import write_project
 
 SNAPSHOTS_DIRNAME = "snapshots"
@@ -78,6 +82,8 @@ class Snapshot:
     locks: dict[str, str] | None = None
     # A hash of the watched behaviour diagrams ("" when none were recorded).
     diagrams: str = ""
+    # The language of the model. "": an older snapshot (`language_of` reads it).
+    language: str = ""
 
 
 def governance(config_dir: Path) -> tuple[list[dict[str, str]], dict[str, str]]:
@@ -153,7 +159,36 @@ def take(config_dir: Path, model: Project, name: str = "") -> tuple[Snapshot, bo
     if same is not None and (same.fingerprint, same.rules, same.locks, same.diagrams) == (
             fp, rules, locks, digest):
         return same, False
-    return _add(config_dir, model, fp, name=name, rules=rules, locks=locks, recorded=recorded, digest=digest), True
+    from code_constraints.diagrams import standard_diagrams
+
+    # What the snapshot keeps to be read alone. The digest is about the watched ones.
+    kept = _merged(standard_diagrams(config_dir, model), recorded or {})
+    return _add(config_dir, model, fp, name=name, rules=rules, locks=locks, recorded=kept, digest=digest), True
+
+
+def language_of(config_dir: Path, snap: Snapshot) -> str:
+    """The language of a snapshot. An older one has it in its model only."""
+    if snap.language:
+        return snap.language
+    try:
+        with model_path(config_dir, snap.id).open(encoding="utf-8") as f:
+            found = re.search(r'sourceLanguage="(\w+)"', f.read(2000))
+    except OSError:
+        return ""
+    return found.group(1) if found else ""
+
+
+def outdated(config_dir: Path, snap: Snapshot, source: Source, language: str) -> str:
+    """Why the snapshot is not about the code that the codebase reads now: another
+    language, or other folders. "" when it is. The class names of such a snapshot
+    are different, so a comparison with it shows every class as changed."""
+    theirs, here = language_of(config_dir, snap), repo_path(source)
+    if theirs and theirs != language:
+        return f"This snapshot was parsed as {theirs}. The codebase is {language} now."
+    if snap.source and here and snap.source != here:
+        was, now = (("the whole repository" if s == "." else s) for s in (snap.source, here))
+        return f"This snapshot is of {was}. The codebase reads {now} now."
+    return ""
 
 
 def keep(
@@ -237,6 +272,7 @@ def _add(
         rules=rules,
         locks=locks,
         diagrams=digest,
+        language=str(model.source_language),
     )
     snap.name = name.strip() or _default_name(snap)
     folder(config_dir).mkdir(parents=True, exist_ok=True)

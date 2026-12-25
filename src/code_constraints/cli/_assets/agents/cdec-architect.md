@@ -201,7 +201,7 @@ tag: `@spine(name="Game loop", allow=["self", "game.World.*"], forbid=["exposure
 page, records it in every snapshot, checks `allow`/`forbid`, and with `locked` and a
 `spine-lock` rule freezes its steps. To show a reviewer how such a function changed, use
 `cdec spines --against rev:main` or `cdec esd <function> --against rev:main`. To keep a set of
-diagrams for later comparison, save them to a shared view from the Behaviour page of `cdec ui`.
+diagrams for later comparison, save them to a shared view from the Diagrams page of `cdec ui`.
 
 For a system of several services, design one level up too. `cdec architecture` derives the
 containers (services, apps, jobs), stores, topics and external systems, and the relations

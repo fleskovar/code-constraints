@@ -99,7 +99,7 @@ are marked `◉`, and a hazard that a run demonstrated is `observed`.
 
 ## Step 5 — Keep the map
 
-1. On the **Behaviour** page, save each diagram of the tour in one shared view with
+1. On the **Diagrams** page, save each diagram of the tour in one shared view with
    **Save to view**, named after the area: `Tour: checkout`. The file goes to
    `.cdec/views/`. Each diagram names the snapshot of today.
 2. Write the behaviour map (below) to the file that the user asks for. A good default is

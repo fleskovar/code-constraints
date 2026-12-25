@@ -1,5 +1,5 @@
 """The behaviour views of `cdec ui`: spines, the component view, the solution
-architecture (the Behaviour page).
+architecture (the Diagrams page).
 
 The endpoints serve the same documents and drawings as `cdec esd`, `cdec
 components` and `cdec architecture`: the IR as JSON, for the side panels, and
@@ -126,10 +126,57 @@ def _traces_dir(cfg: Path | None) -> Path | None:
     return d if d.is_dir() and any(d.rglob("*.json*")) else None
 
 
+def _past(project_id: str, at: str) -> Any:
+    """The snapshot behind `at=snapshot:<id>`, as `diagrams.Past`."""
+    from code_constraints.diagrams import DiagramError, Past
+    from code_constraints.web.app import _cdec_dir, _registry
+
+    kind, _, name = at.partition(":")
+    if kind != "snapshot":
+        raise HTTPException(status_code=400, detail=f"{at!r} has no behaviour diagrams: give snapshot:<id>")
+    source, language, cfg = _project(project_id)
+    try:
+        return Past(_cdec_dir(_registry.project(project_id)), name, source=source, language=language, rules=cfg)
+    except DiagramError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _past_doc(project_id: str, at: str, kind: str, target: str) -> dict[str, Any]:
+    from code_constraints.diagrams import DiagramError
+    from code_constraints.effects.components import ScopeError
+
+    past = _past(project_id, at)
+    try:
+        return dict(past.document(kind, target))
+    except (DiagramError, ScopeError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _recorded_index(past: Any) -> dict[str, Any]:
+    """The function list of a snapshot that has no commit to read: the spines
+    that it recorded, and nothing else."""
+    functions = []
+    for qn, doc in past.recorded.get("spine", {}).items():
+        focal = doc.get("focal") or {}
+        owner = str((focal.get("owner") or {}).get("symbol") or "")
+        functions.append({"qn": qn, "name": qn.split(".")[-1], "owner": owner, "file": "", "line": 0,
+                          "flavor": "", "effects": "", "writes": False, "unknown": False, "traits": []})
+    return {"language": past.language, "source": past.snap.source, "functions": functions, "spines": [],
+            "unresolved": 0, "traces": False, "architecture": False}
+
+
 @router.get("/api/projects/{project_id}/behaviour")
-def behaviour_index(project_id: str) -> dict[str, Any]:
-    """Every function of the behaviour model, for the function list."""
-    model, source, language, cfg = _model(project_id)
+def behaviour_index(project_id: str, at: str = "") -> dict[str, Any]:
+    """Every function of the behaviour model, for the function list. `at` is a
+    snapshot (`snapshot:<id>`), empty for the code of today."""
+    if at:
+        past = _past(project_id, at)
+        model, cfg = past.model()
+        if model is None:
+            return _recorded_index(past)
+        source, language = past.source, past.language
+    else:
+        model, source, language, cfg = _model(project_id)
     traits = _function_traits(model)
     functions = []
     for qn in model.functions():
@@ -148,18 +195,21 @@ def behaviour_index(project_id: str) -> dict[str, Any]:
         "functions": functions,
         "spines": _spines(model, cfg),
         "unresolved": len(model.unresolved),
-        "traces": _traces_dir(cfg) is not None,
+        "traces": not at and _traces_dir(cfg) is not None,
         "architecture": cfg is not None and (cfg / "architecture.yaml").is_file(),
     }
 
 
 @router.get("/api/projects/{project_id}/behaviour/esd")
-def behaviour_esd(project_id: str, fn: str, traces: bool = False) -> dict[str, Any]:
+def behaviour_esd(project_id: str, fn: str, traces: bool = False, at: str = "") -> dict[str, Any]:
     """The spine of one function: the IR and its drawing. `traces` lays the
-    traces of `.cdec/traces/` over it."""
+    traces of `.cdec/traces/` over it. `at`: the spine in a snapshot."""
     from code_constraints.effects.esd import EsdError, build_esd
     from code_constraints.effects.esd_render import render_svg, render_text
 
+    if at:
+        doc = _past_doc(project_id, at, "spine", fn)
+        return {"doc": doc, "svg": render_svg(doc), "text": render_text(doc), "observed": False}
     model, _source, _language, cfg = _model(project_id)
     try:
         doc = build_esd(model, fn)
@@ -187,11 +237,15 @@ def behaviour_esd(project_id: str, fn: str, traces: bool = False) -> dict[str, A
 
 
 @router.get("/api/projects/{project_id}/behaviour/components")
-def behaviour_components(project_id: str, scope: str = "all") -> dict[str, Any]:
-    """The component view under a scope: the graph and its drawing."""
+def behaviour_components(project_id: str, scope: str = "all", at: str = "") -> dict[str, Any]:
+    """The component view under a scope: the graph and its drawing. `at`: the
+    view of a snapshot."""
     from code_constraints.effects.components import ScopeError, component_graph, render_svg
     from code_constraints.effects.contexts import load_contexts
 
+    if at:
+        doc = _past_doc(project_id, at, "components", scope)
+        return {"doc": doc, "svg": render_svg(doc)}
     model, _source, _language, cfg = _model(project_id)
     cmap = load_contexts(cfg, model.env.project)
     try:
@@ -208,9 +262,12 @@ def behaviour_components(project_id: str, scope: str = "all") -> dict[str, Any]:
 
 
 @router.get("/api/projects/{project_id}/architecture")
-def architecture_view(project_id: str, traces: bool = False, focus: str = "") -> dict[str, Any]:
+def architecture_view(
+    project_id: str, traces: bool = False, focus: str = "", at: str = ""
+) -> dict[str, Any]:
     """The solution architecture of the repository, its findings against
-    `.cdec/architecture.yaml` and the baseline, and its drawing."""
+    `.cdec/architecture.yaml` and the baseline, and its drawing. `at`: the
+    architecture in a snapshot, with no findings: they are about today."""
     from code_constraints.effects.architecture import (
         ArchitectureFileError,
         baseline_path,
@@ -221,6 +278,10 @@ def architecture_view(project_id: str, traces: bool = False, focus: str = "") ->
     from code_constraints.effects.architecture.render import render_svg
     from code_constraints.web.app import _registry, _rules_yaml
 
+    if at:
+        doc = _past_doc(project_id, at, "architecture", "")
+        return {"doc": doc, "svg": render_svg(doc), "declared": False, "traces": False,
+                "findings": [], "focus": ""}
     info = _registry.project(project_id)
     rules = _rules_yaml(info)
     cfg = rules.parent if rules is not None else None
@@ -357,6 +418,44 @@ def _container_of(doc: dict[str, Any], cfg: Path | None, project: Path, file: st
             if n > depth:
                 best, depth = str(c["id"]), n
     return best
+
+
+# ------------------------------------------------------------------ the views of one model
+
+
+def behaviour_views(project_id: str, ref: str) -> dict[str, Any]:
+    """Which behaviour diagrams a model has, for the tree of the Diagrams page:
+    the code of today draws all of them, a snapshot the ones that it recorded or
+    that its commit gives, a design none. `note` says why some are not there."""
+    from code_constraints.effects import EFFECT_LANGUAGES
+
+    out: dict[str, Any] = {"spines": [], "functions": False, "components": False,
+                           "architecture": False, "note": ""}
+    if ref == "code":
+        out["architecture"] = True
+        try:
+            model, _source, _language, cfg = _model(project_id)
+        except HTTPException as exc:
+            out["note"] = str(exc.detail)
+            return out
+        spines = [(s["qn"], s["name"]) for s in _spines(model, cfg)]
+        out.update(functions=bool(model.functions()), components=True)
+    elif ref.startswith("snapshot:"):
+        past = _past(project_id, ref)
+        recorded = past.recorded
+        live = past.from_commit
+        behaviour = live and past.language in EFFECT_LANGUAGES
+        out.update(functions=behaviour, components=behaviour or "all" in recorded.get("components", {}),
+                   architecture=live or "" in recorded.get("architecture", {}))
+        spines = [(qn, "") for qn in recorded.get("spine", {})]
+        if not live:
+            out["note"] = ("This snapshot shows only the diagrams that it recorded: it had uncommitted "
+                           "changes, or the codebase has other settings now.")
+    else:
+        out["note"] = "A model that is not code has no behaviour diagrams."
+        return out
+    out["spines"] = [{"target": qn, "title": name or ".".join(qn.split(".")[-2:])} for qn, name in spines]
+    return out
 
 
 # ------------------------------------------------------------------ versions and views

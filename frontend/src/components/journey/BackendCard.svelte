@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The engine that parses and analyzes the code: `backend:` in rules.yaml,
+  // A part of the Options page: the engine that parses and analyzes the code: `backend:` in rules.yaml,
   // the setting of `cdec set --backend`. The diagrams, the checks and the
   // locks of the app follow it, and so does `cdec` in a terminal.
   import { api, type Backend, type JourneyStatus, type ProjectInfo } from "../../lib/api";
@@ -36,8 +36,7 @@
   }
 </script>
 
-<section class="card" id="backend-card">
-  <h2>Analysis backend</h2>
+<div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <div class="row choices" role="radiogroup" aria-label="Analysis backend">
     {#each ["python", "odin"] as const as b (b)}
@@ -72,7 +71,7 @@
     (<code>py-ast/1</code> and <code>py-ts/1</code>). Record them again on the Rules page after a
     change of backend.
   </p>
-</section>
+</div>
 
 <style>
   .choices {

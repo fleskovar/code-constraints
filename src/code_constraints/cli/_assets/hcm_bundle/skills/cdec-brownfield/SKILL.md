@@ -122,7 +122,7 @@ Run `cdec ui` and open the project. On the **Diagrams** page:
    and down its hierarchy and its references.
 3. In the **Visibility** card, set **Namespaces** to **Area**. Classes of one package that
    have edges to many other areas are candidates to move.
-4. Save a view of each area of the review with **Shared views**. The views go to
+4. Save a view of each area of the review with **Save view…**. The views go to
    `.cdec/views/`, so the team can open them in the review.
 
 ### Look at the behaviour

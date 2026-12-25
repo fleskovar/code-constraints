@@ -75,7 +75,7 @@ from code_constraints.lint.config import (
     load_project_config,
 )
 from code_constraints.timeline import LOCK_RULE_ID  # noqa: F401 - the tests import it here
-from code_constraints.web import desktop, workspace
+from code_constraints.web import build, desktop, workspace
 
 CACHE_ROOT = Path(".cdec_cache").resolve()
 
@@ -301,6 +301,17 @@ def _codebase_of(path: Path, body: ProjectRegistration) -> tuple[str, str]:
     same = [n for n, lang in langs.items() if lang == body.lang]
     name = body.codebase or (same[0] if len(same) == 1 else next(iter(langs)) if len(langs) == 1 else "")
     return (name, langs[name]) if name else ("", body.lang)
+
+
+class ViewerInfo(BaseModel):
+    pid: int
+    # True: the code on the disk is newer than the code that this process runs.
+    outdated: bool
+
+
+@app.get("/api/viewer", response_model=ViewerInfo)
+def viewer_info() -> ViewerInfo:
+    return ViewerInfo(pid=os.getpid(), outdated=build.outdated())
 
 
 @app.get("/api/projects", response_model=list[ProjectInfo])
@@ -1438,6 +1449,16 @@ class BackendChange(BaseModel):
     backend: str  # python | odin
 
 
+class LanguageChange(BaseModel):
+    lang: str  # one of SUPPORTED_LANGUAGES
+
+
+class LanguageInfo(BaseModel):
+    lang: str
+    # The language that the files of the code folders show. None: no source file.
+    detected: str | None = None
+
+
 class ScopeChange(BaseModel):
     step: str  # `source`, or one of SCOPE_STEPS
     # Empty: the step reads `source` again.
@@ -1685,6 +1706,48 @@ def backend_set(project_id: str, body: BackendChange, request: Request) -> Journ
     except (ValueError, backend.BackendError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return journey_status(project_id)
+
+
+def _language(info: ProjectInfo) -> str:
+    """The language of the codebase: rules.yaml, else the one it was opened with."""
+    rules_file = _rules_yaml(info)
+    try:
+        return load_project_config(rules_file.parent).language if rules_file else info.lang
+    except ConfigError:
+        return info.lang
+
+
+@app.get("/api/projects/{project_id}/language", response_model=LanguageInfo)
+def language_info(project_id: str) -> LanguageInfo:
+    """The language of the codebase, and the one that its files show."""
+    from code_constraints.cli.detect import detect_language
+
+    info = _registry.project(project_id)
+    found = (
+        detect_language(f, max_files=_DETECT_MAX_FILES)
+        for f in SourceTree.of(_scope_dir(info, "diagrams")).folders
+        if f.is_dir()
+    )
+    return LanguageInfo(lang=_language(info), detected=next((x for x in found if x), None))
+
+
+@app.put("/api/projects/{project_id}/language", response_model=ProjectInfo)
+def language_set(project_id: str, body: LanguageChange, request: Request) -> ProjectInfo:
+    """Write `language:` into rules.yaml. The id of a project has its language in
+    it, so the answer is the project to open now. With no rules.yaml, nothing is
+    written: the project opens in the other language."""
+    from code_constraints.core.rulesdoc import set_setting
+
+    _require_local(request)
+    info = _registry.project(project_id)
+    if body.lang not in _SUPPORTED_LANGS:
+        raise HTTPException(status_code=400, detail=f"unsupported language: {body.lang}")
+    rules_file = _rules_yaml(info)
+    if rules_file is not None:
+        _journey_call(lambda: set_setting(rules_file, "language", body.lang))
+    return register_project(
+        ProjectRegistration(path=info.path, lang=body.lang, codebase=info.codebase)
+    )
 
 
 @app.post("/api/codebases", response_model=ProjectInfo)
@@ -1963,6 +2026,10 @@ class SnapshotInfo(BaseModel):
     locks: dict[str, str] | None = None
     # A hash of the behaviour diagrams it recorded ("" when none).
     diagrams: str = ""
+    language: str = ""
+    # Why the snapshot is not about the code that the codebase reads now: another
+    # language, or other folders (`snapshots.outdated`). "" when it is.
+    outdated: str = ""
 
 
 class SnapshotTaken(BaseModel):
@@ -1982,10 +2049,21 @@ def _snapshots_dir(project_id: str) -> Path:
     return _cdec_dir(_registry.project(project_id))
 
 
+def _snapshot_rows(info: ProjectInfo, found: list[snapshots.Snapshot]) -> list[SnapshotInfo]:
+    cfg_dir, source, lang = _cdec_dir(info), _scope_dir(info, "snapshots"), _language(info)
+    return [
+        SnapshotInfo(
+            **{**vars(s), "language": snapshots.language_of(cfg_dir, s)},
+            outdated=snapshots.outdated(cfg_dir, s, source, lang),
+        )
+        for s in found
+    ]
+
+
 @app.get("/api/projects/{project_id}/snapshots", response_model=list[SnapshotInfo])
 def snapshot_list(project_id: str) -> list[SnapshotInfo]:
     """The snapshot collection, newest first."""
-    return [SnapshotInfo(**vars(s)) for s in snapshots.listing(_snapshots_dir(project_id))]
+    return _snapshot_rows(_registry.project(project_id), snapshots.listing(_snapshots_dir(project_id)))
 
 
 @app.post("/api/projects/{project_id}/snapshots", response_model=SnapshotTaken)
@@ -2446,6 +2524,29 @@ class ModelChoice(BaseModel):
     error: str = ""
 
 
+class ViewRef(BaseModel):
+    target: str
+    title: str
+
+
+class ModelViews(BaseModel):
+    """The diagrams that one model has: the branches of the tree in the viewer."""
+
+    ref: str
+    classes: int
+    packages: bool
+    activities: list[str]
+    sequences: list[str]
+    # The spines to list (tagged `@spine`, or recorded), and True when the spine of
+    # every other function can be drawn too.
+    spines: list[ViewRef] = []
+    functions: bool = False
+    components: bool = False
+    architecture: bool = False
+    # Why a diagram is not there.
+    note: str = ""
+
+
 class PendingProposal(BaseModel):
     ref: str
     modified: str
@@ -2462,8 +2563,8 @@ _MAX_MODEL_FILES = 300
 # covers them, or they are no models.
 _NOT_MODEL_FILES = ("history", "proposals", "snapshots", "views", "rules", "cache")
 _AGAINST_REF = {"source": "code", "reference": "reference", "none": ""}
-# (project id, token) -> (file, name). The files are in the cache folder.
-_uploads: dict[tuple[str, str], tuple[Path, str]] = {}
+# (project id, token) -> (file, name, role). The files are in the cache folder.
+_uploads: dict[tuple[str, str], tuple[Path, str, str]] = {}
 
 
 @app.get("/api/start", response_model=StartInfo)
@@ -2724,6 +2825,13 @@ def _snapshot_choice(cfg_dir: Path, snap: snapshots.Snapshot) -> ModelChoice:
     )
 
 
+def _file_role(model: Any) -> str:
+    """A design is where the code must go, so a comparison shows it as the new side."""
+    from code_constraints.core.provenance import DESIGN
+
+    return "target" if model.info is not None and model.info.kind == DESIGN else "snapshot"
+
+
 def _file_choice(cfg_dir: Path, path: Path) -> ModelChoice:
     name = _in_config(cfg_dir, path)
     choice = ModelChoice(
@@ -2740,8 +2848,8 @@ def _file_choice(cfg_dir: Path, path: Path) -> ModelChoice:
         choice.error = str(exc.detail)
         return choice
     choice.classes = sum(1 for _ in model.iter_classes())
-    if model.info is not None and model.info.kind == "design":
-        choice.role = "target"
+    choice.role = _file_role(model)
+    if choice.role == "target":
         choice.detail = model.info.rationale
     return choice
 
@@ -2828,8 +2936,8 @@ def model_choices(project_id: str) -> list[ModelChoice]:
             )
         out.extend(_file_choice(cfg_dir, path) for path in _model_files(cfg_dir))
     out.extend(
-        ModelChoice(ref=f"upload:{token}", label=f"File: {name}", kind="file")
-        for (pid, token), (_path, name) in _uploads.items()
+        ModelChoice(ref=f"upload:{token}", label=f"File: {name}", kind="file", role=role)
+        for (pid, token), (_path, name, role) in _uploads.items()
         if pid == project_id
     )
     try:
@@ -2842,6 +2950,22 @@ def model_choices(project_id: str) -> list[ModelChoice]:
     return out
 
 
+@app.get("/api/projects/{project_id}/models/views", response_model=ModelViews)
+def model_views(project_id: str, ref: str = "code") -> ModelViews:
+    """The diagrams that one model has, each one to show alone."""
+    from code_constraints.web.behaviour import behaviour_views
+
+    model = _model_of(_registry.project(project_id), ref)
+    return ModelViews(
+        ref=ref,
+        classes=sum(1 for _ in model.iter_classes()),
+        packages=bool(model.packages),
+        activities=[a.name for a in model.activities],
+        sequences=[s.name for s in model.sequences],
+        **behaviour_views(project_id, ref),
+    )
+
+
 @app.post("/api/projects/{project_id}/models/upload", response_model=ModelChoice)
 async def model_upload(
     project_id: str, request: Request, model: UploadFile = File(...)
@@ -2851,13 +2975,13 @@ async def model_upload(
     _registry.project(project_id)
     path = await _save_upload(model, _project_cache(project_id) / "uploads")
     try:
-        _load_model_file(path)
+        role = _file_role(_load_model_file(path))
     except HTTPException:
         path.unlink(missing_ok=True)
         raise
     name = Path(model.filename or path.name).name
-    _uploads[(project_id, path.stem)] = (path, name)
-    return ModelChoice(ref=f"upload:{path.stem}", label=f"File: {name}", kind="file")
+    _uploads[(project_id, path.stem)] = (path, name, role)
+    return ModelChoice(ref=f"upload:{path.stem}", label=f"File: {name}", kind="file", role=role)
 
 
 @app.post("/api/projects/{project_id}/models/show", response_model=XmiInfo)
@@ -3043,7 +3167,7 @@ def _timeline(info: ProjectInfo) -> TimelineInfo:
             )
         )
     return TimelineInfo(
-        snapshots=[SnapshotInfo(**vars(s)) for s in state.snapshots],
+        snapshots=_snapshot_rows(info, state.snapshots),
         plans=plans,
         configured=state.configured,
         rules_editable=state.rules_editable,
@@ -3285,7 +3409,7 @@ def _record_rule_change(cfg_dir: Path, title: str) -> None:
     timeline_ops.record_rule_change(cfg_dir, title)
 
 
-# ---------- behaviour views (the Behaviour page) ----------
+# ---------- behaviour views (the Diagrams page) ----------
 
 from code_constraints.web.behaviour import router as _behaviour_router
 

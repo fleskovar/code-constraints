@@ -527,14 +527,18 @@ to change, and the classes that are not in the plan.
 
 ### The web app
 
-`cdec ui` serves one app with four pages, for the four parts of a project:
+`cdec ui` serves one app with these pages:
 
 | Page | What it holds |
 |---|---|
-| **Project** | The next step, every task as a card, the proposals to review, the folders of each step, the analysis backend. |
-| **Diagrams** | One model, or the change between two. **View** and **Edit** modes on one canvas. The **Timeline** drawer at the bottom. |
+| **Project** | The overview: the diagrams, the snapshots, the plans, the walkthroughs, the rules, and the proposals to review. |
+| **Diagrams** | One diagram of one model. A tree lists every model (the code, the snapshots, the plans) with its diagrams below it: class, package, spines, sequences, components, architecture. **View** and **Edit** modes on one canvas. |
+| **Compare** | What changed between two models. |
+| **Timeline** | The snapshots and the plans, in time. |
+| **Library** | Every asset of the project: open, rename or delete it. |
 | **Rules** | The rules of `rules.yaml`, the constraint tags in the code, and the locks. |
 | **Checks** | The report of `cdec check`, the comparison with the run before, and the accepted issues. |
+| **Options** | The language, the code folders, the engine, the reference and the automatic checks. |
 
 The canvas:
 
@@ -551,8 +555,8 @@ The canvas:
   same model as JSON in a side panel. A live diff against a baseline shows while you edit.
 - **Right-click a class** to open its file in your editor at the line of the class
   (VS Code when installed, or `CDEC_EDITOR`), or in the file explorer.
-- **Views.** The app saves the state of the canvas while you work, in `.cdec_cache/`.
-  **Shared views** go to `.cdec/views/` for the team.
+- **Views.** Each class diagram has a **Default view** with every class. **Save view…** keeps
+  the classes that show under a name, in `.cdec/views/` for the team.
 
 The file actions run only for a request from the machine that runs `cdec ui`. A web page in
 another browser tab cannot change your rules or read your folders.
@@ -620,8 +624,8 @@ with `spine`. The tag has the same meaning in Python, C# and TypeScript:
 public void Tick(float dt) { _input.Poll(); _world.Step(dt); _renderer.Draw(_world); }
 ```
 
-- The function gets a UML sequence diagram (Python and C#) and is listed first on the
-  Behaviour page of `cdec ui`.
+- The function gets a UML sequence diagram (Python and C#) and is listed first under
+  **Spines** on the Diagrams page of `cdec ui`.
 - Every snapshot records its execution spine.
 - `allow` bounds the lanes it may touch, and `forbid` names hazards it must not show.
 - With `locked`, the `spine-lock` rule fails when its steps change. A lead accepts a change
@@ -633,7 +637,7 @@ public void Tick(float dt) { _input.Poll(); _world.Step(dt); _renderer.Draw(_wor
 In `cdec ui`, right-click a method on the class diagram for its execution spine or the
 components around it. Right-click a class for its component diagram, its place in the
 solution architecture, or the spines of its methods. **Save to view** keeps any of these
-diagrams in a shared view of `.cdec/views/`. The view names a snapshot of the code of now,
+diagrams in a saved view of `.cdec/views/`. The view names a snapshot of the code of now,
 and the snapshot keeps the diagram. **Compare with** marks what changed since that
 snapshot, another snapshot or a git revision.
 
@@ -643,7 +647,7 @@ The package ships a compiled port of the engines in Odin, for Windows (x86-64). 
 the same models, issue keys and reports as the Python engines:
 
 ```bash
-cdec set --backend odin      # or the Analysis backend card of the Project page
+cdec set --backend odin      # or Options, Analysis engine, in cdec ui
 cdec set --backend python    # the default
 ```
 

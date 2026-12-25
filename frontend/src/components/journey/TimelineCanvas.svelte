@@ -5,7 +5,7 @@
   // dotted line), and each revision is one row below its plan. A plan that the
   // code reached joins its snapshot with a solid line. Above the main line, the
   // lanes of the rules and of the locks have a marker where the set changed.
-  // The layout is `lib/timeline.ts`. The Timeline drawer and the Project page use it.
+  // The layout is `lib/timeline.ts`. The Timeline page uses it.
   import { SvelteFlow, type Edge, type Node } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { STATE_LABEL, type LaneMark, type TimelineLayout } from "../../lib/timeline";

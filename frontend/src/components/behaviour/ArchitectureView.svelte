@@ -21,6 +21,7 @@
 
   let {
     project,
+    at = "",
     index,
     onspine,
     focusFile = "",
@@ -29,6 +30,8 @@
     oncurrent,
   }: {
     project: ProjectInfo;
+    /** The version of the code: a snapshot, or "" for the code of today. */
+    at?: string;
     index: BehaviourIndex | null;
     onspine: (qn: string) => void;
     /** A source file: its container is selected. */
@@ -48,11 +51,11 @@
 
   const functions = $derived(new Set((index?.functions ?? []).map((f) => f.qn)));
 
-  async function load(traces: boolean, focus: string) {
+  async function load(traces: boolean, focus: string, version: string) {
     busy = true;
     error = "";
     try {
-      current = await api.architecture(project.id, traces, focus);
+      current = await api.architecture(project.id, traces, focus, version);
       if (current.focus) {
         container = current.focus;
         relation = null;
@@ -65,7 +68,7 @@
   }
 
   $effect(() => {
-    void load(withTraces, focusFile);
+    void load(withTraces, focusFile, at);
   });
 
   $effect(() => {
@@ -136,8 +139,8 @@
         ><input type="checkbox" bind:checked={withTraces} /> Traces</label
       >
     {/if}
-    <code class="cmd">cdec architecture{withTraces ? " --traces .cdec/traces" : ""}</code>
-    {#if view && !view.declared}
+    {#if !at}<code class="cmd">cdec architecture{withTraces ? " --traces .cdec/traces" : ""}</code>{/if}
+    {#if !at && view && !view.declared}
       <span class="muted">No <code>.cdec/architecture.yaml</code> yet: every relation is derived only.
         <code>cdec architecture --derive</code> writes a first one.</span>
     {/if}

@@ -52,7 +52,7 @@ of the `cdec-guardrails` skill has the full list. The MCP tools take the name as
 
 ## The Stop hook and a locked plan
 
-A person can lock a plan in the Timeline drawer of the web app, or with
+A person can lock a plan on the Timeline page of the web app, or with
 `cdec plan lock <plan>`. Then three things are true:
 
 - The plan is the goal in `.cdec/reference.xmi`.

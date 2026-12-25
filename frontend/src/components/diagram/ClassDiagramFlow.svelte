@@ -28,6 +28,7 @@
   import { layoutGroups, layoutNodes, upward } from "../../lib/layout/dagre";
   import {
     diagramState,
+    notify,
     requestRelayout,
     setSelected,
     selectSet,
@@ -40,6 +41,7 @@
     setLodTier,
     tierForZoom,
   } from "../../lib/state/diagram.svelte";
+  import { applyServerView } from "../../lib/views";
   import ClassNode from "./ClassNode.svelte";
   import EditableClassNode from "../editor/EditableClassNode.svelte";
   import { placements } from "../../lib/state/editor.svelte";
@@ -413,11 +415,6 @@
           target: e.target,
           kind: e.kind,
         }));
-        diagramState.currentClasses = g.nodes.map((n) => ({
-          id: n.id,
-          name: n.name,
-          qualifiedName: n.qualifiedName,
-        }));
         // An edit with no new class needs no layout: dagre takes seconds on a large model.
         // A class that the user added at a point (a right click) goes there.
         const isNew = (n: ClassGraphNode) => !before || !before.has(n.id);
@@ -438,26 +435,14 @@
           data: n as ClassNodeData,
           position: before?.get(n.id) ?? place(n) ?? positions.get(n.id) ?? { x: 0, y: 0 },
         }));
-        // Apply a deep-link / proposal focus request now that qualified names
-        // can be resolved to node ids. Unknown qnames are dropped silently so
-        // a focus list from an older proposal survives model drift.
-        const pending = diagramState.pendingFocusQnames;
-        if (pending && pending.length > 0) {
-          // A walkthrough focus can name a member (`pkg.Class.member`): it shows the class.
-          const hit = focused(g, pending);
-          const ids = hit === g ? [] : hit.nodes.map((n) => n.id);
-          if (ids.length > 0) {
-            setVisibleSet(ids);
-            if (ids.length === 1) setSelected(ids[0]);
-            else {
-              // Show all of them: their places in the full layout can be far
-              // apart. No selection, because a selection says "this one".
-              setSelected(null);
-              requestRelayout();
-            }
-          }
-          diagramState.pendingFocusQnames = null;
-        }
+        diagramState.currentClasses = allNodes.map((n) => ({
+          id: n.id,
+          name: n.data.name,
+          qualifiedName: n.data.qualifiedName,
+          at: n.position,
+        }));
+        diagramState.currentModel = xmi?.id ?? "";
+        takePending(g);
         allEdges = g.edges.map<Edge>((e) => {
           const inheritance = e.kind === "inheritance";
           const line = lineKind(e.kind, e.holds);
@@ -481,11 +466,48 @@
         });
   }
 
+  // Another view of the model that is on the canvas: no new load.
+  $effect(() => {
+    if (!diagramState.pendingView && !diagramState.pendingFocusQnames) return;
+    if (graph && !source && !given) untrack(() => takePending(graph!));
+  });
+
+  // Show the classes that a deep link, a proposal or a saved view asks for. Only now can
+  // their qualified names be resolved to node ids.
+  function takePending(g: ClassGraph) {
+    const view = given || source ? null : diagramState.pendingView;
+    if (view) {
+      diagramState.pendingView = null;
+      const { dropped } = applyServerView(view, g);
+      if (dropped.length)
+        notify(`${dropped.length} of the ${view.visible.length} classes of this view ${dropped.length === 1 ? "is" : "are"} not in this model.`, 6000);
+    }
+    // Unknown names are dropped silently, so a focus list from an older proposal
+    // survives model drift.
+    const pending = diagramState.pendingFocusQnames;
+    if (!pending?.length) return;
+    // A walkthrough focus can name a member (`pkg.Class.member`): it shows the class.
+    const hit = focused(g, pending);
+    const ids = hit === g ? [] : hit.nodes.map((n) => n.id);
+    if (ids.length > 0) {
+      setVisibleSet(ids);
+      if (ids.length === 1) setSelected(ids[0]);
+      else {
+        // Show all of them: their places in the full layout can be far
+        // apart. No selection, because a selection says "this one".
+        setSelected(null);
+        requestRelayout();
+      }
+    }
+    diagramState.pendingFocusQnames = null;
+  }
+
   // `nodePositions` holds absolute positions. In Area mode a class position
   // is relative to its area, an area inside an area is relative to that one,
   // and an area moves every class inside it, also in its sub-areas.
   function onDragStop({ targetNode }: { targetNode: Node | null }) {
     if (!targetNode) return;
+    diagramState.moved = true;
     const byId = new Map(nodes.map((n) => [n.id, n]));
     byId.set(targetNode.id, targetNode);
     const ancestors = (n: Node) => {

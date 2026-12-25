@@ -240,6 +240,7 @@ def test_detection_stops_at_the_file_budget(tmp_path: Path):
 
 def test_ui_creates_the_cache_folder_at_start(tmp_path: Path, monkeypatch):
     cache = tmp_path / ".cdec_cache"
+    monkeypatch.setattr("code_constraints.web.client.server_alive", lambda url: False)
     monkeypatch.setattr(web_app, "CACHE_ROOT", cache)
     monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
 

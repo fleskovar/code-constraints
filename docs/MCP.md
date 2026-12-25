@@ -204,7 +204,7 @@ side to change).
 
 ### The Timeline
 
-The same edits as the Timeline drawer of `cdec ui`, through one library (`code_constraints.timeline`).
+The same edits as the Timeline page of `cdec ui`, through one library (`code_constraints.timeline`).
 
 | Tool | What it does |
 | --- | --- |
@@ -345,7 +345,7 @@ on with **Next**, and can comment:
   the `url` to the user.
 - Set `wait_seconds` below the tool timeout of the harness. 50 is safe everywhere.
 
-**Follow a locked plan.** The user locks the plan (in the Timeline drawer of the Diagrams page, or by asking
+**Follow a locked plan.** The user locks the plan (on the Timeline page, or by asking
 for `cdec_plan_lock`). Build until `cdec_check` passes, then record the step:
 
 ```json

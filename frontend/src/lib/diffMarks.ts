@@ -8,7 +8,7 @@
 
 import type { DiagramDiff, DiagramKind } from "./api";
 
-/** The diagram on screen of the Behaviour page. */
+/** The diagram on screen. */
 export interface CurrentDiagram {
   kind: DiagramKind;
   target: string;

@@ -59,8 +59,8 @@
   // so the position updates have propagated through bind:nodes and the new
   // node measurements are settled before fitView reads them.
   $effect(() => {
-    const token = diagramState.relayoutToken;
-    if (token === 0) return;
+    // Another view of the diagram asks for the same fit, with no new layout.
+    if (diagramState.relayoutToken + diagramState.viewToken === 0) return;
     queueMicrotask(() => {
       queueMicrotask(() => {
         void fitView({ padding: 0.2 });

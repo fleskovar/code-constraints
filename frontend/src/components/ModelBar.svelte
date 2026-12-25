@@ -1,14 +1,12 @@
 <script lang="ts">
-  // Which model the diagram page shows, and which model it compares with.
-  // A model is the code, the target, a proposal, an entry of the timeline, a
-  // git revision or a file. The page that owns the bar loads the diagram.
+  // The two models of the Compare page: the original and the new one. A model is
+  // the code, the target, a proposal, an entry of the timeline, a git revision or a
+  // file. The page that owns the bar loads the diagram.
   import "./journey/journey.css";
   import { api, type ModelChoice, type ProjectInfo, type XmiInfo } from "../lib/api";
   import { movedClasses, type Side } from "../lib/assets";
   import { assets, refreshAssets } from "../lib/state/assets.svelte";
-  import AssetList from "./AssetList.svelte";
   import ProposalReview from "./ProposalReview.svelte";
-  import ToolbarMenu from "./ToolbarMenu.svelte";
 
   let {
     project,
@@ -25,9 +23,9 @@
     ondecided,
   }: {
     project: ProjectInfo;
-    /** The new model: a model reference, or `given`, a model from another command. */
+    /** The new model: a model reference. */
     show: string;
-    /** The original model. Empty: the bar shows one model. */
+    /** The original model. */
     against: string;
     /** What the canvas shows of the two models. */
     side: Side;
@@ -39,8 +37,8 @@
     onside: (side: Side) => void;
     /** Exchange the original model and the new model. */
     onswap: () => void;
-    /** Open an asset of the list, with the comparison that it asks for. */
-    onopen: (model: ModelChoice, against?: string) => void;
+    /** Show one of the two models alone. */
+    onopen: (ref: string) => void;
     ondecided: (decision: "accepted" | "dismissed") => void;
   } = $props();
 
@@ -85,8 +83,7 @@
     try {
       const added = await api.uploadModel(project.id, file);
       await refreshAssets(project.id);
-      // A file that the user adds is a model to compare with, most of the time.
-      onselect(show === "given" ? "code" : show, added.ref);
+      onselect(show, added.ref);
     } catch (err) {
       uploadError = (err as Error).message;
     }
@@ -95,7 +92,7 @@
 
 {#snippet options(skip: string, current: string)}
   <!-- A step of a review can name a commit that no list has. -->
-  {#if current && current !== "given" && !models.some((m) => m.ref === current)}
+  {#if current && !models.some((m) => m.ref === current)}
     <option value={current}>{current.replace(/^git:([0-9a-f]{7})[0-9a-f]{33,}$/, "git: $1")}</option>
   {/if}
   {#each GROUPS as [kind, title] (kind)}
@@ -109,18 +106,15 @@
 {/snippet}
 
 <div class="jy bar">
-  <ToolbarMenu label="Open…" title="Every diagram, snapshot, proposal and file of this project">
-    <AssetList items={assets.items} current={show} compact {onopen} />
-  </ToolbarMenu>
   <label class="row" title="The earlier state. The changes are measured from this model.">
     <span class="muted">Original</span>
     <select
       aria-label="The original model: the earlier state"
       value={against}
-      disabled={busy || show === "given"}
+      disabled={busy}
       onchange={(e) => onselect(show, e.currentTarget.value)}
     >
-      <option value="">none: show one model</option>
+      {#if !against}<option value="">Choose a model…</option>{/if}
       {@render options(show, against)}
     </select>
   </label>
@@ -132,18 +126,17 @@
     onclick={onswap}>⇄</button
   >
   <label class="row" title="The later state: a proposal, a goal, or the code of today.">
-    <span class="muted">{against ? "New" : "Show"}</span>
+    <span class="muted">New</span>
     <select
       aria-label="The model that the diagram shows: the new state"
       value={show}
       disabled={busy}
-      onchange={(e) => onselect(e.currentTarget.value, against === e.currentTarget.value ? "" : against)}
+      onchange={(e) => onselect(e.currentTarget.value, against)}
     >
-      {#if show === "given"}<option value="given">The model that was opened</option>{/if}
-      {@render options("", show)}
+      {@render options(against, show)}
     </select>
   </label>
-  {#if against && show !== "given"}
+  {#if against}
     <div class="sides" role="group" aria-label="What the diagram shows">
       {#each SIDES as [value, label, hint] (value)}
         <button
@@ -155,6 +148,11 @@
         >
       {/each}
     </div>
+  {/if}
+  {#if against && side !== "changes"}
+    <button onclick={() => onopen(side === "before" ? against : show)} title="Show this model alone, with all its diagrams"
+      >Open on the Diagrams page</button
+    >
   {/if}
   <label class="filebtn" title="A .xmi or .json model file: a snapshot, or a target model">
     Add a model file…

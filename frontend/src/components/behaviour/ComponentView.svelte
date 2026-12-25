@@ -18,6 +18,7 @@
 
   let {
     project,
+    at = "",
     index,
     scope = $bindable("all"),
     onspine,
@@ -27,6 +28,8 @@
     oncurrent,
   }: {
     project: ProjectInfo;
+    /** The version of the code: a snapshot, or "" for the code of today. */
+    at?: string;
     index: BehaviourIndex;
     scope?: string;
     /** Open the spine of a function. */
@@ -36,6 +39,13 @@
     showOld?: boolean;
     oncurrent?: (c: CurrentDiagram | null) => void;
   } = $props();
+
+  // The kinds of an edge, in the words of the drawing (`ROLES` in component_svg.py).
+  const WORDS: Record<string, string> = {
+    calls: "calls", new: "creates", R: "reads", W: "writes", M: "changes", E: "emits", holds: "holds", resumes: "resumes",
+  };
+  const WARNINGS: Record<string, string> = { unguarded_write: "unguarded write", held_read: "held read", retained_access: "kept reference" };
+  const words = (kinds: string[]) => kinds.map((k) => WORDS[k] ?? k).join(", ");
 
   let draft = $state("all");
   let current = $state<ComponentsView | null>(null);
@@ -48,11 +58,11 @@
   const traitsOf = $derived(new Map(index.functions.map((f) => [f.qn, f.traits ?? []])));
   const classes = $derived(new Set(index.functions.map((f) => f.owner).filter(Boolean)));
 
-  async function load(s: string) {
+  async function load(s: string, version: string) {
     busy = true;
     error = "";
     try {
-      current = await api.components(project.id, s);
+      current = await api.components(project.id, s, version);
       component = "";
       edge = null;
     } catch (e) {
@@ -64,7 +74,7 @@
 
   $effect(() => {
     draft = scope;
-    void load(scope);
+    void load(scope, at);
   });
 
   $effect(() => {
@@ -143,15 +153,15 @@
         {#if shownEdge}
           <h4><code>{shownEdge.from}</code> → <code>{shownEdge.to}</code></h4>
           <p>
-            {shownEdge.kinds.join(", ")}
+            {words(shownEdge.kinds)}
             {#if shownEdge.crossContext}<span class="tag">across contexts</span>{/if}
-            {#if shownEdge.overlay}<span class="tag bad">!{shownEdge.overlay}</span>{/if}
+            {#if shownEdge.overlay}<span class="tag bad">{WARNINGS[shownEdge.overlay ?? ""] ?? shownEdge.overlay}</span>{/if}
           </p>
           <h5>Behind it</h5>
           <ul>
             {#each shownEdge.evidence as ev}
               <li>
-                <b>{ev.kind}</b>
+                <b>{words([ev.kind])}</b>
                 {#if functions.has(ev.function)}
                   <button class="link" onclick={() => onspine(ev.function)}>{ev.function}</button>
                 {:else}<code>{ev.function}</code>{/if}
@@ -166,22 +176,22 @@
           {#if classes.has(component) && onShowClasses}
             <button class="link" onclick={() => onShowClasses?.([component])}>Show on the class diagram</button>
           {/if}
-          <h5>Edges</h5>
+          <h5>Relations</h5>
           <ul>
             {#each touching as e}
               <li>
                 <button class="link" onclick={() => (edge = { from: e.from, to: e.to })}>
                   {e.from === component ? `→ ${e.to}` : `← ${e.from}`}
                 </button>
-                {e.kinds.join(",")}
-                {#if e.overlay}<span class="tag bad">!{e.overlay}</span>{/if}
+                {words(e.kinds)}
+                {#if e.overlay}<span class="tag bad">{WARNINGS[e.overlay ?? ""] ?? e.overlay}</span>{/if}
               </li>
             {/each}
           </ul>
         {:else}
-          <h4>Overlays</h4>
+          <h4>Warnings</h4>
           {#if overlays.length === 0}
-            <p class="muted">No edge in this scope carries an overlay.</p>
+            <p class="muted">No line in this scope has a warning.</p>
           {/if}
           <ul>
             {#each overlays as e}
@@ -189,13 +199,13 @@
                 <button class="link" onclick={() => (edge = { from: e.from, to: e.to })}>
                   {e.from} → {e.to}
                 </button>
-                <span class="tag bad">!{e.overlay}</span>
+                <span class="tag bad">{WARNINGS[e.overlay ?? ""] ?? e.overlay}</span>
               </li>
             {/each}
           </ul>
           <p class="muted hint">
-            {view.doc.components.length} components, {view.doc.edges.length} edges. Click a component or
-            an edge for its details.
+            {view.doc.components.length} components, {view.doc.edges.length} relations. A component is
+            right of the components that use it. Click a box or a line for its details.
           </p>
         {/if}
       </aside>

@@ -50,11 +50,26 @@
   // the diagram the user left.
   // `startInEdit`: the guide sends the user here to draw a goal, so the
   // diagram opens as an editable copy.
+  // `inTree`: the tree of the Diagrams page chooses the diagram (`pick`) and names the
+  // model, so the viewer has no tabs and no line about the model. `onselected` tells
+  // the tree which diagram the viewer opened.
   let {
     xmi,
     view = $bindable(null),
     startInEdit = false,
-  }: { xmi: XmiInfo; view?: WorkspaceView | null; startInEdit?: boolean } = $props();
+    inTree = false,
+    classView,
+    onselected,
+  }: {
+    xmi: XmiInfo;
+    view?: WorkspaceView | null;
+    startInEdit?: boolean;
+    inTree?: boolean;
+    /** The view of the class diagram that shows, and where the classes of the default
+     *  view are. The layout keeps both. */
+    classView?: { view: string; home?: Map<string, { x: number; y: number }> };
+    onselected?: (diagram: { diagram: string; name?: string }) => void;
+  } = $props();
 
   let busy = $state(false);
   let status = $state<{ kind: "ok" | "error"; msg: string } | null>(null);
@@ -264,14 +279,15 @@
       .then((l) => {
         listing = l;
         const asked = diagramState.pendingDiagram;
-        if (asked && inListing(l, asked)) {
-          selected = asked;
-          diagramState.pendingDiagram = null;
-        } else if (wanted && inListing(l, wanted)) selected = wanted;
+        // Also when this model does not have it: it must not open on the next one.
+        diagramState.pendingDiagram = null;
+        if (asked && inListing(l, asked)) selected = asked;
+        else if (wanted && inListing(l, wanted)) selected = wanted;
         else if (l.classes) selected = { diagram: "class" };
         else if (l.packages) selected = { diagram: "package" };
         else if (l.activities[0]) selected = { diagram: "activity", name: l.activities[0] };
         else if (l.sequences[0]) selected = { diagram: "sequence", name: l.sequences[0] };
+        if (selected) onselected?.(selected);
       })
       .catch((e: Error) => (error = e.message));
     api.changes(xmi.id).then((c) => (changes = c)).catch(() => {});
@@ -279,7 +295,8 @@
     api.sequenceChanges(xmi.id).then((c) => (sequenceChanges = c)).catch(() => {});
   });
 
-  function pick(diagram: string, name?: string) {
+  export function pick(diagram: string, name?: string) {
+    if (selected?.diagram === diagram && (selected.name ?? "") === (name ?? "")) return;
     // Class, package, activity-node, and lifeline ids all flow through the
     // same `visibleClassIds` / `nodePositions` store. Clear on EVERY pick
     // (including activity/sequence name switches) so namespaces don't leak.
@@ -313,6 +330,11 @@
   $effect(() => {
     // Read the state first: the reads are what make this run on a change.
     const state = snapshotWorkspaceState(selected);
+    if (classView && selected?.diagram === "class") {
+      state.view = classView.view;
+      state.moved = diagramState.moved;
+      if (classView.view && classView.home?.size) state.home = Object.fromEntries(classView.home);
+    }
     // The editor borrows the same canvas state for its own layout.
     if (!view || !selected || editorState.mode === "edit") return;
     if (!opened) {
@@ -547,10 +569,17 @@
       </button>
     {/if}
     <ToolbarMenu
-      label="Architecture"
+      label="Model"
       align="right"
-      title="Project actions: the layer rules and the reference architecture"
+      title="What to do with this model: its details, the layer rules, the reference, a download"
     >
+      <button onclick={() => (aboutOpen = true)}>
+        {editorState.mode === "edit" ? "Name and reason…" : "About this model…"}
+      </button>
+      {#if editorState.mode !== "edit"}
+        <a class="menu-link" href={`/api/xmi/${xmi.id}/source`} download={`${xmi.id}.xmi`}>Download as XMI</a>
+      {/if}
+      <hr />
       <button onclick={() => openLayers(null)}>Layers &amp; rules…</button>
       <span class="menu-note">The layers and their allowed dependencies (rules.yaml).</span>
       <hr />
@@ -573,7 +602,7 @@
     </ToolbarMenu>
   </div>
 </header>
-{#if aboutLine}
+{#if aboutLine && (!inTree || editorState.mode === "edit")}
   <div class="about" class:design={shownInfo?.kind === "design"}>
     <span class="about-kind">
       {editorState.mode === "edit"
@@ -616,7 +645,7 @@
     </main>
   {:else}
     <aside class="sidebar classes">
-      <nav class="diagram-tabs">
+      {#if !inTree}<nav class="diagram-tabs">
         {#if listing}
           {#if listing.classes}
             <button
@@ -645,16 +674,16 @@
             >
           {/each}
         {/if}
-      </nav>
+      </nav>{/if}
 
       {#if error}
         <p class="muted error">{error}</p>
       {:else if !listing}
         <p class="muted">Loading…</p>
       {:else if selected?.diagram === "class"}
-        <ClassListPanel {xmi} />
+        <ClassListPanel {xmi} {inTree} />
       {:else if selected?.diagram === "package"}
-        <PackageListPanel {xmi} />
+        <PackageListPanel {xmi} {inTree} />
       {:else if selected?.diagram === "activity" && selected.name}
         <ActivityListPanel {xmi} name={selected.name} />
       {:else if selected?.diagram === "sequence" && selected.name}
@@ -709,13 +738,19 @@
         </aside>
       {/if}
     {:else}
-      <main class="canvas flow"></main>
+      <main class="canvas flow">
+        {#if listing}<p class="none">Nothing to draw: there is no class here.</p>{/if}
+      </main>
     {/if}
   {/if}
 </div>
 </div>
 
 <style>
+  .none {
+    padding: 1.5rem;
+    color: var(--muted);
+  }
   .viewer {
     display: flex;
     flex-direction: column;
@@ -724,6 +759,7 @@
   }
   .editor-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
@@ -791,6 +827,15 @@
   }
   .editor-fullwidth {
     grid-column: 1 / -1;
+  }
+  .menu-link {
+    padding: 0.3rem 0.4rem;
+    border-radius: 4px;
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .menu-link:hover {
+    background: var(--hover);
   }
   .record-form {
     display: flex;

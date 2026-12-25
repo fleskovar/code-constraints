@@ -30,7 +30,7 @@ lesson that uses the command line, read the [tutorial](TUTORIAL.md).
 2. Run `cdec ui`.
 
 The browser opens `http://127.0.0.1:8765`. If the folder has a `cdec` project, the app opens
-it at once. If the project has several codebases, the app opens the [overview](#37-the-overview).
+it at once. If the project has several codebases, the app opens the [overview](#310-the-overview).
 
 If the folder has no project, the app asks: "Set up a cdec project in this folder?"
 
@@ -44,7 +44,7 @@ If the folder has no project, the app asks: "Set up a cdec project in this folde
 look around first, select **Not now**. The app then stays on the home page, and it does not
 ask again for this folder.
 
-The home page has four ways to open something. Select **Home** at the top to go there.
+The home page has four ways to open something. Select **code-constraints** at the top left to go there.
 
 | Choice | Use it when |
 |---|---|
@@ -73,13 +73,18 @@ A project in `cdec` has four parts. Each part has a page.
 
 | Part | What it is | Page |
 |---|---|---|
-| **The codebase** | The folders with your source code, in one language. A project can have several codebases. | **Project** |
+| **The codebase** | The folders with your source code, in one language. A project can have several codebases. | **Options** |
 | **Class diagrams** | Models of the code. A model comes from the code (a snapshot), or you draw it (a target). | **Diagrams** |
 | **Constraints and rules** | What the code must obey. A rule is in `.cdec/rules.yaml`. A constraint tag is in the source code. | **Rules** |
 | **Check reports** | What the rules report on a model, against a baseline. | **Checks** |
 
-The **Timeline** drawer at the bottom of the **Diagrams** page shows how the code changed and
-where it goes: the snapshots of the code on one line, and the plans that start from them.
+Four more pages show the same parts from another side:
+
+- **Project** is the overview: what the project has, one card for each kind of asset.
+- **Library** lists every asset, and opens, renames and deletes it.
+- **Timeline** shows how the code changed and where it goes: the snapshots on one line, and the
+  plans that start from them.
+- **Compare** shows what changed between two models.
 
 ### 2.1 Models
 
@@ -123,7 +128,7 @@ with one codebase has the files directly in `.cdec/`, and it needs no change.
 | `.cdec/reference.xmi` | The reference model | The tool |
 | `.cdec/history/` | One model and one note for each step of the timeline | The tool |
 | `.cdec/walkthroughs/` | One file for each saved walkthrough | The tool, when you save one |
-| `.cdec/snapshots/` | The snapshot collection: one model and one note for each snapshot | The Project page |
+| `.cdec/snapshots/` | The snapshot collection: one model, its diagrams and one note for each snapshot | **Take a snapshot** |
 
 Commit all of these files. They are the record of your decisions. The snapshot collection is
 optional: to keep it on your machine only, add `snapshots/` to `.cdec/.gitignore`.
@@ -134,21 +139,26 @@ optional: to keep it on your machine only, add `snapshots/` to `.cdec/.gitignore
 
 ### 3.1 Project
 
-The Project page is the home of a project. A small panel on the right shows **the codebase**:
-the folder, the language, the number of classes, the goal and the git branch. The left part
-shows what the project has:
+The Project page is the overview of a project. The top line shows the language, the code
+folders, the number of classes and the git branch. Select the language or a folder to change it
+in the [options](#38-options). Below it, each card holds one kind of asset:
 
-1. **Proposals to review**, when an agent pushed one. See below.
-2. **Timeline**: the snapshots, the plans, the rules and the locks, the same as in the Timeline
-   drawer of the Diagrams page. **New plan…** opens a copy of the newest snapshot in edit mode. **Save as plan** then
-   adds the plan to the timeline. See below.
-3. **The journey**: the snapshots, the plans, the rules, the locks and the accepted issues, in
-   this order, with arrows between them. Select a box to open its page. **Getting started**
-   opens the milestones of your journey. Each milestone shows its state and a button for its step.
-4. **Code folders**: the only folders that cdec analyzes. See below.
-5. **What do you want to do?** One button for each task. A button opens a wizard or a page.
+| Card | What it holds |
+|---|---|
+| **To review** | The proposals that wait for your decision. It shows only when there is one. |
+| **Diagrams of the code** | One button for each diagram of the code of today. |
+| **Snapshots** | The newest snapshots. Select one to see it alone. |
+| **Plans and proposals** | How the code should become. |
+| **Walkthroughs** | The explanations of an agent that somebody saved. |
+| **Saved views** | The choices of classes and diagrams that the team shares. |
+| **Rules** | The number of rules, locks and accepted issues, and the buttons to add a rule or a constraint. |
+| **Reference** | The model that the check compares the code with, or the goal. |
 
-#### The timeline of the project
+**See all** opens the asset in the Library. **▸** next to a snapshot or a plan shows the diagrams
+that it has. **New plan…** opens a copy of the code in edit mode. **Getting started** shows the
+first steps, until you have done them.
+
+#### Snapshots
 
 Select **Take a snapshot** to parse the code and keep the UML model of this moment. The
 snapshot records the time, the git branch, the commit, the rules in force and the locks. A
@@ -159,66 +169,18 @@ time are not part of it. When the fingerprint, the rules and the locks are the s
 newest snapshot, the page tells you so and adds no snapshot. An older fingerprint gives a new
 snapshot: the code went back to an older state, and the timeline shows the return.
 
-Select a step of the timeline to show it on the Diagrams page, with the Timeline drawer open.
-**Open the timeline** opens the drawer. To rename, delete or compare a snapshot, use the
-drawer. The model menus of the other pages also list the snapshots, under **Snapshots**.
+Take a snapshot from the Project page, the Timeline, the Library or the tree of the Diagrams page.
+To rename or delete one, use the pencil and the trash can in the Library, or right-click it in the
+tree of the Diagrams page.
 
-After you change the source code, select **Re-parse** at the top of the window.
+A snapshot is **outdated** when the project now has another language or other code folders. A
+comparison with it shows every class as changed. The Project page then shows a message:
+**Delete it…** removes these snapshots.
 
-#### Code folders
+> **NOTE:** The app does not delete a snapshot that a saved walkthrough or a saved view shows. The
+> message names it. Delete that asset first, in the Library.
 
-The `.cdec/` folder can be at the root of the project while the code is in one or more
-sub-folders. For example, `.cdec/` is in `project`, and the code is in `project/src/code` and
-`project/Editor/src`.
-
-1. On the Project page, find **Code folders**.
-2. Select **Change…**.
-3. Select **Add a folder…**, open a folder that holds code, and select **Use this folder**.
-4. Do step 3 again for each other folder. To take a folder out of the list, select **Remove**.
-5. Select **Save the folders**.
-
-cdec then analyzes only these folders. In the example, it ignores `project/Editor/misc` and
-`project/misc`. The app writes the `source:` setting of `rules.yaml`.
-
-Package names start at each folder. Choose the folder that your imports start from. After a
-change, select **Accept the code as the reference…**, so the reference has the same names.
-
-> **NOTE:** If two folders have a package of the same name, the model shows one package with
-> the classes of both. If the two packages are not related, make two codebases.
-
-Four steps read the code. **The folders of each step** shows the folders that each step reads
-now, and whether they are the code folders or folders of its own. Give a step its own folders
-only when that step must see less code or other code. For example, the check covers one service of a
-monorepo, and the diagrams show every service.
-
-| Step | What it does with its folders |
-|---|---|
-| **Diagrams** | Shows the diagrams of the code on the Diagrams page. **Open in editor** and **Reveal** find the files here. |
-| **Snapshots** | Parses the code for **Take a snapshot**, the checkpoints, and **Accept the code as the reference**. |
-| **Plans** | Gives the code that a plan or a proposal is compared with. Green is what this code must still build. |
-| **Check** | Gives the code that `cdec check` and the Checks page analyze: the rules, the tags and the locks. |
-
-Select **Change…** to give a step its own folders, and **Reset** to go back to the code folders.
-The app writes the `scopes:` setting of `rules.yaml`.
-
-Class names come from the folders. If **Check** and **Snapshots** read different folders, the
-check can report every class as changed. The page shows a warning in that case.
-
-#### Several codebases
-
-A project can hold several codebases, for example a backend in Python and a frontend in
-Svelte, or one for each service. Each codebase has its own language, code folders, rules,
-reference, accepted issues, locks and timeline.
-
-1. On the Project page, in the panel on the right, select **Add a codebase…**.
-2. Choose the folders with its code, the language and a name.
-3. If the project has one codebase with no name, give that codebase a name too. Its files move
-   to their own folder in `.cdec/`. Its rules, accepted issues, locks and history stay the same.
-4. Select **Add the codebase**.
-
-The app opens the new codebase. A list at the top of the window shows the codebase that the
-pages show. Choose another codebase in this list to see the same page for it. Select **All
-codebases…** to open the [overview](#37-the-overview).
+After you change the source code, select **⟳** at the top of the window. The app reads the code again.
 
 #### Proposals to review
 
@@ -227,8 +189,9 @@ When you open the project, the **Project** tab shows the number of proposals tha
 other pages a notice shows at the top. While a project is open, a new proposal shows within
 seconds.
 
-1. Select **Review**, or select the proposal in **Proposals to review** on the Project page.
-2. The diagram shows the proposal against the code. Green is still to build.
+1. Select **Review**, or select the proposal in **To review** on the Project page or in the Library.
+2. The **Compare** page shows the proposal against the code. Green is still to build. To see the
+   proposal alone, with its own diagrams, open it in the tree of the **Diagrams** page.
 3. Select **Set as goal…** to make it the target, or **Dismiss** to set it aside.
 
 Both decisions move the file to `.cdec/proposals/reviewed/`, so the file stays in the project.
@@ -282,13 +245,13 @@ snapshot of the Timeline or a plan, and the classes to show of it. If the Timeli
 that code, the save adds one.
 
 The code of the project changes later, and the document does not. The app does not delete a snapshot or
-a plan that a walkthrough shows. It names the walkthrough.
+a plan that a walkthrough shows. It names the walkthrough. To delete the walkthrough, use the Library.
 
 If you save before you commit the code, the page names the files that are different in the commit.
 Commit them and select **save again**, so that the document names the commit that has this code.
 
-The **Walkthroughs** card on the Project page lists the saved ones. The field finds the ones about a
-class, a file or a word. Select one to open it. It has the same page as a review, with the date, the
+**Library**, **Walkthroughs** lists the saved ones. The search field finds the ones about a
+class, a file or a word. The card on the Project page shows the newest ones. Select one to open it. It has the same page as a review, with the date, the
 author and the commit at the top. Above a diagram, **Open the full model** shows the same classes on the
 Diagrams page, and **Compare with the code of today** shows what changed. Both open a new tab with a
 link back to the step. The address names the walkthrough and the step (`walkthrough=<id>&step=2`).
@@ -300,27 +263,86 @@ A walkthrough can name earlier ones. Select a name after **Builds on** to open t
 
 ### 3.2 Diagrams
 
-The Diagrams page shows a model, or compares two models. The bar at the top has two lists:
+The Diagrams page shows **one diagram of one model**. It never compares by itself. To see what
+changed between two models, use [Compare](#36-compare).
 
-- **Original**: the earlier state. Select "none" to show one model.
-- **New**: the later state.
+The tree on the left has every model of the project. Under each model are the diagrams that it
+has. Select a diagram to show it:
 
-cdec puts the later state in **New**: a proposal or a goal comes after the code, and the code
-comes after a snapshot. Select **⇄** to exchange the two models.
+```
+Code of today
+  Class diagram
+    Default view
+    Billing and its ports
+  Package diagram
+  Spines
+    Game.Tick
+  Sequences
+  Components
+  Architecture
+The reference model
+SNAPSHOTS
+  Before the billing split
+    Class diagram
+    …
+PLANS
+SAVED BEHAVIOUR
+```
 
-With two models, three buttons change the canvas at once:
+**The views of the class diagram.** Below each **Class diagram** are its views:
 
-| Button | The canvas shows |
+| View | What it is |
 |---|---|
-| **Original** | The original model only |
-| **Changes** | The new model, with the differences in colour |
-| **New** | The new model only: the end result |
+| **Default view** | Every class of the model. It is always the first one, and you cannot delete it. |
+| **Unsaved view** | The classes that you chose with a filter, for example with **Isolate**. It appears when you hide a class. |
+| A name | A view that you or a teammate saved. |
 
-| Colour in **Changes** | Meaning |
+To save a view:
+
+1. Show the classes that you want, and put them where you want them.
+2. Select **Save view…** at the top right, and give the view a name.
+
+The view goes to `.cdec/views/`. Commit the file, and the team has the view too. Each model of the
+tree has the same views, so you can look at one view in the code of today, in a snapshot and in a
+plan. A message tells you when the model does not have some of the classes.
+
+When you change a view that is open, the line above the diagram says **changed**. Then select
+**Save changes**, **Discard changes** or **Save as a new view…**. A change that you do not save stays
+until you close the tab, and an orange dot marks the view in the tree. Right-click a view to rename it or
+to delete it.
+
+| Diagram | What it shows |
 |---|---|
-| Green | Added in the new model. |
-| Red | Removed from the original model. |
-| Yellow | Both have it, with different members. |
+| **Class diagram**, **Package diagram** | The structure. |
+| **Spines** | The steps of one function, with what it reads, writes and calls. |
+| **Sequences**, **Activities** | The UML diagrams of the functions with the tag `spine`, and of the marked regions. Python and C# only. |
+| **Components** | Which parts read, write and call which. Read it from left to right: see below. |
+| **Architecture** | The services, the stores, the topics and the external systems. |
+
+- The line above the diagram names the model, the diagram and the view, so you always know what you look at.
+- Right-click a model, or select **⋯**, to rename it, to delete it, to compare it with the code of
+  today, or to start a plan from it.
+- A snapshot keeps its class diagram, its components, its architecture and the spines of the
+  functions with the tag `spine`. cdec makes the other diagrams from its commit. When the snapshot
+  had uncommitted changes, or it is outdated, only the recorded diagrams show.
+- **Compare with…** above a spine, a component diagram or the architecture of the code of today
+  marks what changed since an older version. **Save to view** keeps the diagram under **Saved
+  behaviour** in the tree.
+
+**How to read the components.** A component is to the right of the components that use it. A line
+leaves a box on the right and enters a box on the left. The ports of a box tell what the line means:
+
+| Port | Meaning |
+|---|---|
+| Socket on the right, ball on the left | One component calls the other. The ball has the names of the operations. |
+| `creates`, `«create»`, dashed line | One component creates an object of the other. |
+| Empty square | One component reads the state of the other. |
+| Full square | One component writes or changes the state of the other. |
+| Flag | One component sends an event, the other receives it. |
+| Diamond | One component keeps a reference to the other. |
+
+The legend is below the drawing. Select a box or a line to see the functions and the lines of code
+behind it.
 
 **Traits.** A class or a method can carry traits: `sealed`, `immutable`, `stateless`, `pure`,
 `locked` and the other constraint tags. Each one is a coloured badge. A trait can come from a
@@ -337,10 +359,8 @@ Hold the pointer over a badge to see its options and where each declaration is. 
 badge to see the declarations side by side, with the file and the line, and the three choices:
 change the tag in the code, change the entry in `.cdec/rules.yaml`, or delete one of them.
 cdec does not choose for you, and `cdec check` fails with a `T-` issue until you fix it. The
-**Legend** explains the marks. Sequence lifelines, the function list of the Behaviour page and
+**Legend** explains the marks. Sequence lifelines, the lists of functions and
 the details of the components and the architecture show the same badges.
-
-**Add a model file…** adds a file to both lists.
 
 The class diagram has the same controls in **View** and in **Edit**: the side panel with the
 search, the layers and the class tree, the **Explore** tools, the **Visibility**
@@ -414,16 +434,6 @@ groups, it gets the color of the first group. **Show only the reference lines of
 the other reference lines. **Show only these classes** hides every class that is not in a group or
 at the other end of a line of a group. The workspace view keeps the groups.
 
-Examples:
-
-| To see | Original | New |
-|---|---|---|
-| The code | none | The code of today |
-| What is still to build | The code of today | The goal |
-| What the code gained since the start | The start step | The code of today |
-| What a branch changes | git: main | The code of today |
-| What changed between two steps | The older step | The newer step |
-
 Select **Edit** to change the shown model. See [section 7.1](#71-plan-a-change).
 
 ### 3.3 Rules
@@ -446,26 +456,19 @@ The Checks page shows the report of the check. It has two lists and two tabs.
 The default run is the code of today against the reference. This is the run of `cdec check`.
 You can accept an issue only in the default run.
 
-### 3.5 The Timeline drawer
+### 3.5 Timeline
 
-The Timeline is a drawer at the bottom of the **Diagrams** page. A step of the timeline shows
-on the diagram of the page: a snapshot against the snapshot before it, a plan against the
-snapshot that it starts from. The model bar above the diagram shows the two models, and the
-drawer marks the step of the model that the page shows.
+The Timeline page shows how the project came here and where it goes. The graph is at the top.
+Below it are the details and the actions of the step that you select: its diagrams, its
+comparisons and its next steps. **◀ Previous** and **Next ▶**, or the arrow keys, move along the
+snapshots.
 
-- **The bar** is always on the page. **▴** opens the drawer and **▾** closes it. **◀** and **▶**
-  move along the snapshots, also while the drawer is closed, so the diagram keeps the full
-  height. **Take a snapshot** is on the bar too. The page keeps the drawer open or closed for
-  the next visit.
-- **Open**, the drawer shows the timeline on the left and the details and actions of the step
-  on the right.
-
-The timeline has three parts:
+The graph has three parts:
 
 - **The main line** holds the snapshots of the code, oldest first. The newest snapshot is
   the code of today. **Take a snapshot** adds a step. When git has a commit that the newest
-  snapshot does not have, or the rules or the locks changed after it, the page tells you. Select **Take a snapshot** to put the commit on
-  the line, or **Show the change** to see what changed.
+  snapshot does not have, or the rules or the locks changed after it, the page tells you. Select
+  **Take a snapshot** to put the commit on the line, or **Show the change** to see what changed.
 - **The rules** and **the locks** are two thin lanes above the line. A square shows where the
   rules in force or the approved locks changed, for example `+1` or `−2`. The first square
   shows the count. Put the pointer on a square to read the names. Select it to select its
@@ -486,36 +489,30 @@ name on the left. You cannot drag the steps.
 | Red | Locked. `cdec check` fails until the code matches the plan. |
 | Grey ring | Dismissed in the review. |
 
-Select a step to show its model on the diagram. **The diagram shows** in the details chooses
-the comparison. The model bar above the diagram can choose any other pair:
+Select a step to see its details:
 
-| Selection | The change since the step before | The code of today | The reference |
-|---|---|---|---|
-| A snapshot | The change from the snapshot before. | The change in the code since the snapshot. | — |
-| The newest snapshot | The change from the snapshot before. | The change in the code since the snapshot. | What is left to reach the goal. |
-| A plan | What the plan changes from its start. | What the code must still build. | — |
+- **Its diagrams** opens the step alone, on the Diagrams page.
+- **Compare** has one button for each useful comparison. For a snapshot: the change since the
+  snapshot before, and the change in the code since then. For a plan: what the plan changes, and
+  what the code must still build. A button opens the Compare page.
+- **Rename** and **Delete** are at the right of the name.
 
-Right-click a step for its actions. The context-menu key of the keyboard also opens the menu.
-
-| Step | Actions |
-|---|---|
-| A snapshot | **Start the timeline here**, **Go back to this snapshot…**, **New plan from this snapshot**, **Compare with the code of today**, **Rename…**, **Delete the snapshot…** |
-| A plan | **Lock the plan…** or **Unlock the plan**, **Revise the plan**, **Compare with the code of today**, **Rename…**, **Delete the plan…** |
+Right-click a step for all of its actions. The context-menu key of the keyboard also opens the menu.
 
 **Start the timeline here** sets the epoch: the older snapshots do not show, and they stay in
-`.cdec/snapshots/`. Select **Show them** to start the line at the oldest snapshot again.
+`.cdec/snapshots/`. Select **Show them here** to start the line at the oldest snapshot again.
 
-**Go back to this snapshot…** deletes the snapshots after it. Use it after a roll-back of
+**Go back to here…** deletes the snapshots after it. Use it after a roll-back of
 the code. A plan that starts or ends in a deleted snapshot goes back to the line. As an
 option, the snapshot also becomes the reference. cdec does not change the code: roll the
 code back with git.
 
-**Restart…** clears the timeline. It deletes every snapshot and, as an option, every plan and
+**Restart the timeline…** clears the timeline. It deletes every snapshot and, as an option, every plan and
 the decision log. A snapshot of the code of today then starts the new timeline. The
 reference, the rules and the accepted issues stay.
 
-**New plan from this snapshot** and **Revise the plan** open the model in edit mode on the
-same page. **Save as plan** adds a new plan that starts from the snapshot. **Save the
+**New plan from here…** and **Revise the plan…** open the model in edit mode on the
+Diagrams page. **Save as plan** adds a new plan that starts from the snapshot. **Save the
 plan** adds a revision below the plan that you edit. A revised plan that waits for a review
 is filed as `revised`. When you revise the locked plan, the lock and the goal move to the
 revision.
@@ -524,11 +521,145 @@ The details of a plan have **Starts from** and **Reached in**. Use them to move 
 the plan to other snapshots. When the snapshot that a plan starts from is deleted, the
 plan starts from the newest snapshot before it.
 
-- **◀** and **▶**, or the left and right arrow keys, move along the line.
-- **Decision log** lists the entries of `.cdec/history/`: each goal, checkpoint and rule change, with the rules that were on.
-- **Agent hook** turns the Stop hook of the coding agent on or off. See [7.10](#710-lock-a-plan-for-the-coding-agent).
+**Decision log** opens the entries of `.cdec/history/` in the Library: each goal, checkpoint and
+rule change, with the rules that were on. **Agent hook** opens the switch of the Stop hook of the
+coding agent. See [7.10](#710-lock-a-plan-for-the-coding-agent).
 
-### 3.6 Wizards
+### 3.6 Compare
+
+The Compare page shows what changed between two models. The bar at the top has two lists:
+
+- **Original**: the earlier state.
+- **New**: the later state.
+
+cdec puts the later state in **New**: a proposal or a goal comes after the code, and the code
+comes after a snapshot. Select **⇄** to exchange the two models. **Add a model file…** adds a file
+to both lists.
+
+Three buttons change the canvas at once:
+
+| Button | The canvas shows |
+|---|---|
+| **Original** | The original model only |
+| **Changes** | The new model, with the differences in colour |
+| **New** | The new model only: the end result |
+
+| Colour in **Changes** | Meaning |
+|---|---|
+| Green | Added in the new model. |
+| Red | Removed from the original model. |
+| Yellow | Both have it, with different members. |
+
+Examples:
+
+| To see | Original | New |
+|---|---|---|
+| What is still to build | The code of today | The goal |
+| What the code gained since the start | The first snapshot | The code of today |
+| What a branch changes | git: main | The code of today |
+| What changed between two snapshots | The older snapshot | The newer snapshot |
+
+### 3.7 Library
+
+The Library lists every asset of the project. The list on the left has one entry for each kind:
+
+| Section | What it holds |
+|---|---|
+| **To review** | The proposals that wait for a decision. |
+| **Snapshots** | Every snapshot, also the ones before the start of the timeline. |
+| **Plans and proposals** | The target models of an agent or a person. |
+| **Walkthroughs** | The saved explanations. |
+| **Saved views** | The views of `.cdec/views/`. |
+| **Model files** | The other `.xmi` and `.json` models in `.cdec/`. |
+| **Decision log** | The goals, the checkpoints and the rule changes. |
+
+- Select the name of an asset to open it. **▸** shows the diagrams that it has.
+- The pencil renames an asset, and the trash can deletes it.
+- To delete several snapshots, select their check boxes. **Select the N outdated** selects the ones
+  that do not fit the language or the code folders of today.
+- The search field also finds the words in a walkthrough.
+
+### 3.8 Options
+
+The Options page has everything that configures the project. The list on the left is a tree: each
+codebase, with its parts below it, and then the settings of the whole project.
+
+| Part of a codebase | What it sets |
+|---|---|
+| **Language** | The language of the code. |
+| **Code folders** | The only folders that cdec analyzes. |
+| **Analysis engine** | The Python engines, or the compiled Odin port. |
+| **Reference** | The model that the check compares the code with. |
+
+| Settings of the project | What it has |
+|---|---|
+| **Automatic checks** | The hook of the coding agent, and the setup for CI and pre-commit. |
+| **Data and files** | Read the code again, download the XMI, and fold in the files of an older `cdec`. |
+
+#### Language
+
+A codebase has one language. If it is wrong, the project shows no classes. When the files look like
+another language, the Project page and the options show a button, for example **Change to
+TypeScript**. One click changes the `language:` setting of `rules.yaml` and reads the code again.
+You can also choose the language from the list.
+
+#### Code folders
+
+The `.cdec/` folder can be at the root of the project while the code is in one or more
+sub-folders. For example, `.cdec/` is in `project`, and the code is in `project/src/code` and
+`project/Editor/src`.
+
+1. Open **Options**, and find **Code folders**.
+2. Select **Change…**.
+3. Select **Add a folder…**, open a folder that holds code, and select **Use this folder**.
+4. Do step 3 again for each other folder. To take a folder out of the list, select **Remove**.
+5. Select **Save the folders**.
+
+cdec then analyzes only these folders. In the example, it ignores `project/Editor/misc` and
+`project/misc`. The app writes the `source:` setting of `rules.yaml`.
+
+Package names start at each folder. Choose the folder that your imports start from. After a
+change, select **Accept the code as the reference…**, so the reference has the same names. The old
+snapshots become [outdated](#snapshots).
+
+> **NOTE:** If two folders have a package of the same name, the model shows one package with
+> the classes of both. If the two packages are not related, make two codebases.
+
+Four steps read the code. **The folders of each step** shows the folders that each step reads
+now, and whether they are the code folders or folders of its own. Give a step its own folders
+only when that step must see less code or other code. For example, the check covers one service of a
+monorepo, and the diagrams show every service.
+
+| Step | What it does with its folders |
+|---|---|
+| **Diagrams** | Shows the diagrams of the code of today. **Open in editor** and **Reveal** find the files here. |
+| **Snapshots** | Parses the code for **Take a snapshot**, the checkpoints, and **Accept the code as the reference**. |
+| **Plans** | Gives the code that a plan or a proposal is compared with. Green is what this code must still build. |
+| **Check** | Gives the code that `cdec check` and the Checks page analyze: the rules, the tags and the locks. |
+
+Select **Change…** to give a step its own folders, and **Reset** to go back to the code folders.
+The app writes the `scopes:` setting of `rules.yaml`.
+
+Class names come from the folders. If **Check** and **Snapshots** read different folders, the
+check can report every class as changed. The page shows a warning in that case.
+
+#### Several codebases
+
+A project can hold several codebases, for example a backend in Python and a frontend in
+Svelte, or one for each service. Each codebase has its own language, code folders, rules,
+reference, accepted issues, locks and timeline.
+
+1. Open **Options**. In the list on the left, select **+ Add a codebase…**.
+2. Choose the folders with its code, the language and a name.
+3. If the project has one codebase with no name, give that codebase a name too. Its files move
+   to their own folder in `.cdec/`. Its rules, accepted issues, locks and history stay the same.
+4. Select **Add the codebase**.
+
+The app opens the new codebase. A list at the top of the window shows the codebase that the
+pages show. Choose another codebase in this list to see the same page for it. Select **All
+codebases…** to open the [overview](#310-the-overview).
+
+### 3.9 Wizards
 
 A wizard is a short dialog with steps. Use **Back** and **Next** to move between them.
 **A wizard writes nothing before its last step.** If you close it early, nothing changes.
@@ -543,7 +674,7 @@ A wizard is a short dialog with steps. Use **Back** and **Next** to move between
 `cdec` never edits your source code. When a task needs a change in the code, the wizard
 gives you the exact text to paste.
 
-### 3.7 The overview
+### 3.10 The overview
 
 The overview is the first page of a project with several codebases. It has one row for each
 codebase: the language, the code folders, the number of classes and the result of the check.
@@ -609,7 +740,7 @@ layer, two packages depend on each other, one class refers to 30 other classes.
 
 Start with one rule. Choose a rule that protects a boundary that the code already respects.
 
-1. On the Project page, select **Add a rule**.
+1. On the Project page, select **Add a rule…**.
 2. Choose a rule from the gallery.
 3. Fill in the form. The name fields suggest the classes and the packages of your project.
 4. Select **Try it**. The wizard runs the rule on the code of today. It writes nothing.
@@ -647,7 +778,7 @@ the Rules page. Then decrease the number of issues with time.
 
 ### Step 6. Plan the refactor
 
-1. On the Project page, select **Plan a change**. The Diagrams page opens in edit mode.
+1. On the Project page, select **New plan…**. The Diagrams page opens in edit mode.
 2. Change the model until it shows the structure that you want.
 3. Select **Set as goal…**.
 4. Enter a name and a reason. The dialog counts the classes that the goal adds, removes and changes.
@@ -658,11 +789,11 @@ The reference is now the goal. The timeline gets a **Goal** step. The source cod
 ### Step 7. Work toward the goal and record progress
 
 1. Change the code.
-2. Select **Re-parse** at the top of the window.
-3. On the **Diagrams** page, select **Take a snapshot** on the Timeline bar. Open the drawer.
-   In **The diagram shows**, select **what is left to reach the goal**.
+2. Select **⟳** at the top of the window.
+3. On the Project page, in **Reference**, select **Compare it with the code**.
 4. Read the diagram. Green is still to build. Red is in the code and not in the plan.
-5. After each piece of work, select **Record a checkpoint…**. Enter a short title. Select **Record**.
+5. After each piece of work, select **Take a snapshot**. Give it a name that says what is done.
+   To write a checkpoint in the decision log, run `cdec history add "TITLE"`.
 
 Each checkpoint shows the distance to the goal: the classes to build, to change, and not in the plan.
 
@@ -670,7 +801,7 @@ Each checkpoint shows the distance to the goal: the classes to build, to change,
 
 When the code matches the goal:
 
-1. On the **Diagrams** page, open the Timeline drawer. Select the newest snapshot.
+1. On the Project page, find **Reference**.
 2. Select **Accept the code as the reference…**.
 3. Read the list of classes that join, leave and change.
 4. Select **Next**. Enter a name and a reason, for example "Billing split is complete".
@@ -680,7 +811,7 @@ The reference is now a snapshot of the code. The goal is closed. The timeline ke
 
 ### Step 9. Run the check on every change
 
-On the Project page, select **Run the check automatically**. See [section 7.9](#79-run-the-check-automatically).
+In **Options**, **Automatic checks**, select **Set up the automatic check…**. See [section 7.9](#79-run-the-check-automatically).
 
 ---
 
@@ -701,7 +832,7 @@ On the Project page, select **Run the check automatically**. See [section 7.9](#
 
 ### Step 2. Draw the target model
 
-1. On the Project page, select **Plan a change**. The Diagrams page opens in edit mode.
+1. On the Project page, select **New plan…**. The Diagrams page opens in edit mode.
 2. Add a class: select **+ Add class**. Enter the name and the package.
 3. Double-click a class to edit it. Add attributes, operations and base classes.
 4. Hover over a class and select **+ attribute** or **+ method** for a quick change.
@@ -735,7 +866,7 @@ The rules that read source code do not run on a model. The page lists them as "d
 
 ### Step 5. Turn on the rules that keep the code in the plan
 
-1. On the Project page, select **Add a rule**.
+1. On the Project page, select **Add a rule…**.
 2. Turn on these rules, in this order:
 
    | Rule | What it protects |
@@ -751,10 +882,9 @@ The rules that read source code do not run on a model. The page lists them as "d
 
 1. Write the code. Use the green classes on the diagram as the list of work.
 2. Put the constraint tags in the code (see [section 7.3](#73-put-a-constraint-on-a-class)).
-3. Select **Re-parse**, then open the **Checks** page.
-4. On the **Diagrams** page, select **Take a snapshot** on the Timeline bar. Open the drawer.
-   In **The diagram shows**, select **what is left to reach the goal**. Green is what is still to build.
-5. After each piece of work, record a checkpoint.
+3. Select **⟳**, then open the **Checks** page.
+4. On the Project page, in **Reference**, select **Compare it with the code**. Green is what is still to build.
+5. After each piece of work, select **Take a snapshot**.
 
 When the check fails, there are two cases:
 
@@ -763,11 +893,11 @@ When the check fails, there are two cases:
 
 ### Step 7. Change the plan
 
-A plan changes while you build. Select **Plan a change** again. While a goal is open, the
-editor opens on the goal, not on the code. Your earlier plan stays, and you add to it.
+A plan changes while you build. Open the reference model in the tree of the **Diagrams**
+page, and select **Edit**. Your earlier plan stays, and you add to it.
 Then select **Set as goal…** and give the new goal a name and a reason.
 
-The timeline keeps both goals. You can compare them on the Diagrams page.
+The timeline keeps both goals. You can compare them on the Compare page.
 
 ### Step 8. Close the goal
 
@@ -784,21 +914,20 @@ See [section 7.9](#79-run-the-check-automatically).
 
 ### 7.1 Plan a change
 
-1. On the Project page, select **Plan a change**.
+1. On the Project page, select **New plan…**.
 2. Change the model.
 3. Select **Set as goal…**. Enter a name and a reason.
 
-To start the plan from another model, open the **Diagrams** page first. In **New**, select
-the model, for example a step of the timeline. Then select **Edit**.
+To start the plan from another model, right-click it in the tree of the **Diagrams** page and select
+**New plan from here…**.
 
-> **NOTE:** A diagram that compares two models cannot become the reference. Set
-> **Original** to "none" first.
+**Save as plan** keeps the model as a plan of the timeline, and does not change the goal.
 
 ### 7.2 Add, change or remove a rule
 
 To add a rule:
 
-1. On the Project page or the Rules page, select **Add a rule**.
+1. On the Project page or the Rules page, select **Add a rule…**.
 2. Choose a rule. Fill in the form.
 3. Select **Try it**. Read the issues.
 4. Select **Turn on the rule**.
@@ -825,7 +954,7 @@ Two limits:
 
 ### 7.3 Put a constraint on a class
 
-1. On the Project page or the Rules page, select **Put a constraint on a class**.
+1. On the Project page or the Rules page, select **Put a constraint on a class…**.
 2. Search for the class or the method. Select it, then select **Next**.
 3. Choose the tag, for example `sealed`. Select **Next**.
 4. Select **Copy the shim file into the project**. This makes the tag valid code.
@@ -877,7 +1006,7 @@ The Checks page can run the rules with other inputs. These runs change nothing.
 | If the plan obeys the rules | The goal | The reference |
 | If an older state obeyed the rules of today | A step of the timeline | The reference |
 
-To use a model file here, first add it on the Diagrams page with **Add a model file…**.
+To use a model file here, first add it on the Compare page with **Add a model file…**.
 
 Select **Back to the code against the reference** to return to the default run.
 
@@ -902,26 +1031,23 @@ When a locked body changes, the tab shows "the body changed".
 
 ### 7.8 Use the timeline
 
-1. On the **Diagrams** page, open the Timeline drawer.
-2. Select a snapshot or a plan, or use the arrow keys. The canvas shows its model.
-3. To see the snapshots in order, select **▶**. A class keeps its place from step to step.
-4. To keep the state of the code, select **Take a snapshot**.
-5. To remove a wrong snapshot, right-click it and select **Delete the snapshot…**.
+1. Open the **Timeline** page. Select a snapshot or a plan, or use the arrow keys.
+2. To see it, select one of **Its diagrams**. To see what changed, select a button of **Compare**.
+3. To keep the state of the code, select **Take a snapshot**.
+4. To remove a wrong snapshot, select **Delete**. The Library deletes several at once.
+5. To give a snapshot a better name, select **Rename**.
 6. To start the line at a later snapshot, right-click it and select **Start the timeline here**.
-7. After a roll-back of the code, right-click the snapshot of that state and select **Go back
-   to this snapshot…**. Or select **Take a snapshot**: the return shows as a new step.
-8. To start again from nothing, select **Restart…**.
+7. After a roll-back of the code, select the snapshot of that state and select **Go back to
+   here…**. Or select **Take a snapshot**: the return shows as a new step.
+8. To start again from nothing, select **Restart the timeline…**.
 
-To add a plan, right-click a snapshot and select **New plan from this snapshot**. Edit the diagram,
-then select **Save as plan**. To change a plan, right-click it and select **Revise the plan**,
-**Rename…** or **Delete the plan…**. Each save of a revision adds a step below the plan.
-
-To see a step on the full Diagrams page, select **Open on the Diagrams page**. There you
-can compare it with any other model, or edit it.
+To add a plan, select a snapshot and select **New plan from here…**. Edit the diagram, then select
+**Save as plan**. To change a plan, select it and select **Revise the plan…**, **Rename** or
+**Delete**. Each save of a revision adds a step below the plan.
 
 ### 7.9 Run the check automatically
 
-1. On the Project page, select **Run the check automatically**.
+1. In **Options**, **Automatic checks**, select **Set up the automatic check…**.
 2. Choose where the check runs:
    - **GitHub Actions** or **GitLab CI**: copy the text into your workflow file.
    - **Pre-commit**: copy the text into `.pre-commit-config.yaml`.
@@ -938,7 +1064,7 @@ A locked plan is a target that the coding agent must build. Use it when an agent
 refactor.
 
 1. Make the plan: draw it on the Diagrams page, or let the agent send it with `cdec propose`.
-2. Open the Timeline drawer of the **Diagrams** page. Right-click the plan and select **Lock the plan…**.
+2. Open the **Timeline** page. Select the plan, then select **Lock the plan…**.
 3. Read the card, then select **Lock the plan**. The app does these steps:
    1. It makes the plan the goal (`.cdec/reference.xmi`). A waiting plan is accepted.
    2. It adds the rule `locked-plan` to `.cdec/rules.yaml`. `cdec check` then fails until
@@ -958,30 +1084,30 @@ One plan is locked at a time. A lock on a second plan unlocks the first.
 > the same report, the hook lets the agent stop and ask you.
 
 > **NOTE:** **Unlock the plan** removes the rule `locked-plan`. The plan stays the goal, and
-> the hook stays on. Turn the hook off with the **Agent hook** switch of the Timeline drawer or
-> the **Checks** page.
+> the hook stays on. Turn the hook off with the **Agent hook** switch in **Options**,
+> **Automatic checks**, or on the **Checks** page.
 
 The hook file is the local settings file of Claude Code. Do not commit it: the command in
 the file names the Python of your cdec install, so a different `cdec` on `PATH` does not run.
 
 ### 7.11 Open or save a model file
 
-To save the shown model, select **Download XMI** at the top of the window.
+To save the model of the code, open **Options**, **Data and files**, and select **Download the XMI**.
 
 To open a model file with no source code:
 
-1. Go to the home page (**Home**).
+1. Go to the home page: select **code-constraints** at the top left.
 2. In **Open a model file**, choose the file.
 3. To compare two files, choose the second file in **Compare with**.
 4. Select **Open the file**.
 
 To compare a file with the code, open the folder. Then use **Add a model file…** on the
-Diagrams page.
+Compare page.
 
 ### 7.12 Move from an older `cdec`
 
-Older versions kept settings in `config.yaml`, `baseline.yaml` and `locks.yaml`. The
-Project page shows a message when it finds these files. Select **Fold them in**. The app
+Older versions kept settings in `config.yaml`, `baseline.yaml` and `locks.yaml`. **Options**,
+**Data and files** lists these files when it finds them. Select **Fold them in**. The app
 moves their content into `rules.yaml` and deletes them.
 
 ---
@@ -990,9 +1116,9 @@ moves their content into `rules.yaml` and deletes them.
 
 | When | Do this |
 |---|---|
-| Before you code | Open the Timeline drawer of the **Diagrams** page. Select the newest snapshot, and show what is left to reach the goal. Find the next green class. |
-| While you code | Select **Re-parse**. Open the **Checks** page. |
-| After a piece of work | Select **Take a snapshot** on the Project page or on the Timeline bar of the **Diagrams** page. |
+| Before you code | On the Project page, in **Reference**, select **Compare it with the code**. Find the next green class. |
+| While you code | Select **⟳**. Open the **Checks** page. |
+| After a piece of work | Select **Take a snapshot** on the Project page. |
 | When a rule blocks a good change | Decide: fix the code, change the plan, or accept the issue with a reason. |
 | In a pull request | Review the diff of `.cdec/`. Exceptions, locks and goals are the decisions to review. |
 | When the goal is complete | **Accept the code as the reference**. Then plan the next goal. |
@@ -1013,12 +1139,18 @@ The three answers to a failed check:
 |---|---|---|
 | The home page has no **This folder** card. | You opened the app from another machine. | Open the app at `127.0.0.1` on the machine that runs `cdec ui`. |
 | The app does not ask to set up the project. | You selected **Not now** before. | On the home page, select **Set up this folder…**. |
-| The app opens a project, and you want another folder. | `cdec ui` opens the project of the folder where you start it. | Select **Home**, then **Open a folder**. |
-| A class is missing from the diagram. | Its file is not in the code folders. | Add the folder in **Code folders**, then select **Re-parse**. |
+| The app opens a project, and you want another folder. | `cdec ui` opens the project of the folder where you start it. | Select **code-constraints** at the top left, then **Open a folder**. |
+| A class is missing from the diagram, and the tree does not show **Default view** as the open view. | A saved or an unsaved view shows only some classes. | Select **Default view** in the tree. |
+| A class is missing from the default view. | Its file is not in the code folders. | Add the folder in **Options**, **Code folders**. |
+| The project shows no classes. | The language or the code folders are wrong. | Select **Change to …** in the message, or open **Options**. |
+| A comparison shows every class as changed. | The snapshot is outdated: it is of another language or other code folders. | Delete it in the Library, and take a new one. |
+| The app does not delete a snapshot. | A saved walkthrough or a saved view shows it. | Delete the one that the message names first, in the Library. |
+| A snapshot has fewer diagrams than the code. | It had uncommitted changes, so cdec cannot make the others from its commit. | Commit first, then take a snapshot. |
+| There is no sequence diagram. | The language is not Python or C#, or no function has the tag `spine`. | Put the tag `spine` on the function. |
 | The app reports an error in `.cdec/project.yaml`. | The file lists a codebase that has no folder. | Correct the list, or put the folder back. |
-| The app does not show a new feature. | The `cdec` on your path is old. | Run `.venv/Scripts/python.exe -m code_constraints.cli ui`. |
+| The app does not show a new feature, or a diagram looks as before an update. | A viewer from before the update still runs. An agent can start one with no terminal. | Do what the message at the top of the page says: stop that process, then run `cdec ui`. |
 | The browser does not open a page. | Another program uses port 8765. | Run `cdec ui --port 8790`. |
-| The diagram does not show a change in the code. | The app shows the last parse. | Select **Re-parse**. |
+| The diagram does not show a change in the code. | The app shows the last parse. | Select **⟳** at the top. |
 | A new rule reports many issues. | The code already breaks the rule. | Select **Try it**, then **Accept these**. Or set the severity to `warning`. |
 | The Rules page cannot change a rule. | The rules are in `.cdec/rules/`. | Change the file by hand. |
 | A rule shows "did not run". | The rule needs source code and the checked model has none. Or the rule needs a reference. | Check the code of today. Read the reason on the row. |
@@ -1026,7 +1158,7 @@ The three answers to a failed check:
 | The tag wizard does not see the tag. | The import line is missing, or the tag is not next to the class. | Make sure that the import line is in the file. Remove empty lines between the tag and the class. |
 | A lock fails after a small edit. | The body changed. A comment change does not count. A code change does. | Undo the change, or accept it for that one element. |
 | The lists have no git revision. | The folder is not in a git repository. | Use the steps of the timeline, or a model file. |
-| "This diagram is a comparison of two models." | You set a comparison as the reference. | Set **Original** to "none". |
+| "This diagram is a comparison of two models." | You set a comparison as the reference. | Open the model alone, on the Diagrams page. |
 
 ---
 
@@ -1038,15 +1170,22 @@ The three answers to a failed check:
 |---|---|
 | Open a folder, a recent project or a model file | Home |
 | Set up a project | The question at the start, or Home, **Set up this folder…** |
-| Add a codebase | Project or the overview, **Add a codebase…** |
+| Add a codebase | Options or the overview, **Add a codebase…** |
 | Go to another codebase | The list at the top of the window |
 | See the check of every codebase | The list at the top, **All codebases…** |
 | Find the next step, start any task | Project |
-| See what the project has, open a diagram or a file | Project, **Timeline**, or Diagrams, **Open…** |
+| See what the project has | Project |
+| Find, rename or delete an asset | Library |
 | Review a proposal of an agent | The notice at the top, or Project |
-| Choose the folders with the code | Project, **Code folders** |
-| See the code as a diagram | Diagrams |
-| Compare two models | Diagrams, **Original** and **New** |
+| Change the language | Options, **Language** |
+| Choose the folders with the code | Options, **Code folders** |
+| See the code as a diagram | Diagrams, **Code of today** |
+| See every class again | Diagrams, **Default view** |
+| Keep the classes that show now | Diagrams, **Save view…** |
+| See a snapshot or a plan alone | Diagrams, the tree |
+| See a spine, a sequence, the components or the architecture | Diagrams, the tree |
+| Compare two models | Compare |
+| Find a walkthrough or a proposal | Library |
 | Draw or change the target | Diagrams, **Edit**, **Set as goal…** |
 | Add a rule | Project or Rules, **Add a rule** |
 | Change or remove a rule | Rules, tab **Rules** |
@@ -1057,15 +1196,15 @@ The three answers to a failed check:
 | Accept an issue | Checks, tab **Report** |
 | Withdraw an accepted issue | Checks, tab **Accepted issues** |
 | See the journey of the project | Timeline |
-| Record progress | Timeline, **Take a snapshot** |
+| Record progress | Project or Timeline, **Take a snapshot** |
 | Set where the timeline starts | Timeline, right-click a snapshot, **Start the timeline here** |
-| Go back after a roll-back of the code | Timeline, right-click a snapshot, **Go back to this snapshot…** |
-| Clear the timeline | Timeline, **Restart…** |
-| Add, edit, rename or delete a plan | Timeline, right-click a snapshot or a plan |
-| Make the coding agent build a plan | Timeline, right-click the plan, **Lock the plan…** |
-| Turn the agent hook on or off | Timeline or Checks, **Agent hook** |
-| Close a goal | Timeline, the newest snapshot, **Accept the code as the reference…** |
-| Set up CI and coding agents | Project, **Run the check automatically** |
+| Go back after a roll-back of the code | Timeline, the snapshot, **Go back to here…** |
+| Clear the timeline | Timeline, **Restart the timeline…** |
+| Add, edit, rename or delete a plan | Timeline, the snapshot or the plan |
+| Make the coding agent build a plan | Timeline, the plan, **Lock the plan…** |
+| Turn the agent hook on or off | Options, **Automatic checks**, or Checks |
+| Close a goal | Project, **Accept the code as the reference…** |
+| Set up CI and coding agents | Options, **Automatic checks** |
 
 The [CLI reference](CLI_REFERENCE.md), section 2.6, gives the command behind each task.
 

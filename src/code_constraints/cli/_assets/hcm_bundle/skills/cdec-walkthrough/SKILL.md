@@ -278,7 +278,8 @@ Markdown renders. Do not paste code in a text. Use an extract.
 
 - `model` is `code` (the default), `reference`, `proposal:<plan>`, `snapshot:<id>`,
   `history:<id>` or `git:<ref>`. `against` is the older model for the diff colours. A proposal
-  uses its own baseline when you give no `against`.
+  uses its own baseline when you give no `against`. Always put a proposal in `model`: it is the
+  new side, or its new classes would show as removed.
 - A step with no `diagram` takes only `title`, `note`, `highlight` and `see`.
   To change `focus`, write the `diagram` and the `model` again.
 - `A -> B` is a line. Write it in the direction of the dependency: `Child -> Base`,

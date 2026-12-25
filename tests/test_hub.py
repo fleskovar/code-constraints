@@ -4,6 +4,7 @@ in the history."""
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -108,6 +109,7 @@ def test_models_show_and_compare(client: TestClient, project: Path, tmp_path: Pa
         up = client.post(f"/api/projects/{pid}/models/upload", files={"model": ("old.json", fh)})
     assert up.status_code == 200, up.text
     ref = up.json()["ref"]
+    assert up.json()["role"] == "snapshot"
     assert ref in [m["ref"] for m in client.get(f"/api/projects/{pid}/models").json()]
 
     def show(show: str, against: str = "") -> dict[str, str]:
@@ -124,6 +126,19 @@ def test_models_show_and_compare(client: TestClient, project: Path, tmp_path: Pa
     for bad in ("history:nope", "upload:nope", "what"):
         r = client.post(f"/api/projects/{pid}/models/show", json={"show": bad})
         assert r.status_code == 404, bad
+
+
+def test_an_uploaded_design_is_the_new_side_of_a_comparison(client: TestClient, project: Path, tmp_path: Path) -> None:
+    pid = _register(client, project)
+    file = _without_class(project, "Dog", tmp_path / "design.json")
+    design = json.loads(file.read_text(encoding="utf-8"))
+    design["info"] = {**(design.get("info") or {}), "kind": "design"}
+    file.write_text(json.dumps(design), encoding="utf-8")
+    with file.open("rb") as fh:
+        up = client.post(f"/api/projects/{pid}/models/upload", files={"model": ("design.json", fh)})
+    assert up.json()["role"] == "target", up.text
+    listed = client.get(f"/api/projects/{pid}/models").json()
+    assert next(m["role"] for m in listed if m["ref"] == up.json()["ref"]) == "target"
 
 
 def test_a_model_file_opens_with_no_project(client: TestClient, project: Path) -> None:

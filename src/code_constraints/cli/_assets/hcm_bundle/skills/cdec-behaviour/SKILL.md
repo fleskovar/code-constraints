@@ -38,7 +38,7 @@ The skills that use these diagrams for a kind of work:
 | **Solution architecture** | Services, apps and jobs, the stores, topics and external systems, and the relations between them, derived from the code and the deployment files. | `cdec architecture` | What talks to what across processes. Which relations nobody declared. Who owns a table or a topic. |
 | **UML sequence of a watched function** | A function tagged `@spine` (C# `[Spine]`) as a UML sequence diagram, in the class model. Python and C#. | `cdec ui`, page **Diagrams** | The same loop in the notation of the class model: each `while`, `for`, `do` and `foreach` is a `loop` frame, each `if` an `opt` or `alt` frame. It takes part in `cdec diff` and in proposals. |
 
-`cdec ui` draws the first three on the **Behaviour** page, with pan, zoom and details on
+`cdec ui` draws the first three on the **Diagrams** page, with pan, zoom and details on
 click. Each diagram there links to the others: a call in a spine opens the spine of its
 callee, an edge of the component view lists the functions behind it, a class opens on the
 class diagram.
@@ -113,17 +113,17 @@ moment when it was saved. The snapshot has the diagram, the commit and the time.
 the view and `.cdec/snapshots/`. Then each later reader can compare the same diagrams with
 that snapshot. A snapshot that a view names cannot be deleted.
 
-In `cdec ui`, on the **Behaviour** page:
+In `cdec ui`, on the **Diagrams** page:
 
-1. Open a diagram. From the class diagram, right-click a method for *Execution spine* or
+1. Open a diagram from the tree on the left. From the class diagram, right-click a method for *Execution spine* or
    *Components around it*. Right-click a class for *Component diagram*, *Solution
    architecture* or *Spines of its methods*.
 2. Use **Save to view** to add it to a new view or to one that exists.
-3. Use **Compare with** to see the changes since the snapshot of a view, another snapshot, a commit
+3. The diagram shows alone. Use **Compare with…** to see the changes since the snapshot of a view, another snapshot, a commit
    or any git revision. Added steps and edges are green, changed amber, removed red.
    **Show the older version** draws the old one.
-4. Use **View** to open the diagrams of a view, each compared with its snapshot. **Record
-   all again** takes a snapshot of the code of now, and the view names it. Ask before you do this: it moves the
+4. Open the diagrams of a view under **Saved behaviour** in the tree. To compare one with its snapshot,
+   use **Compare with…** and choose the view. **Record all again** takes a snapshot of the code of now, and the view names it. Ask before you do this: it moves the
    baseline that the team compares with.
 
 ## Watch the functions that matter
@@ -136,7 +136,7 @@ Tag the functions that the design hangs on with `spine`. The `cdec-guardrails` s
 def place(self, order: Order) -> None: ...
 ```
 
-A watched function is listed first on the Behaviour page and by `cdec spines`, every
+A watched function is listed first on the Diagrams page and by `cdec spines`, every
 snapshot records its spine, and `cdec spines --against` compares all of them in one
 command. `allow` and `forbid` are checked by `tag-conformance`. `locked=True` with a
 `spine-lock` rule freezes its steps.

@@ -14,7 +14,7 @@
   } from "../../lib/state/diagram.svelte";
   import SavedViewsPanel from "./SavedViewsPanel.svelte";
 
-  let { xmi }: { xmi: XmiInfo } = $props();
+  let { xmi, inTree = false }: { xmi: XmiInfo; inTree?: boolean } = $props();
 
   let graph = $state<PackageGraph | null>(null);
   let error = $state("");
@@ -123,7 +123,7 @@
       </div>
     {/if}
 
-    <SavedViewsPanel graph={null} {xmi} />
+    {#if !inTree}<SavedViewsPanel graph={null} {xmi} />{/if}
 
     <ul class="class-list">
       {#each filtered as pkg (pkg.id)}

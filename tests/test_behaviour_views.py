@@ -6,6 +6,7 @@ under `tests/cases/effects/`."""
 
 from __future__ import annotations
 
+import re
 import shutil
 import textwrap
 from pathlib import Path
@@ -89,7 +90,68 @@ def test_component_svg_is_deterministic(rollback) -> None:
     doc = component_graph(model, cmap, "subsystem:Game").to_json()
     a, b = render_svg(doc), render_svg(doc)
     assert a == b and a.startswith("<svg")
-    assert 'class="edge unguarded_write"' in a and 'class="edge held_read"' in a
+    assert 'class="edge write unguarded_write"' in a and 'class="edge read held_read"' in a
+
+
+def _lines(svg: str) -> dict[tuple[str, str], list[list[float]]]:
+    """The first and the last point of each line, by its two components."""
+    out: dict[tuple[str, str], list[list[float]]] = {}
+    for a, b, d in re.findall(r'<path class="edge [^"]*" data-from="([^"]*)" data-to="([^"]*)" d="([^"]*)"', svg):
+        numbers = [float(n) for n in re.findall(r"-?[0-9.]+", d)]
+        out.setdefault((a, b), []).append([*numbers[:2], *numbers[-2:]])
+    return out
+
+
+def _boxes(svg: str) -> dict[str, tuple[int, int, int, int]]:
+    found = re.findall(r'data-component="([^"]*)"><title>[^<]*</title>'
+                       r'<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"', svg)
+    return {cid: (int(x), int(y), int(w), int(h)) for cid, x, y, w, h in found}
+
+
+def test_a_line_leaves_on_the_right_and_enters_on_the_left(rollback, collector) -> None:
+    model, cmap = rollback
+    for doc in (component_graph(model, cmap, "all").to_json(),
+                component_graph(collector, load_contexts(None, collector.env.project), "all").to_json()):
+        svg = render_svg(doc)
+        boxes, lines = _boxes(svg), _lines(svg)
+        assert set(boxes) == {c["id"] for c in doc["components"]}
+        assert set(lines) == {(e["from"], e["to"]) for e in doc["edges"] if e["from"] != e["to"]}
+        for (a, b), ends in lines.items():
+            (ax, ay, aw, ah), (bx, by, _, bh) = boxes[a], boxes[b]
+            for x1, y1, x2, y2 in ends:
+                assert ax + aw < x1 <= ax + aw + 20 and ay < y1 < ay + ah, (a, b)
+                assert bx - 20 <= x2 < bx and by < y2 < by + bh, (a, b)
+
+
+def test_a_component_is_right_of_the_ones_that_use_it() -> None:
+    def comp(cid: str) -> dict:
+        return {"id": cid, "label": cid, "kind": "owner"}
+
+    def edge(a: str, b: str, kind: str = "calls") -> dict:
+        return {"from": a, "to": b, "kinds": [kind], "crossContext": False,
+                "evidence": [{"function": f"{a}.run", "file": "x.py", "line": 1, "kind": kind, "text": f"self.{b}.load<T>()"}]}
+
+    ids = ["Api", "Db", "Log", "Main", "Service"]
+    links = [("Main", "Api"), ("Api", "Service"), ("Service", "Db"), ("Api", "Log"), ("Service", "Log"), ("Main", "Log")]
+    svg = render_svg({"scope": "all", "components": [comp(i) for i in ids], "edges": [edge(a, b) for a, b in links]})
+    x = {cid: box[0] for cid, box in _boxes(svg).items()}
+    assert all(x[a] < x[b] for a, b in links)
+    assert "load&lt;T&gt;()" in svg and "load<T>" not in svg  # the operation is on the port, escaped
+
+    # A cycle: the link back also leaves right and enters left, around the boxes.
+    svg = render_svg({"scope": "all", "components": [comp("A"), comp("B"), comp("C")],
+                      "edges": [edge("A", "B"), edge("B", "C"), edge("C", "A", "holds")]})
+    boxes, lines = _boxes(svg), _lines(svg)
+    [[x1, _, x2, _]] = lines[("C", "A")]
+    assert x1 > boxes["C"][0] + boxes["C"][2] and x2 < boxes["A"][0]
+    # No box is on top of another one, and an empty view draws.
+    assert "<svg" in render_svg({"scope": "all", "components": [], "edges": []})
+
+
+def test_no_component_covers_another(rollback) -> None:
+    boxes = list(_boxes(render_svg(component_graph(*rollback, "all").to_json())).values())
+    for i, (x, y, w, h) in enumerate(boxes):
+        assert all(x + w < u or u + p < x or y + h < v or v + q < y for u, v, p, q in boxes[i + 1:])
 
 
 def test_collector_neighbourhood_matches_spec_19_7(collector) -> None:

@@ -52,7 +52,7 @@ game, the handler of a request. It is a behavioural tag, for Python, C# and Type
 | `forbid` | Hazard kinds (`exposure`, `dual_write`, …). The spine showing one fails. | `tag-conformance` |
 | `locked` | The shape of the spine (its steps, in order, with their effects) is frozen. | The `spine-lock` rule |
 
-The function gets a UML sequence (Python and C#), comes first on the Behaviour page of
+The function gets a UML sequence (Python and C#), comes first on the Diagrams page of
 `cdec ui` and in `cdec spines`, and every snapshot records its spine.
 `cdec spines --against rev:main` shows how each watched function changed.
 

@@ -4,7 +4,7 @@
 // canvas and the side panel, giving bidirectional selection sync without an
 // event bus.
 
-import type { ClassGraphEdge } from "../api";
+import type { ClassGraphEdge, ServerView } from "../api";
 import { revealRing } from "../reveal";
 import type { GroupBy, NamespaceMode } from "../namespaces";
 import type { RefGroup } from "../refGroups";
@@ -15,6 +15,14 @@ export interface GraphEdge {
   target: string;
   /** Class edges carry their kind so reveal can follow one kind only. */
   kind?: "inheritance" | "association";
+}
+
+/** One class of the canvas. `at` is its place in the automatic layout. */
+export interface CanvasClass {
+  id: string;
+  name: string;
+  qualifiedName: string;
+  at?: { x: number; y: number };
 }
 
 export interface DiagramState {
@@ -38,7 +46,13 @@ export interface DiagramState {
   currentEdges: GraphEdge[];
   /** The classes of the active class diagram, for the class search of the
    *  reference lines dialog. Published by ClassDiagramFlow with `currentEdges`. */
-  currentClasses: { id: string; name: string; qualifiedName: string }[];
+  currentClasses: CanvasClass[];
+  /** The model that `currentClasses` belongs to: the id of its `XmiInfo`. */
+  currentModel: string;
+  /** The user moved a class, or ran the layout, since the view was opened. */
+  moved: boolean;
+  /** Bump to fit the viewport on everything that shows, with no new layout. */
+  viewToken: number;
   /** Rings of node ids added by progressive reveal, newest last, so Collapse
    *  and the per-direction hide buttons can undo one ring at a time. */
   revealStack: RevealRing[];
@@ -68,6 +82,8 @@ export interface DiagramState {
    *  us to pre-filter to. Consumed (and cleared) by the class canvas once the
    *  graph is loaded and qnames can be resolved to node ids. */
   pendingFocusQnames: string[] | null;
+  /** A saved view to put on the class canvas. Consumed like `pendingFocusQnames`. */
+  pendingView: ServerView | null;
   /** The diagram that the next model must open on (a step of a review).
    *  Consumed by DiagramViewer once it knows what the model has. */
   pendingDiagram: { diagram: string; name?: string } | null;
@@ -109,6 +125,9 @@ export const diagramState: DiagramState = $state({
   notice: "",
   currentEdges: [] as GraphEdge[],
   currentClasses: [] as DiagramState["currentClasses"],
+  currentModel: "",
+  moved: false,
+  viewToken: 0,
   revealStack: [] as RevealRing[],
   revealVia: "all" as RevealVia,
   lodEnabled: true,
@@ -121,8 +140,9 @@ export const diagramState: DiagramState = $state({
   refGroupsOnly: false,
   namespaceMode: "hide" as NamespaceMode,
   groupBy: "namespace" as GroupBy,
-  legendOpen: true,
+  legendOpen: false,
   pendingFocusQnames: null as string[] | null,
+  pendingView: null as ServerView | null,
   pendingDiagram: null as DiagramState["pendingDiagram"],
 });
 
@@ -355,6 +375,7 @@ export function setNodePositions(
 /** Bump the relayout token; the canvas listens for changes and re-runs dagre. */
 export function requestRelayout(): void {
   diagramState.relayoutToken += 1;
+  diagramState.moved = true;
 }
 
 /** Set the detail tier; only writes on change to avoid churn while zooming. */

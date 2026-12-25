@@ -81,8 +81,8 @@ A `no change` on a watched spine is evidence too: the refactor kept the main loo
 
 ## Step 4 — Keep the evidence
 
-1. In `cdec ui`, on the **Behaviour** page, open each diagram that the report cites. Set
-   **Compare with** to the base, and save it to a shared view named after the change:
+1. In `cdec ui`, on the **Diagrams** page, open each diagram that the report cites. Set
+   **Compare with…** to the base, and save it to a shared view named after the change:
    `PR 142: payment retries`. Reviewers open the view and see the same marks.
 2. After the merge, run `cdec snapshot take "<change>"`. The next review compares with it.
 

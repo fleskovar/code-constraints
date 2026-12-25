@@ -4,11 +4,13 @@
 
 import {
   diagramState,
+  requestRelayout,
   setSelected,
   showAll as svcShowAll,
   setVisibleSet,
 } from "./state/diagram.svelte";
-import type { ClassGraph, ServerView, WorkspaceViewState } from "./api";
+import type { ServerView, WorkspaceViewState } from "./api";
+import { UNSAVED } from "./explorer";
 
 export const VIEW_SCHEMA = "code-constraints/view@1";
 
@@ -117,9 +119,14 @@ export function nameToFilename(name: string): string {
   return (stem || "view") + ".json";
 }
 
+/** The classes of a model: a `ClassGraph`, or the classes on the canvas. */
+interface Classes {
+  nodes: { id: string; qualifiedName: string; at?: { x: number; y: number } }[];
+}
+
 /** Snapshot the current diagram state as a server view, translating internal
  *  SHA1 IDs to qualified class names using the provided graph. */
-export function snapshotServerView(name: string, graph: ClassGraph): ServerView {
+export function snapshotServerView(name: string, graph: Classes): ServerView {
   const idToQname = new Map(graph.nodes.map((n) => [n.id, n.qualifiedName]));
 
   let visible: string[];
@@ -135,9 +142,12 @@ export function snapshotServerView(name: string, graph: ClassGraph): ServerView 
   }
 
   const positions: Record<string, { x: number; y: number }> = {};
-  for (const [id, pos] of diagramState.nodePositions) {
-    const qn = idToQname.get(id);
-    if (qn !== undefined) positions[qn] = pos;
+  // The place of every class that shows, also when the layout chose it. The layout of
+  // the next model is another one, and the view must look the same.
+  const shown = new Set(visible);
+  for (const n of graph.nodes) {
+    const at = diagramState.nodePositions.get(n.id) ?? n.at;
+    if (at && shown.has(n.qualifiedName)) positions[n.qualifiedName] = { x: Math.round(at.x), y: Math.round(at.y) };
   }
 
   return {
@@ -152,7 +162,7 @@ export function snapshotServerView(name: string, graph: ClassGraph): ServerView 
  *  exist in the current graph are dropped and returned in `dropped`. */
 export function applyServerView(
   view: ServerView,
-  graph: ClassGraph,
+  graph: Classes,
 ): { dropped: string[] } {
   const qnameToId = new Map(graph.nodes.map((n) => [n.qualifiedName, n.id]));
 
@@ -177,8 +187,12 @@ export function applyServerView(
     }
   }
   diagramState.nodePositions = positions;
-
+  diagramState.revealStack = [];
   setSelected(null);
+  // A view from `cdec` or an agent names classes only: put them next to each other.
+  if (!ids.some((id) => positions.has(id))) requestRelayout();
+  else diagramState.viewToken += 1;
+  diagramState.moved = false;
 
   return { dropped };
 }
@@ -214,12 +228,20 @@ export function snapshotWorkspaceState(
   };
 }
 
+/** The view of the class diagram that a layout was saved in: `Loc.view`. */
+export function viewOfLayout(state: WorkspaceViewState | null | undefined): string {
+  if (state?.diagram?.diagram !== "class") return "";
+  if (state.view && state.view !== UNSAVED) return state.view;
+  return state.visibleClassIds ? UNSAVED : "";
+}
+
 /** Put a workspace view on the canvas. `null` is a new view: every element
  *  visible, automatic layout. The display options stay as the user set them. */
 export function applyWorkspaceState(state: WorkspaceViewState | null): void {
   diagramState.visibleClassIds = state?.visibleClassIds ? new Set(state.visibleClassIds) : null;
   diagramState.nodePositions = new Map(Object.entries(state?.nodePositions ?? {}));
   diagramState.revealStack = [];
+  diagramState.moved = state?.moved ?? false;
   setSelected(null);
   // The groups name node ids, so they belong to the view: a view without them starts with none.
   diagramState.refGroups = [];

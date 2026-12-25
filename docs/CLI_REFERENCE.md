@@ -861,7 +861,7 @@ views, not your code.
 | No cdec project | The home page, with the question "Set up a cdec project in this folder?". |
 
 A sub-folder of a project opens the project. The list at the top of the window goes to another
-codebase, and **All codebases…** goes back to the overview. **Home** opens the home page. It
+codebase, and **All codebases…** goes back to the overview. **code-constraints** at the top left opens the home page. It
 offers four ways to start:
 
 | Choice | Result |
@@ -875,17 +875,20 @@ The viewer has these pages for an open folder:
 
 | Page | Purpose |
 |---|---|
-| **Project** | The home of the project: every diagram and model file, the proposals to review, the folder of each step, a progress bar of the journey (greenfield or brownfield), and one button for each task. For a folder with no `.cdec/` folder, it creates the project config. A folder opens on this page. |
-| **Diagrams** | The class, package, activity and sequence diagrams. **Open…** lists every model and file. **New** chooses the model. **Original** adds an earlier model, and **Original / Changes / New** switches between the two models and their differences. In **Edit** mode, **Set as goal…** writes the edited diagram to `.cdec/reference.xmi` and records a goal. |
-| **Behaviour** | What the code does, in three tabs, drawn as `cdec esd`, `cdec components` and `cdec architecture` draw it. **Spine**: every function of the behaviour model (filter by name, by "writes", by "calls something unresolved"); the execution spine of the one you pick, with pan and zoom. Click a step for its effects and their provenance, and for **Open its spine** on a call to a known function; click a lane for its type; click a hazard to mark the steps it spans. **Show … on the class diagram** opens the class on the **Diagrams** page. With trace files in `.cdec/traces/`, **Traces** lays them over the spine (`--traces`) and lists the disagreements. **Components**: the component view of a scope (`all`, `subsystem:`, `context:`, `lane:`, `neighbourhood:`); click a component for its edges, an edge for the functions and lines behind it. **Architecture**: containers, topics, data stores and external systems against `.cdec/architecture.yaml` and the baseline, with the findings; click a finding to mark its relation, a relation for its evidence. **Watched spines** (functions tagged `@spine`) come first in the Spine list, with the state of their lock. **From the class diagram**: right-click a method for *Execution spine* or *Components around it*; right-click a class for *Component diagram* (the class and its neighbours, scope `component:`), *Solution architecture* (the container that holds its file selected) or *Spines of its methods*. **Keep and compare**: above every diagram, *Save to view* adds it to a shared view of `.cdec/views/` (a new one or one that exists). The view keeps no copy: it names a snapshot of the code of now, and the snapshot keeps the diagram, the commit and the time. A snapshot that a view names cannot be deleted. *Compare with* picks an older version: the snapshot of a view, another snapshot, a recent commit or any git revision. The changes are marked on the drawing (green added, amber changed, red removed) and listed; *Show the older version* draws the old one with what went away. *View* lists the diagrams a view keeps; one click opens each against its snapshot, and *Record all again* takes a snapshot of the code of now as the new baseline. Spine and Components need a language of the behaviour model; Architecture works for any repository. The page writes only to `.cdec/views/` and `.cdec/snapshots/`, and only when you save. |
+| **Project** | The overview of the project: one card for the proposals to review, the diagrams of the code, the snapshots, the plans, the walkthroughs, the saved views, the rules and the reference. For a folder with no `.cdec/` folder, it creates the project config. A folder opens on this page. |
+| **Diagrams** | One diagram of one model, with no comparison. The tree on the left has every model (the code of today, the reference, the snapshots, the plans), and under each model the diagrams that it has: class, package, spines, sequences, activities, components and architecture. Under each class diagram are its views: the **Default view** with every class, and the saved views of `.cdec/views/`. **Save view…** saves the classes that show and their places. In **Edit** mode, **Save as plan** keeps the edited diagram as a plan, and **Set as goal…** writes it to `.cdec/reference.xmi` and records a goal. |
+| **Compare** | What changed between two models. **Original** is the earlier model and **New** the later one. **Original / Changes / New** switches between the two models and their differences. |
+| **Diagrams**, the behaviour diagrams | What the code does, drawn as `cdec esd`, `cdec components` and `cdec architecture` draw it. **Spines**: every function of the behaviour model (filter by name, by "writes", by "calls something unresolved"); the execution spine of the one you pick, with pan and zoom. Click a step for its effects and their provenance, and for **Open its spine** on a call to a known function; click a lane for its type; click a hazard to mark the steps it spans. **Show … on the class diagram** opens the class on the class diagram. With trace files in `.cdec/traces/`, **Traces** lays them over the spine (`--traces`) and lists the disagreements. **Components**: the component view of a scope (`all`, `subsystem:`, `context:`, `lane:`, `neighbourhood:`); click a component for its edges, an edge for the functions and lines behind it. **Architecture**: containers, topics, data stores and external systems against `.cdec/architecture.yaml` and the baseline, with the findings; click a finding to mark its relation, a relation for its evidence. **Watched spines** (functions tagged `@spine`) come first in the list, with the state of their lock. **From the class diagram**: right-click a method for *Execution spine* or *Components around it*; right-click a class for *Component diagram* (the class and its neighbours, scope `component:`), *Solution architecture* (the container that holds its file selected) or *Spines of its methods*. **Keep and compare**: above a diagram of the code of today, *Save to view* adds it to a saved view of `.cdec/views/` (a new one or one that exists). The view keeps no copy: it names a snapshot of the code of now, and the snapshot keeps the diagram, the commit and the time. A snapshot that a view names cannot be deleted. A diagram shows alone until you ask for a comparison. *Compare with…* picks an older version: the snapshot of a view, another snapshot, a recent commit or any git revision. The changes are marked on the drawing (green added, amber changed, red removed) and listed; *Show the older version* draws the old one with what went away. *View* lists the diagrams a view keeps; one click opens each against its snapshot, and *Record all again* takes a snapshot of the code of now as the new baseline. Spine and Components need a language of the behaviour model; Architecture works for any repository. The page writes only to `.cdec/views/` and `.cdec/snapshots/`, and only when you save. |
 | **Rules** | What the project demands, in three tabs. **Rules**: each entry of `rules.yaml`, with its severity, **Change…** and **Remove**. **Constraints in the code**: each constraint tag, with the class or the method that has it. **Locks**: each locked element with the state of its digest. |
 | **Checks** | `cdec check`, in two tabs. **Run cdec check**: the options of the CLI (**Fail on**, the rule files, the baseline, the bypass of the locks), the command line, the verdict and the exit code, the issues to filter and group, and the change since the run before. Each issue has **Diagram**, **Editor** (the file at the line) and **Accept…**. **Text output** is the text of the CLI; **Download JSON** is `--format json`. **Accepted issues**: the `exceptions:` list, with **Withdraw** and the removal of stale entries. |
-| **Diagrams**, the **Timeline** drawer | A drawer at the bottom of the Diagrams page. A step shows on the diagram of the page. The snapshots of `.cdec/snapshots/` are on one line, oldest first from the epoch; the newest is the code of today. Two lanes above the line mark the changes of the rules and of the locks. Each plan (a proposal) is a branch below the line, from the snapshot that it starts from to the snapshot where the code reached it. A right click on a snapshot sets the epoch, renames or deletes it. A right click on a plan locks it: the plan becomes the goal, the rule `locked-plan` makes `cdec check` fail until the code matches it, and a Stop hook in `.claude/settings.local.json` makes Claude Code run `cdec check` before it ends a turn. **Decision log** lists `.cdec/history/`. |
+| **Timeline** | How the project came here and where it goes. The snapshots of `.cdec/snapshots/` are on one line, oldest first from the epoch; the newest is the code of today. Two lanes above the line mark the changes of the rules and of the locks. Each plan (a proposal) is a branch below the line, from the snapshot that it starts from to the snapshot where the code reached it. A step shows its diagrams, its comparisons and its actions: rename, delete, set the epoch, go back, start a plan. The lock of a plan makes the plan the goal, the rule `locked-plan` makes `cdec check` fail until the code matches it, and a Stop hook in `.claude/settings.local.json` makes Claude Code run `cdec check` before it ends a turn. |
+| **Library** | Every asset of the project, by kind: the proposals to review, the snapshots, the plans, the walkthroughs, the saved views, the model files and the decision log of `.cdec/history/`. Open, rename or delete each one. It marks the snapshots that are outdated: of another language or of other code folders than the project has now. |
+| **Options** | A tree: each codebase with its language, code folders, analysis engine and reference; then the automatic checks (the agent hook, CI) and the data of the project. |
 
 A page names a model in one of these ways: the code of today, the target (the reference
 model), a proposal, a step of the timeline, a git revision, a model file in `.cdec/`, or a
 model file that you add (`.xmi` or `.json`). The
-**Diagrams** page shows one model, or the change between two. The **Checks** page runs the
+**Diagrams** page shows one model, and the **Compare** page the change between two. The **Checks** page runs the
 rules on one model against another.
 
 The **Checks** page and the CLI call one library function (`lint.pipeline.run_check`),
@@ -906,11 +909,12 @@ Each task of the CLI has a place in the viewer:
 | Open a project | Home: **This folder**, **Open a folder** (with **Browse…**), **Recent folders** | `cdec ui parse PATH` |
 | Open a model file, or compare two model files | Home: **Open a model file** | `cdec diff-xmi` |
 | Set up a project | The question at the start, or Home: **Set up this folder…** | `cdec init` |
-| Choose the folders with the code | **Project**, **Code folders**, **Change…** | an edit of `source:` and `scopes:` |
-| Add a codebase | **Project** or the overview, **Add a codebase…** | `cdec codebase add` |
+| Change the language | **Options**, **Language** | an edit of `language:` |
+| Choose the folders with the code | **Options**, **Code folders**, **Change…** | an edit of `source:` and `scopes:` |
+| Add a codebase | **Options** or the overview, **Add a codebase…** | `cdec codebase add` |
 | See the state of every codebase | The list at the top, **All codebases…** | `cdec check`, `cdec codebase list` |
-| Choose the analysis backend | **Project**, **Analysis backend** | `cdec set --backend odin` |
-| Fold the files of an older cdec into `rules.yaml` | **Project** | `cdec init --migrate` |
+| Choose the analysis backend | **Options**, **Analysis engine** | `cdec set --backend odin` |
+| Fold the files of an older cdec into `rules.yaml` | **Options**, **Data and files** | `cdec init --migrate` |
 | Add a rule | **Add a rule** wizard: choose, fill in a form, try it on the code of today, turn it on | an edit of `rules:`, then `cdec exceptions allow` for the issues that you accept |
 | Change or remove a rule, change a severity | **Rules** | an edit of `rules:` |
 | See the constraint tags of the code | **Rules**, **Constraints in the code** | none: the tags are in the model |
@@ -924,27 +928,29 @@ Each task of the CLI has a place in the viewer:
 | Accept one issue, or all open issues | **Checks** | `cdec exceptions allow`, `cdec check -A rules` |
 | Withdraw an accepted issue, remove the stale ones | **Checks**, **Accepted issues** | `cdec exceptions remove`, `cdec exceptions prune` |
 | Plan a change | **Diagrams**, **Edit**, **Set as goal…** | `cdec reference set` |
-| Show a model, or compare two models | **Diagrams**, **Original** and **New** | `cdec diff`, `cdec diff-vs-xmi`, `cdec diff-xmi`, `cdec reference show` |
-| See the code against the goal | **Diagrams**, Timeline drawer, the newest snapshot | `cdec reference show` |
-| See the rules that were on at each step | **Diagrams**, Timeline drawer, **Decision log** | `cdec history` |
-| Record progress | **Diagrams**, Timeline drawer, **Take a snapshot** | `cdec snapshot take`; `cdec history add` (a checkpoint of the decision log) |
-| See the snapshots and the plans | **Diagrams**, Timeline drawer | `cdec timeline` |
-| Rename or delete a snapshot, set the epoch | **Diagrams**, Timeline drawer, right-click a snapshot | `cdec snapshot rename`, `cdec snapshot delete`, `cdec snapshot epoch` |
-| Add or edit a plan | **Diagrams**, Timeline drawer, right-click a snapshot or a plan; **Diagrams**, **Edit**, **Save as plan** | `cdec propose MODEL`, `cdec plan set`, `cdec design --from snapshot:ID` |
-| Accept or dismiss a waiting plan | **Project**, the proposal | `cdec plan accept`, `cdec plan dismiss` |
+| Show a model alone, with each diagram that it has | **Diagrams**, the tree | `cdec info MODEL`, `cdec reference show` |
+| Compare two models | **Compare**, **Original** and **New** | `cdec diff`, `cdec diff-vs-xmi`, `cdec diff-xmi` |
+| See the code against the goal | **Project**, **Reference**, **Compare it with the code** | `cdec reference show` |
+| See the rules that were on at each step | **Library**, **Decision log** | `cdec history` |
+| Record progress | **Project** or **Timeline**, **Take a snapshot** | `cdec snapshot take`; `cdec history add` (a checkpoint of the decision log) |
+| See the snapshots and the plans | **Library** or **Timeline** | `cdec timeline` |
+| Rename or delete a snapshot | **Library**, **Timeline**, or a right click in the tree of **Diagrams** | `cdec snapshot rename`, `cdec snapshot delete` |
+| Set the epoch | **Timeline**, right-click a snapshot | `cdec snapshot epoch` |
+| Add or edit a plan | **Project**, **New plan…**; **Timeline**, the snapshot or the plan; **Diagrams**, **Edit**, **Save as plan** | `cdec propose MODEL`, `cdec plan set`, `cdec design --from snapshot:ID` |
+| Accept or dismiss a waiting plan | **Project** or **Library**, **To review** | `cdec plan accept`, `cdec plan dismiss` |
 | Discuss diagrams with an agent | **Review** (it shows after the first `cdec show`) | `cdec show`, `cdec comments` |
 | Keep an explanation as a document | **Review**, **Save** | `cdec walkthrough save` |
-| Find and open an earlier explanation | **Project**, **Walkthroughs** (it shows after the first save) | `cdec walkthrough list`, `cdec walkthrough open` |
-| Delete a plan | **Diagrams**, Timeline drawer, right-click the plan | `cdec plan delete` |
-| Go back to a snapshot, or restart the timeline | **Diagrams**, Timeline drawer, **Go back to this snapshot…** or **Restart…** | `cdec timeline rollback`, `cdec timeline restart` |
-| Lock a plan for the coding agent | **Diagrams**, Timeline drawer, right-click the plan, **Lock the plan…** | `cdec plan lock`, `cdec plan unlock` |
-| Turn the agent hook on or off | Timeline drawer or **Checks**, **Agent hook** | `cdec agent-hook on`, `cdec agent-hook off` |
+| Find, open or delete an earlier explanation | **Library**, **Walkthroughs** | `cdec walkthrough list`, `cdec walkthrough open`; to delete one, remove its file |
+| Delete a plan | **Library** or **Timeline** | `cdec plan delete` |
+| Go back to a snapshot, or restart the timeline | **Timeline**, **Go back to here…** or **Restart the timeline…** | `cdec timeline rollback`, `cdec timeline restart` |
+| Lock a plan for the coding agent | **Timeline**, the plan, **Lock the plan…** | `cdec plan lock`, `cdec plan unlock` |
+| Turn the agent hook on or off | **Options**, **Automatic checks**, or **Checks** | `cdec agent-hook on`, `cdec agent-hook off` |
 | Accept the code as the reference | **Accept the code as the reference** wizard | `cdec check -A reference` |
-| See what a function does: its steps, lanes, waits and hazards | **Behaviour**, **Spine** | `cdec esd FUNCTION` |
-| Lay recorded traces over a spine or the architecture | **Behaviour**, **Traces** | `cdec esd --traces`, `cdec architecture --traces`, `cdec traces` |
-| See which components read, write, call and hold which | **Behaviour**, **Components** | `cdec components --scope …` |
-| See the services, stores, topics and external systems | **Behaviour**, **Architecture** | `cdec architecture` |
-| Run the check in CI, set up a coding agent | **Run the check automatically** wizard | writes `cdec-ci.sh` / `cdec-ci.bat`; shows the CI, pre-commit, hcm and MCP texts |
+| See what a function does: its steps, lanes, waits and hazards | **Diagrams**, **Spines** | `cdec esd FUNCTION` |
+| Lay recorded traces over a spine or the architecture | **Diagrams**, a spine or **Architecture**, **Traces** | `cdec esd --traces`, `cdec architecture --traces`, `cdec traces` |
+| See which components read, write, call and hold which | **Diagrams**, **Components** | `cdec components --scope …` |
+| See the services, stores, topics and external systems | **Diagrams**, **Architecture** | `cdec architecture` |
+| Run the check in CI, set up a coding agent | **Options**, **Automatic checks**, **Set up the automatic check…** | writes `cdec-ci.sh` / `cdec-ci.bat`; shows the CI, pre-commit, hcm and MCP texts |
 
 The wizards:
 
@@ -1266,10 +1272,28 @@ lists the functions and lines behind it, and edges that a behaviour rule cares a
 an overlay: `!unguarded_write`, `!held_read` or `!retained_access`. `--scope` takes one of
 `all` (the default), `subsystem:<namespace>`, `context:<name>`, `lane:<glob>`,
 `neighbourhood:<function>[:depth]` or `component:<A,B,…>[:depth]` (the classes or lanes
-named and what is within `depth` edges of them). An unknown scope exits with 2. In `--format svg`, each
-context is a column. An edge inside a column runs in its own lane to the right of the
-boxes. An edge between columns is a curve. The **Behaviour** page of `cdec ui` shows the
-same drawing.
+named and what is within `depth` edges of them). An unknown scope exits with 2.
+
+`--format svg` draws a UML component diagram. The **Diagrams** page of `cdec ui` shows the
+same drawing. It reads from left to right:
+
+- A component is to the right of the components that use it. The components that start the
+  work are on the left. The components that everything depends on are on the right. A line
+  that goes back (a cycle) runs around the boxes.
+- Every line leaves a box on its right side and enters a box on its left side.
+- A box has one port for each kind of relation, with its name:
+
+| Relation | Port on the right (out) | Port on the left (in) |
+|---|---|---|
+| call | a socket, `calls` | a ball, with the names of the operations |
+| create | a dashed line, `creates` | an open arrow, `«create»` |
+| read | an empty square, `reads` | an empty square, `read` |
+| write | a full square, `writes` or `changes` | a full square, `written` or `changed` |
+| emit | a flag, `emits` | a flag, `receives` |
+| hold | a diamond, `holds` | `held` |
+
+- Each execution context is a horizontal band.
+- An overlay is a warning in words on its line, for example `⚠ unguarded write`.
 
 ```
 $ cdec components --scope subsystem:Game
@@ -1287,7 +1311,7 @@ watched spine, with an older version of it. `V` is one of:
 - `rev:<git ref>`: the code at a commit, branch or tag (`rev:main`, `rev:HEAD~3`), parsed
   from a temporary checkout;
 - `snapshot:<id>`: the diagrams that a snapshot recorded (every snapshot records the watched spines);
-- `view:<name>`: the snapshot that a shared view of `.cdec/views/` names (see the Behaviour page);
+- `view:<name>`: the snapshot that a saved view of `.cdec/views/` names (see the Diagrams page);
 - a `.json` file written by `--format json`.
 
 The text output lists the steps added (`+`), removed (`-`) and changed (`~`, with their
@@ -1396,7 +1420,7 @@ turns the findings into `cdec check` issues with `R-` keys. `cdec check
 
 ### 2.8 The Timeline (`cdec snapshot`, `cdec timeline`, `cdec plan`)
 
-These commands make the same edits as the **Timeline** drawer of `cdec ui`. The web app,
+These commands make the same edits as the **Timeline** page of `cdec ui`. The web app,
 the CLI and the MCP server call one library, `code_constraints.timeline`.
 
 ```
@@ -1806,7 +1830,7 @@ bundled Claude agents/skill) into your project root. It reads the language from
 | `no-side-effects` | `@no_side_effects` / `[NoSideEffects]` | method | `tag-conformance` with `analysis: effects` (Python, C#); otherwise `frozen-rules` only | No write, mutation of non-local state, or emit, directly or through a callee. Reads and nondeterminism are allowed. |
 | `pure` | `@pure` / `[Pure]` | method, function | `tag-conformance` with `analysis: effects` | No effect at all, including reads and nondeterminism; an unresolved call fails it. |
 | `effects` | `@effects(reads=…, writes=…, emits=…)` / `[Effects(...)]` | method, function | `tag-conformance` with `analysis: effects` | The declared lanes are an upper bound on what the function touches. |
-| `spine` | `@spine(name=…, allow=…, forbid=…, locked=…)` / `[Spine(...)]` | method, function | `tag-conformance` (`allow`, `forbid`); `spine-lock` (`locked`) | A watched function, such as a game loop or a request handler. It gets a UML sequence (Python, C#), is listed first on the Behaviour page and by `cdec spines`, and is recorded in every snapshot. `allow` bounds the lanes it touches, `forbid` names hazards it must not show. |
+| `spine` | `@spine(name=…, allow=…, forbid=…, locked=…)` / `[Spine(...)]` | method, function | `tag-conformance` (`allow`, `forbid`); `spine-lock` (`locked`) | A watched function, such as a game loop or a request handler. It gets a UML sequence (Python, C#), is listed first on the Diagrams page and by `cdec spines`, and is recorded in every snapshot. `allow` bounds the lanes it touches, `forbid` names hazards it must not show. |
 | `layer` | `@layer("name")` / `[Layer("name")]` | class | `layer-dependencies` | Assigns the class to an architectural layer for dependency-direction checks. |
 | `locked` | `@locked` / `[Locked]` | class, method, function | `implementation-locks` | The implementation is frozen: any semantic change to the body fails CI until re-baselined. Optional `reason` / `owner` are recorded in the ledger and echoed in violations. |
 

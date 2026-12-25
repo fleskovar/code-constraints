@@ -3,10 +3,10 @@
   //
   //   Compare with   an older version of the diagram on screen: the copy a
   //                  view recorded, a snapshot, a commit, any git revision.
-  //   Save to view   add the diagram to a shared view of `.cdec/views/` (a new
+  //   Save to view   add the diagram to a saved view of `.cdec/views/` (a new
   //                  one, or one that exists). The view names a snapshot of the code of now.
-  //   Views          open a view: its diagrams, one click each, compared with
-  //                  what the view recorded.
+  // The comparison is off until the user asks for it. A diagram that the user opened
+  // from a saved view shows the other diagrams of that view below the bar.
   import {
     api,
     type BehaviourVersions,
@@ -28,7 +28,7 @@
     against?: string;
     /** The view whose diagrams are listed (its file name). */
     activeView?: string;
-    /** Open one diagram of a view, compared with the snapshot of the view. */
+    /** Open one diagram of a view. */
     onopen: (d: ViewDiagram, view: string) => void;
   } = $props();
 
@@ -38,6 +38,9 @@
   let saveOpen = $state(false);
   let newName = $state("");
   let customRev = $state("");
+  // The choice of the older version shows after "Compare with…".
+  let choosing = $state(false);
+  const comparing = $derived(choosing || !!against);
 
   async function reload() {
     try {
@@ -68,7 +71,6 @@
   const same = (d: ViewDiagram) => !!current && d.kind === current.kind && d.target === current.target;
   // The views that hold the diagram on screen: those can compare with their snapshot.
   const holding = $derived((versions?.views ?? []).filter((v) => v.diagrams.some(same)));
-  const withDiagrams = $derived((versions?.views ?? []).filter((v) => v.diagrams.length));
   const shown = $derived<ViewSummary | undefined>((versions?.views ?? []).find((v) => v.filename === activeView));
   const snapshots = $derived((versions?.snapshots ?? []).filter((s) => s.diagrams));
 
@@ -138,6 +140,11 @@
 
 <div class="diagrambar">
   <div class="row">
+    {#if !comparing}
+      <button disabled={!current} onclick={() => (choosing = true)} title="Mark what changed since a snapshot, a commit or a saved view"
+        >Compare with…</button
+      >
+    {:else}
     <label class="cmp" title="Compare the diagram on screen with an older version of it">
       Compare with
       <select bind:value={against} disabled={!current}>
@@ -172,10 +179,17 @@
       <input placeholder="any git revision (main, HEAD~3, v1.2)" bind:value={customRev} disabled={!current} />
       <button type="submit" disabled={!current || !customRev.trim()}>Compare</button>
     </form>
+    <button
+      onclick={() => {
+        choosing = false;
+        against = "";
+      }}>Stop comparing</button
+    >
+    {/if}
     <span class="grow"></span>
     <div class="save">
       <button disabled={!current || saving} onclick={() => (saveOpen = !saveOpen)}
-        title="Keep this diagram in a shared view of .cdec/views/. The view names a snapshot of the code of now">
+        title="Keep this diagram in a saved view of .cdec/views/. The view names a snapshot of the code of now">
         Save to view ▾
       </button>
       {#if saveOpen}
@@ -197,15 +211,6 @@
         </div>
       {/if}
     </div>
-    <label title="A shared view: its diagrams, each compared with the snapshot it names">
-      View
-      <select bind:value={activeView}>
-        <option value="">—</option>
-        {#each withDiagrams as v (v.filename)}
-          <option value={v.filename}>{v.name} ({v.diagrams.length})</option>
-        {/each}
-      </select>
-    </label>
   </div>
   {#if shown}
     <div class="row chips">

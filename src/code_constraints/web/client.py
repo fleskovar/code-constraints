@@ -26,6 +26,15 @@ def server_alive(base_url: str) -> bool:
         return False
 
 
+def viewer_state(base_url: str) -> dict[str, Any]:
+    """`pid` and `outdated` of the viewer that answers at `base_url`. A viewer that does
+    not know the question is from a version before it."""
+    try:
+        return http_json("GET", f"{base_url}/api/viewer")
+    except RuntimeError:
+        return {"pid": None, "outdated": True}
+
+
 def wait_for_server(base_url: str, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

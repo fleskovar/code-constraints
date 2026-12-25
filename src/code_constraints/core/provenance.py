@@ -174,6 +174,14 @@ def _read_git(source: Path, info: ModelInfo) -> None:
         info.commit, info.branch, info.dirty, info.source = "", "", False, ""
 
 
+def repo_path(source: Source) -> str:
+    """The root of `source` relative to its git repository, as `ModelInfo.source`
+    writes it. "" outside git."""
+    root = SourceTree.of(source).root.resolve()
+    top = next((p for p in (root, *root.parents) if (p / ".git").exists()), None)
+    return root.relative_to(top).as_posix() if top is not None else ""
+
+
 def _new_id() -> str:
     return uuid.uuid4().hex[:12]
 

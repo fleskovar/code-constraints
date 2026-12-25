@@ -30,9 +30,9 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from html import escape
 from typing import TYPE_CHECKING, Any
 
+from code_constraints.effects.component_svg import render_svg
 from code_constraints.lint.rules.base import match_any_glob
 
 if TYPE_CHECKING:
@@ -407,141 +407,6 @@ def render_text(doc: dict[str, Any]) -> str:
 
 def render_json(doc: dict[str, Any]) -> str:
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
-
-
-_SVG_STYLE = """
-.cv { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
-.cv .bg { fill: #ffffff; }
-.cv .ctx rect { fill: none; stroke: #8c959f; stroke-dasharray: 6 4; }
-.cv .comp rect { fill: #f6f8fa; stroke: #8c959f; }
-.cv .comp.state rect { fill: #e0f2f1; stroke: #00897b; }
-.cv .comp.resource rect { fill: #fbe9e7; stroke: #d84315; }
-.cv .comp.queue rect { fill: #fff3e0; stroke: #ef6c00; }
-.cv .edge { stroke: #57606a; fill: none; marker-end: url(#cv-arrow); }
-.cv .edge.unguarded_write { stroke: #c62828; stroke-width: 2; }
-.cv .edge.held_read { stroke: #f9a825; stroke-width: 2; }
-.cv .edge.retained_access { stroke: #00897b; stroke-dasharray: 2 3; }
-.cv .lbl { fill: #57606a; font-size: 10px; paint-order: stroke; stroke: #ffffff; stroke-width: 3px; }
-"""
-
-
-def _lanes(spans: list[tuple[int, int, int]]) -> dict[int, int]:
-    """Give each edge inside one column a vertical lane right of the boxes:
-    the shortest spans innermost, and spans that don't overlap share a lane.
-    `spans` holds (edge index, row a, row b); returns edge index -> lane."""
-    taken: list[list[tuple[int, int]]] = []
-    out: dict[int, int] = {}
-    for i, a, b in sorted(spans, key=lambda s: (abs(s[1] - s[2]), min(s[1], s[2]), s[0])):
-        lo, hi = min(a, b), max(a, b)
-        for lane, used in enumerate(taken):
-            if all(hi < ulo or uhi < lo for ulo, uhi in used):
-                used.append((lo, hi))
-                out[i] = lane
-                break
-        else:
-            taken.append([(lo, hi)])
-            out[i] = len(taken) - 1
-    return out
-
-
-def render_svg(doc: dict[str, Any]) -> str:
-    """Deterministic: one column per context (unassigned last), components in
-    id order. An edge inside a column runs in its own lane right of the boxes;
-    an edge between columns is a curve from one column to the other. Each edge
-    meets a box at its own port, and is labelled with its kinds."""
-    comps = doc["components"]
-    cols: dict[str, list[dict[str, Any]]] = {}
-    for c in comps:
-        cols.setdefault(c.get("context", ""), []).append(c)
-    order = sorted(k for k in cols if k) + ([""] if "" in cols else [])
-    box_w, box_h, gap, top, lane_w = 200, 34, 22, 40, 14
-    where: dict[str, tuple[int, int]] = {}  # component -> (column, row)
-    for ci, ctx in enumerate(order):
-        for ri, c in enumerate(cols[ctx]):
-            where[c["id"]] = (ci, ri)
-    edges = [e for e in doc["edges"]
-             if e["from"] in where and e["to"] in where and e["from"] != e["to"]]
-    inside: dict[int, list[tuple[int, int, int]]] = {}
-    for i, e in enumerate(edges):
-        (ca, ra), (cb, rb) = where[e["from"]], where[e["to"]]
-        if ca == cb:
-            inside.setdefault(ca, []).append((i, ra, rb))
-    lanes: dict[int, int] = {}
-    col_x: list[int] = []
-    col_w: list[int] = []
-    x = 30
-    for ci in range(len(order)):
-        got = _lanes(inside.get(ci, []))
-        lanes.update(got)
-        col_x.append(x)
-        col_w.append(box_w + 30 + (max(got.values()) + 1) * lane_w if got else box_w + 20)
-        x += col_w[-1] + 60
-    pos: dict[str, tuple[int, int]] = {
-        cid: (col_x[ci], top + 20 + ri * (box_h + gap)) for cid, (ci, ri) in where.items()}
-    height = max([top] + [y + box_h + 40 for _, y in pos.values()])
-    width = max(x + 20, 300)
-
-    # Ports: each edge end gets its own height on the side of the box it meets,
-    # ordered by where the other end lies, so edges don't cross at the box.
-    ends: dict[tuple[str, str], list[tuple[int, int, str]]] = {}
-    sides: list[tuple[str, str]] = []
-    for i, e in enumerate(edges):
-        (ca, _), (cb, _) = where[e["from"]], where[e["to"]]
-        sa, sb = ("r", "r") if ca == cb else (("r", "l") if ca < cb else ("l", "r"))
-        sides.append((sa, sb))
-        ends.setdefault((e["from"], sa), []).append((pos[e["to"]][1], i, "from"))
-        ends.setdefault((e["to"], sb), []).append((pos[e["from"]][1], i, "to"))
-    port: dict[tuple[int, str], int] = {}
-    for (cid, _), lst in ends.items():
-        lst.sort()
-        step = min(8, (box_h - 8) // max(len(lst), 1))
-        for k, (_, i, which) in enumerate(lst):
-            port[(i, which)] = pos[cid][1] + box_h // 2 + round((k - (len(lst) - 1) / 2) * step)
-
-    out = [(f'<svg xmlns="http://www.w3.org/2000/svg" class="cv" width="{width}" '
-            f'height="{height}" viewBox="0 0 {width} {height}" '
-            f'data-scope="{escape(doc["scope"], quote=True)}">'),
-           f"<style>{_SVG_STYLE}</style>",
-           ('<defs><marker id="cv-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" '
-            'markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="context-stroke"/>'
-            '</marker></defs>'),
-           f'<rect class="bg" x="0" y="0" width="{width}" height="{height}"/>']
-    for ci, ctx in enumerate(order):
-        out.append(f'<g class="ctx"><rect x="{col_x[ci] - 10}" y="{top - 10}" '
-                   f'width="{col_w[ci]}" height="{height - top - 10}" rx="6"/>'
-                   f'<text x="{col_x[ci] - 2}" y="{top + 4}">{escape(ctx or "(no context)")}</text></g>')
-    for c in comps:
-        x, y = pos[c["id"]]
-        label = c["label"] if len(c["label"]) <= 28 else "…" + c["label"][-27:]
-        out.append(f'<g class="comp {escape(c["kind"], quote=True)}" data-component="{escape(c["id"], quote=True)}">'
-                   f'<rect x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="5"/>'
-                   f'<text x="{x + 8}" y="{y + 21}">{escape(label)}</text></g>')
-    for i, e in enumerate(edges):
-        (ca, _), (cb, _) = where[e["from"]], where[e["to"]]
-        ya, yb = port[(i, "from")], port[(i, "to")]
-        if ca == cb:
-            sx = col_x[ca] + box_w
-            lx = sx + 16 + lanes[i] * lane_w
-            d = f"M{sx},{ya} H{lx} V{yb} H{sx}"
-            tx, ty = lx + 3, (ya + yb) // 2 + 4
-        else:
-            sa, sb = sides[i]
-            ax = col_x[ca] + (box_w if sa == "r" else 0)
-            bx = col_x[cb] + (box_w if sb == "r" else 0)
-            # Leave the column clear of its lanes, then curve across.
-            ox = col_x[ca] + col_w[ca] - 10 if sa == "r" else col_x[ca] - 10
-            ix = col_x[cb] - 10 if sb == "l" else col_x[cb] + col_w[cb] - 10
-            bend = (ix - ox) // 2
-            d = (f"M{ax},{ya} H{ox} C{ox + bend},{ya} {ix - bend},{yb} {ix},{yb} H{bx}")
-            tx, ty = (ox + ix) // 2 + 4, (ya + yb) // 2 - 4
-        cls = f"edge {e.get('overlay', '')}".strip()
-        ref = (f'data-from="{escape(e["from"], quote=True)}" '
-               f'data-to="{escape(e["to"], quote=True)}"')
-        out.append(f'<path class="{cls}" {ref} d="{d}"/>')
-        out.append(f'<text class="lbl" {ref} x="{tx}" y="{ty}">'
-                   f'{escape(",".join(e["kinds"]))}</text>')
-    out.append("</svg>")
-    return "\n".join(out) + "\n"
 
 
 __all__ = ["EDGE_KINDS", "OVERLAYS", "Edge", "Graph", "ScopeError", "component_graph",

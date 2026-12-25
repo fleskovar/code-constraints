@@ -1222,7 +1222,7 @@ a blank line between the comment block and the declaration detaches the tag.
 | [`no-side-effects`](#no-side-effects) | `@no_side_effects(allow=[…])` | `[NoSideEffects(Allow = new[]{…})]` | method | `enforce` (body) with `analysis: effects`; drift only under the heuristic |
 | [`pure`](#pure) | `@pure` | `[Pure]` | method | `enforce` (effect summary) |
 | [`effects`](#effects) | `@effects(reads=[…], writes=[…], emits=[…])` | `[Effects(Reads = …, Writes = …, Emits = …)]` | method | `enforce` (effect summary) |
-| [`spine`](#spine) | `@spine(name=…, allow=[…], forbid=[…], locked=True)` | `[Spine(Name = …, Allow = new[]{…}, Forbid = new[]{…}, Locked = true)]` | method, function | watched: a UML sequence, the Behaviour page, snapshots; `allow`/`forbid` by `enforce`; `locked` by `spine-lock` |
+| [`spine`](#spine) | `@spine(name=…, allow=[…], forbid=[…], locked=True)` | `[Spine(Name = …, Allow = new[]{…}, Forbid = new[]{…}, Locked = true)]` | method, function | watched: a UML sequence, the Diagrams page, snapshots; `allow`/`forbid` by `enforce`; `locked` by `spine-lock` |
 | [`context`](#context-multiplicity-owns-invariant) | `@context("name")` | `[Context("name")]` | class, method | read by every behavioural rule's `in: context:…` and by `cdec components` |
 | [`multiplicity`](#context-multiplicity-owns-invariant) | `@multiplicity("N")` | `[Multiplicity("N")]` | class, method | read by the hazard analysis (`×N` is its own concurrent writer) |
 | [`owns`](#context-multiplicity-owns-invariant) | `@owns("lane")` | `[Owns("lane")]` | class | checked through effect summaries: only the class writes the lane |
@@ -1911,7 +1911,7 @@ Two rules give traits too:
 **Where each trait comes from.** Every trait remembers its origins: `code`,
 `rules.yaml#traits[i]` or `rule:<id>`. In the web app, a badge from rules.yaml has a `⚙` mark,
 a badge declared in both places `⚙+`, and the tooltip names each origin. The same badges are
-on the class diagram, the editor, sequence lifelines, the Behaviour page's function lists, and
+on the class diagram, the editor, sequence lifelines, the lists of functions, and
 the components and architecture details.
 
 **Conflicts (`T-` keys).** The code and rules.yaml may agree (the same trait with the same
@@ -2943,7 +2943,7 @@ def place(self, order_id: str) -> None:
 **Watches** a function: the main loop of a game, the handler of a request, the step of a
 simulation. It is the function a team wants to follow from one version to the next.
 
-- It is listed first on the **Behaviour** page of `cdec ui`, under *Watched spines*, and by
+- It is listed on the **Diagrams** page of `cdec ui`, under *Spines*, and first by
   `cdec spines`.
 - In Python and C#, the parser draws it as a **UML sequence** (named after `name`, or
   `Class.method`), so it is on the **Diagrams** page, in the XMI, and in `cdec diff` and

@@ -55,7 +55,7 @@ A pattern is a design decision. Record it where the team sees it.
 3. Lock it with `cdec reference set` (or `cdec plan lock`). The reference now holds the
    pattern.
 4. Save a shared view of the pattern in `cdec ui`: open the class diagram, show only the
-   classes of the pattern, and save the view in **Shared views**. The view goes to
+   classes of the pattern, and select **Save view…**. The view goes to
    `.cdec/views/`, and a new contributor can open it.
 5. Add the guardrails of the pattern to `.cdec/rules.yaml`, with messages that name the
    pattern.

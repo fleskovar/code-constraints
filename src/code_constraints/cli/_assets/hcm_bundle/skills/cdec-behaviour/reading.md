@@ -100,6 +100,11 @@ components (subsystem:Game): 12 components, 12 edges
 | `[view → simulation]` | The edge crosses from one execution context to another. |
 | `(HitFlash:15)` | The functions and lines behind the edge. |
 
+The drawing (`--format svg`, and **Components** in `cdec ui`) is a UML component diagram. A
+component is to the right of the components that use it. Lines leave on the right and enter on
+the left. A box has one port for each kind of relation, with its name: `calls`, `creates`,
+`reads`, `writes`, `emits`, `holds`. Each execution context is a horizontal band.
+
 Overlays turn an edge into a finding:
 
 | Overlay | Means | What to do |

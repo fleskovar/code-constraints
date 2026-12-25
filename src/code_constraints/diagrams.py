@@ -36,7 +36,10 @@ path: the next "record" of the view replaces it with a snapshot.
 spine of every `@spine` function, and every diagram of every shared view. They
 go next to the snapshot's model, as `<id>.diagrams.json`, so the Timeline can
 show how a main loop changed from one step to the next. A snapshot whose model
-did not change but whose watched diagrams did is a new step.
+did not change but whose watched diagrams did is a new step. A new snapshot also
+keeps the component view and the solution architecture (`standard_diagrams`), so
+the viewer can show each snapshot alone. `Past` reads the diagrams of one snapshot:
+the recorded ones, and the others from its commit when it is a clean one.
 """
 
 from __future__ import annotations
@@ -213,16 +216,18 @@ def older(spec: str, kind: str, target: str, *, cfg: Path | None, source: Source
         sid = spec[9:].strip()
         if cfg is None:
             raise DiagramError("no .cdec/ folder: there are no snapshots")
-        recorded = snapshot_diagrams(cfg, sid)
-        if recorded is None:
-            raise DiagramError(f"snapshot {sid} recorded no diagrams")
-        from code_constraints import snapshots
-
-        snap = snapshots.find(cfg, sid)
-        label = f"snapshot {snap.name}" if snap is not None and snap.name else f"snapshot {sid}"
-        if snap is not None and snap.created:
-            label += f" ({str(snap.created)[:10]})"
-        return recorded.get(kind, {}).get(target), label
+        past = Past(cfg, sid, source=source, language=language, rules=cfg)
+        label = f"snapshot {past.snap.name}" if past.snap.name else f"snapshot {sid}"
+        if past.snap.created:
+            label += f" ({str(past.snap.created)[:10]})"
+        if target in past.recorded.get(kind, {}):
+            return past.recorded[kind][target], label
+        try:
+            return past.document(kind, target), label
+        except DiagramError:
+            if not past.from_commit:
+                raise  # Not "new": nobody knows what the diagram was.
+            return None, label  # The commit does not have it: it is new.
     if spec.startswith("view:"):
         name = spec[5:].strip()
         if cfg is None:
@@ -246,6 +251,58 @@ def older(spec: str, kind: str, target: str, *, cfg: Path | None, source: Source
         return (data.get("doc", data) if isinstance(data, dict) else None), path.name
     raise DiagramError(
         f"cannot read {spec!r}: give rev:<git ref>, snapshot:<id>, view:<name> or a .json file")
+
+
+class Past:
+    """The behaviour diagrams of one snapshot, to look at it alone.
+
+    A diagram that the snapshot recorded comes from its file. The others come from
+    its commit, when the snapshot is exactly that commit (no uncommitted change)
+    and has the folders and the language of today."""
+
+    def __init__(self, cfg: Path, snapshot_id: str, *, source: Source, language: str,
+                 rules: Path | None) -> None:
+        from code_constraints import snapshots
+
+        snap = snapshots.find(cfg, snapshot_id)
+        if snap is None:
+            raise DiagramError(f"unknown snapshot: {snapshot_id}")
+        self.snap, self.recorded = snap, snapshot_diagrams(cfg, snapshot_id) or {}
+        self.source, self.language, self.rules = source, language, rules
+        self.from_commit = bool(
+            snap.commit and not snap.dirty and not snapshots.outdated(cfg, snap, source, language)
+            and self._has_commit()
+        )
+
+    def _has_commit(self) -> bool:
+        try:
+            _repo(SourceTree.of(self.source).root).commit(self.snap.commit)
+        except Exception:  # noqa: BLE001 - a rebase dropped it, or a shallow clone
+            return False
+        return True
+
+    def model(self) -> tuple[Any, Path | None]:
+        """The behaviour model of the commit and its config folder, or (None, None)."""
+        if not self.from_commit:
+            return None, None
+        model, _tree, cfg = _at_revision(self.snap.commit, self.source, self.language, self.rules)
+        return model, cfg or self.rules
+
+    def document(self, kind: str, target: str) -> dict[str, Any]:
+        found = self.recorded.get(kind, {}).get(target)
+        if found is None and self.from_commit:
+            if kind == "architecture":
+                found, _ = older(f"rev:{self.snap.commit}", kind, target, cfg=self.rules,
+                                 source=self.source, language=self.language)
+            else:
+                model, cfg = self.model()
+                found = build(kind, target, model=model, cfg=cfg) if model is not None else None
+        if found is None:
+            why = ("its commit does not have it" if self.from_commit else
+                   "it has uncommitted changes, or other settings, so only the diagrams that it "
+                   "recorded can be shown")
+            raise DiagramError(f"the snapshot {self.snap.name!r} has no {kind} {target!r}: {why}")
+        return dict(found)
 
 
 def compare(spec: str, kind: str, target: str, *, now: dict[str, Any] | None, cfg: Path | None,
@@ -440,6 +497,32 @@ def record_for_snapshot(cfg: Path, project: Any) -> dict[str, dict[str, Any]] | 
     return out or None
 
 
+def standard_diagrams(cfg: Path, project: Any) -> dict[str, dict[str, Any]]:
+    """The component view and the solution architecture of the code that `project`
+    was parsed from: what every snapshot keeps. A part that cannot be built, or
+    that is empty, is left out: it never stops a snapshot."""
+    from code_constraints.effects import EFFECT_LANGUAGES, build_behaviour
+
+    language = str(project.source_language)
+    root = Path(project.root_path) if project.root_path else None
+    if root is None or not root.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    # The effects cache is in the config folder: a project with no rules has none.
+    configured = (cfg / "rules.yaml").is_file()
+    with contextlib.suppress(Exception):
+        if language in EFFECT_LANGUAGES:
+            model = build_behaviour(_parsed_tree(cfg, root), language, None, cfg, use_cache=configured)
+            doc = build("components", "all", model=model, cfg=cfg)
+            if doc and doc.get("components"):
+                out["components"] = {"all": doc}
+    with contextlib.suppress(Exception):
+        doc = build("architecture", "", model=None, cfg=cfg if configured else None, project_root=root)
+        if doc and doc.get("containers"):
+            out["architecture"] = {"": doc}
+    return out
+
+
 def _parsed_tree(cfg: Path, root: Path) -> SourceTree:
     """The folders behind a model that was parsed with the root `root`: the
     ones of rules.yaml when the roots agree, else that one folder."""
@@ -492,6 +575,7 @@ def snapshot_diagrams(cfg: Path, snapshot_id: str) -> dict[str, dict[str, Any]] 
 __all__ = [
     "KINDS",
     "DiagramError",
+    "Past",
     "add_to_view",
     "all_views",
     "build",
@@ -509,6 +593,7 @@ __all__ = [
     "save_view",
     "snapshot_diagrams",
     "snapshot_path",
+    "standard_diagrams",
     "summarize_view",
     "view_filename",
     "view_users",

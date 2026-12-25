@@ -119,7 +119,7 @@ export function main(): void { new Game().tick(1); }
 ```
 
 `spine` works as in Python and C#, except that no UML sequence is drawn for it. Its
-execution spine is on the Behaviour page and in `cdec spines`. The structural tags are not
+execution spine is on the Diagrams page and in `cdec spines`. The structural tags are not
 checked, so the tag-driven rules `layer-dependencies` and `frozen-rules` have nothing to read.
 
 Use **package-path rules instead of tags**: `forbidden-package-references` expresses the

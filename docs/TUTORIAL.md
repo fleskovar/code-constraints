@@ -167,7 +167,8 @@ This parses the tree and opens your browser straight to the class diagram at
   one ring at a time;
 - a **Visibility** card with the line kinds, the members, the groups and **Re-layout**;
 - a floating inspector with the details and the related classes of the selected class;
-- **saved views** you can export to `.cdecview.json` and share with teammates;
+- **views** in the tree: the **Default view** with every class, and the ones that you keep with
+  **Save view…**;
 - diagram switching: **class**, **package**, **activity**, **sequence**.
 
 To start the server without parsing anything (then register projects from the homepage):
@@ -1125,8 +1126,8 @@ cdec history
             to the goal: 1 to build, 0 to change, 0 unplanned
 ```
 
-Each entry keeps the model of that moment in `.cdec/history/`. The **Timeline** drawer of the
-viewer shows the entries on the diagram and plays them in order. When the code reaches the
+Each entry keeps the model of that moment in `.cdec/history/`. The **Library** of the
+viewer lists the entries in the **Decision log**, and opens the model of each one. When the code reaches the
 goal, run `cdec check --automatic-exceptions reference -m "Goal reached"`: the reference
 becomes a snapshot of the code, and the goal closes.
 

@@ -211,9 +211,12 @@ def find_model(cfg_dir: Path, ref: str, fingerprint: str) -> tuple[str, Path] | 
 
 def _not_shown(cfg_dir: Path, what: str, users: list[str]) -> None:
     if users:
+        titles = {w.id: w.title for w in walkthroughs.listing(cfg_dir)}
+        names = ", ".join(f"“{titles.get(u) or u}”" for u in users)
         raise Refused(
-            f"{what}: the saved walkthroughs {', '.join(users)} show it. To remove it, delete these files "
-            f"from {walkthroughs.folder(cfg_dir)} first."
+            f"{what}: {'a saved walkthrough shows' if len(users) == 1 else 'saved walkthroughs show'} it ({names}). "
+            f"To remove it, delete {'that walkthrough' if len(users) == 1 else 'those walkthroughs'} first, in the "
+            f"Library of cdec ui or in {walkthroughs.folder(cfg_dir)}."
         )
 
 
@@ -357,11 +360,13 @@ def forget_snapshots(cfg_dir: Path, gone: set[str]) -> None:
     from code_constraints.diagrams import view_users
 
     for snapshot_id in sorted(gone):
-        _not_shown(cfg_dir, f"the snapshot {snapshot_id} stays", walkthroughs.users(cfg_dir, f"snapshot:{snapshot_id}"))
+        snap = snapshots.find(cfg_dir, snapshot_id)
+        name = f"“{snap.name}”" if snap else snapshot_id
+        _not_shown(cfg_dir, f"the snapshot {name} stays", walkthroughs.users(cfg_dir, f"snapshot:{snapshot_id}"))
         views = view_users(cfg_dir, snapshot_id)
         if views:
             raise Refused(
-                f"the snapshot {snapshot_id} stays: the shared views {', '.join(views)} show its diagrams. "
+                f"the snapshot {name} stays: the saved views {', '.join(views)} show its diagrams. "
                 f"To remove it, record these views again or remove their diagrams first."
             )
     for snapshot_id in gone:
