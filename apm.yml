@@ -1,0 +1,14 @@
+name: code-constraints
+version: 1.0.0
+description: APM project for code-constraints
+# Which agent platforms to deploy to (uncomment to pin):
+# targets:
+#   - copilot
+#   - claude
+
+dependencies:
+  apm:
+    - fleskovar/agent_assets/packages/apm-authoring
+  mcp: []
+includes: auto
+scripts: {}

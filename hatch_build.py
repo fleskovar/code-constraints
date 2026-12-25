@@ -1,4 +1,4 @@
-"""Put the built web UI into the package on every build.
+"""Put the generated files into the package on every build: the web UI and the APM package.
 
 The UI is built into `frontend/dist`, which is generated and gitignored. Before
 this hook, only `make dist` and the release workflow copied it into the
@@ -13,6 +13,10 @@ An editable install (`pip install -e .`) is skipped: the server serves
 `frontend/dist` straight from the checkout.
 
 `CDEC_SKIP_UI_BUILD=1` builds a package with the API only, on purpose.
+
+The APM package that `cdec apm install` gives to apm is generated too, from the
+hcm bundle (`code_constraints/cli/apm.py`). In an editable install, the command
+builds it.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +32,8 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 SKIP_ENV = "CDEC_SKIP_UI_BUILD"
 STATIC = Path("src") / "code_constraints" / "web" / "_static"
+ASSETS = Path("src") / "code_constraints" / "cli" / "_assets"
+APM_PACKAGE = ASSETS / "apm" / "code-constraints"
 
 
 class UIBuildError(RuntimeError):
@@ -75,6 +82,16 @@ def prepare_ui(root: Path, npm: str | None, log: Any = print) -> Path:
     return static
 
 
+def prepare_apm(root: Path) -> Path:
+    """Build the APM package from the hcm bundle in `root`, and return its folder."""
+    sys.path.insert(0, str(root / "src"))
+    try:
+        from code_constraints.cli.apm import build_package
+    finally:
+        sys.path.pop(0)
+    return build_package(root / APM_PACKAGE, root / ASSETS / "hcm_bundle")
+
+
 def _run(cmd: list[str], cwd: Path) -> None:
     try:
         subprocess.run(cmd, cwd=cwd, check=True)
@@ -87,6 +104,7 @@ class CustomBuildHook(BuildHookInterface):  # type: ignore[type-arg]
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
         if self.target_name == "wheel" and version == "editable":
             return
+        prepare_apm(Path(self.root))
         if os.environ.get(SKIP_ENV) == "1":
             self.app.display_warning(
                 f"{SKIP_ENV}=1: this package has no web UI. `cdec ui` serves the API only."

@@ -70,6 +70,16 @@ def test_an_unpacked_sdist_keeps_its_ui_and_does_not_build(tmp_path: Path) -> No
     assert hatch_build.prepare_ui(root, "no-such-npm", _quiet) == root / STATIC
 
 
+def test_the_apm_package_is_built_from_the_bundle(tmp_path: Path) -> None:
+    import shutil
+
+    shutil.copytree(ROOT / hatch_build.ASSETS / "hcm_bundle", tmp_path / hatch_build.ASSETS / "hcm_bundle")
+    package = hatch_build.prepare_apm(tmp_path)
+    assert package == tmp_path / hatch_build.APM_PACKAGE
+    assert (package / "apm.yml").is_file()
+    assert (package / ".apm/skills/cdec-gate/SKILL.md").is_file()
+
+
 def test_the_hook_is_registered_and_the_ui_ships() -> None:
     import tomllib
 
@@ -77,6 +87,7 @@ def test_the_hook_is_registered_and_the_ui_ships() -> None:
     build = config["tool"]["hatch"]["build"]
     assert "custom" in build["hooks"]
     assert f"{STATIC.as_posix()}/**" in build["artifacts"]
+    assert f"{hatch_build.APM_PACKAGE.parent.as_posix()}/**" in build["artifacts"]
 
 
 def test_an_install_with_no_ui_explains_the_fix(monkeypatch: pytest.MonkeyPatch) -> None:

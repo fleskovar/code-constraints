@@ -1296,7 +1296,7 @@ The agent configuration ships with the package. [APM](https://github.com/microso
 GitHub Copilot, Cursor, OpenCode and other harnesses:
 
 ```bash
-.venv/Scripts/cdec apm install -t claude       # with APM: the files of this .venv, into this project
+.venv/Scripts/cdec apm install -t claude       # with APM: reads the package in this .venv
 .venv/Scripts/cdec apm install                 # again, after an upgrade of code-constraints
 
 .venv/Scripts/cdec hcm install -t claude-code  # or with hcm: the bundle of this .venv

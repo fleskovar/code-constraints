@@ -22,6 +22,7 @@ from pathlib import Path
 STATIC = "code_constraints/web/_static"
 SHIMS = "code_constraints/cli/_assets/shims"
 HCM_BUNDLE = "code_constraints/cli/_assets/hcm_bundle/hcm.yaml"
+APM_PACKAGE = "code_constraints/cli/_assets/apm/code-constraints"
 # The Odin backend (`cdec set --backend odin`), prebuilt by `make odin`.
 ODIN_BIN = "code_constraints/_bin/windows-amd64/cdec-odin.exe"
 
@@ -104,6 +105,20 @@ if wheel is not None:
         fail(f"{wheel.name}: no {HCM_BUNDLE} — the hcm bundle did not ship")
     else:
         ok("hcm bundle present")
+
+    # `cdec apm install` gives this folder to apm. Compare it with the bundle: a build
+    # step that leaves out folders with a dot would ship a package with no content.
+    bundle = HCM_BUNDLE.rsplit("/", 1)[0]
+    skills = {n.removeprefix(f"{bundle}/") for n in names if n.startswith(f"{bundle}/skills/")}
+    absent = sorted(
+        n for n in ["apm.yml", ".apm/instructions/code-constraints.instructions.md",
+                    *(f".apm/{s}" for s in skills)]
+        if f"{APM_PACKAGE}/{n}" not in names
+    )
+    if absent:
+        fail(f"{wheel.name}: the APM package has no {absent}")
+    else:
+        ok("APM package present")
 
     # Without it `cdec set --backend odin` is a dead end on Windows.
     if ODIN_BIN not in names:

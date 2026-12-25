@@ -1,5 +1,6 @@
 [build-system]
-requires = ["hatchling"]
+# pyyaml: the build hook reads the hcm bundle to build the APM package.
+requires = ["hatchling", "pyyaml>=6.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -89,13 +90,18 @@ Repository = "https://github.com/fleskovar/code-constraints"
 Issues = "https://github.com/fleskovar/code-constraints/issues"
 Documentation = "https://github.com/fleskovar/code-constraints/blob/main/docs/TUTORIAL.md"
 
-# The built Svelte SPA is git-ignored (it is generated), so hatchling skips it
-# by default. `artifacts` is the opt-back-in for exactly that case.
+# The built Svelte SPA and the APM package are git-ignored (they are generated),
+# so hatchling skips them by default. `artifacts` is the opt-back-in for exactly
+# that case.
 [tool.hatch.build]
-artifacts = ["src/code_constraints/web/_static/**"]
+artifacts = [
+    "src/code_constraints/web/_static/**",
+    "src/code_constraints/cli/_assets/apm/**",
+]
 
-# `hatch_build.py` builds the SPA with npm and copies it to web/_static before
-# the files are collected, for the wheel and for the sdist. Every build route
+# `hatch_build.py` builds the APM package from the hcm bundle, builds the SPA
+# with npm and copies it to web/_static. It does so before the files are
+# collected, for the wheel and for the sdist. Every build route
 # (`python -m build`, `pip install .`, `pip install git+…`) ships the web UI,
 # or the build fails. Editable installs serve frontend/dist and skip it.
 [tool.hatch.build.hooks.custom]

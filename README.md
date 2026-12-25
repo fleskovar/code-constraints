@@ -707,12 +707,21 @@ cdec apm install -t claude                         # more harnesses: -t claude -
 cdec apm uninstall                                 # remove every file that it installed
 ```
 
-`cdec apm install` writes an APM package to `.cdec_cache/apm/code-constraints/`, from the
-files of the installed `cdec`. Then it runs `apm install` on that folder. Nothing comes from
-the network, so the files match the version of `cdec`. Commit `apm.yml` and `apm.lock.yaml`
-with the installed files. After an upgrade of `code-constraints`, run `cdec apm install`
-again. Git does not track the package folder, so on a new clone run `cdec apm install`, not
-`apm install`.
+`cdec apm install` runs `apm install` on the APM package in the folder of the installed
+`cdec`. Nothing comes from the network, so the files match the version of `cdec`. The project
+gets no copy of the package from `cdec`, only the files of `apm`:
+
+| File | In git |
+| --- | --- |
+| `apm.yml`, `apm.lock.yaml`, `.gitattributes` | Yes |
+| The installed agent files (`.claude/`, `.github/`, …) | Not recommended: `apm` can refuse to update them in a clone |
+| `apm_modules/`, `.apm-local/` | No. They are ignored already |
+
+`apm.yml` records the path of the package: relative for a `.venv` in the project, `~/…` or
+absolute for a global install. That path can be different on another machine, for example on
+Windows or with another Python version. Thus run `cdec apm install` on a new clone and after
+an upgrade of `code-constraints`. It replaces a path from another installation. Do not run it
+with `uvx` or `pipx run`: their environment is temporary, and the command refuses it.
 
 **Install it with hcm.** This needs Node.js for hcm. Run the `cdec` of the project
 environment in the root of the project:

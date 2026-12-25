@@ -1,0 +1,31 @@
+lockfile_version: '4'
+apm_version: 1.0.0
+manifest_targets: []
+dependencies:
+- repo_url: fleskovar/agent_assets
+  name: apm-authoring
+  host: github.com
+  resolved_commit: f768ecc2c7341002478dcedf1cde6c99f4d5e852
+  version: 3.1.0
+  virtual_path: packages/apm-authoring
+  is_virtual: true
+  package_type: apm_package
+  content_hash: sha256:1dcf33f61d6fb08b40088df2ce50c5a63383f06078e43440302f4f8b7035b5c2
+  discovered_via: agent-assets
+  marketplace_plugin_name: apm-authoring
+  source_url: https://github.com/fleskovar/agent_assets
+  source_digest: sha256:76c52c7335d58fcfab8c6a4d1e0d3953463ba43761b1ed0ad908b414df04fa48
+  carried_licenses:
+  - path: .apm/skills/apm-marketplace/LICENSE
+    source: LICENSE
+    hash: sha256:4db42f4939a759a605644b8d566821cc033eebe3d42d815289edf6d136026b7e
+  - path: .apm/skills/apm-package-authoring/LICENSE
+    source: LICENSE
+    hash: sha256:4db42f4939a759a605644b8d566821cc033eebe3d42d815289edf6d136026b7e
+  - path: .apm/skills/apm-ship-with-tool/LICENSE
+    source: LICENSE
+    hash: sha256:4db42f4939a759a605644b8d566821cc033eebe3d42d815289edf6d136026b7e
+  - path: LICENSE
+    source: LICENSE
+    hash: sha256:4db42f4939a759a605644b8d566821cc033eebe3d42d815289edf6d136026b7e
+deployments: []

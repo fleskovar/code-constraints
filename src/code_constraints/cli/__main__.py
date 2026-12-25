@@ -3183,13 +3183,15 @@ def apm_install(
     target: list[str] = typer.Option(
         [], "-t", "--target",
         help="An APM target (claude, copilot, cursor, …). Repeat for more. "
-             "Optional when apm.yml or the project folders name the targets.",
+             "They are added to the targets in apm.yml. Optional when apm.yml or "
+             "the project folders name the targets.",
     ),
 ) -> None:
     """Install the agent files of this code-constraints into the current project.
 
-    It writes an APM package to .cdec_cache/apm/, then runs `apm install` on it.
-    Run it again after each upgrade of code-constraints.
+    It runs `apm install` on the package folder in this installation, and apm.yml
+    records that path. The project gets no copy of the package. Run it again after
+    each upgrade of code-constraints.
     """
     from code_constraints.cli import apm as bridge
 

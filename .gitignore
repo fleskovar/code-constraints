@@ -35,3 +35,9 @@ Thumbs.db
 CLAUDE.md
 # Built SPA copied into the package by `make frontend-embed` for packaging.
 src/code_constraints/web/_static/
+# APM package, built from hcm_bundle/ by hatch_build.py and `cdec apm install`.
+src/code_constraints/cli/_assets/apm/
+
+
+# APM dependencies
+apm_modules/

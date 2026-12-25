@@ -321,18 +321,25 @@ cdec apm uninstall
 
 | Command | What it does |
 |---------|--------------|
-| `cdec apm install -t claude` | Writes an APM package to `.cdec_cache/apm/code-constraints/`, from the bundle of this installation. Then it runs `apm install ./.cdec_cache/apm/code-constraints` in the current folder. Run it with the `cdec` of the project `.venv`. With no `-t`, APM uses the targets of `apm.yml`. Run it again after an upgrade of code-constraints. |
-| `cdec apm uninstall` | Runs `apm uninstall` on the package, then deletes the package folder. |
+| `cdec apm install -t claude` | Runs `apm install` in the current folder, on the APM package in this installation (`code_constraints/cli/_assets/apm/code-constraints/`). It does not copy the package into the project. Run it with the `cdec` of the project `.venv`. It adds the `-t` targets to the targets of `apm.yml`. With no `-t`, it uses the targets of `apm.yml`, or else the harnesses that APM detects. Run it again after an upgrade of code-constraints. |
+| `cdec apm uninstall` | Runs `apm uninstall` on the package. The package folder stays, because it is a part of the installed `cdec`. |
 
 Both commands need the `apm` command on `PATH`. If an apm command fails, they exit with the
-exit code of apm. Git does not track `.cdec_cache/`. Thus on a new clone, run
-`cdec apm install`, not `apm install`.
+exit code of apm. An unknown target changes nothing in the project.
+
+`apm.yml` records the path of the package: relative if the `.venv` is in the project, `~/…` if
+`cdec` is below the home folder, and absolute in other cases. The path can be different on
+another machine, so on a new clone run `cdec apm install`, not `apm install`. The command
+replaces the path of another installation. It also replaces the package that versions up to
+0.1.5 wrote to `.cdec_cache/apm/`, and deletes that folder. It refuses to run from the
+temporary environment of `uvx` or `pipx run`.
 
 To update the agent files of a project, upgrade code-constraints, then run `cdec apm install`
-in the project. Commit the changed files and `apm.lock.yaml`. APM keeps a deployed file that
-you changed by hand, and it names the file in the output. To get the new version of that file,
-move your copy to another folder and run the command again. If the project uses the shim, also
-run `cdec update-assets --no-agents`.
+in the project. Commit `apm.yml` and `apm.lock.yaml`. If you changed a deployed file by hand,
+APM keeps it, and it names the file in the output. To get the new version of that file, move
+your copy to another folder and run the command again. If the path of the package changed too,
+the command stops until you move the file. If the project uses the shim, also run
+`cdec update-assets --no-agents`.
 
 ### 2.2 Parsing, rendering & diffing
 
