@@ -400,6 +400,8 @@ cdec comments                           # the answers of the reader
   whole walkthrough.
 - `cdec comments --wait 120` returns when the reader selects **Send to the agent**. Use it only when the
   reader asks you to wait. After one time-out, end your turn.
+- **Send to the agent** also stops the viewer that `cdec show` started. That is not a fault:
+  `cdec comments` still reads the answers, and the next `cdec show` starts a new viewer.
 - **Send to the agent** is not the approval of the design. A review with no comment is not an approval
   either. Lock a design only when the reviewer says so in words.
 

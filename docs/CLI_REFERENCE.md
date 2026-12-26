@@ -833,8 +833,12 @@ default browser. Pass `--no-browser` to start the viewer only, for example in a
 background process or on a machine with no display.
 
 ```
-cdec ui [--host 127.0.0.1] [--port 8765] [--no-browser]
+cdec ui [--host 127.0.0.1] [--port 8765] [--no-browser] [--until-sent]
 ```
+
+The viewer runs until you stop it with Ctrl+C. With `--until-sent` it stops when the user sends
+the answers of a review to the agent. A viewer that `cdec show` or the MCP server starts in the
+background does this, because no terminal shows it.
 
 `cdec serve` is the old name of this command. It still works as a hidden alias.
 
@@ -1110,6 +1114,11 @@ The command checks each step. If one shows nothing, the command shows none of th
 names that exist, and exits 1. It starts a viewer in the background when none runs, and it
 always returns. It opens a tab only when no tab shows the project.
 
+A viewer that the command started stops after the user selects **Send to the agent**: some seconds
+after the agent reads the answers, or after 10 seconds when no agent waits. While another project
+uses the same viewer, it stays. The answers stay in `.cdec_cache/`, and the next `cdec show` starts
+a new viewer. A viewer that you started with `cdec ui` does not stop.
+
 A second `cdec show` with the same title refreshes the open tab and keeps the comments. The
 user stays on their step, unless `--step` names one. A comment follows its step by the title of the step. There is one review for each codebase, in
 `.cdec_cache/`: it is a part of a chat, and it is not committed. To keep it, use
@@ -1124,6 +1133,8 @@ cdec comments [--wait SECONDS] [--json] [--config .cdec] [--host 127.0.0.1] [--p
 ```
 
 `--wait` returns when the user selects **Send to the agent** in the browser, or after that time.
+The command starts no viewer. When none runs, it reads the comments from `.cdec_cache/` in the
+current directory and does not wait.
 
 #### `cdec walkthrough`
 

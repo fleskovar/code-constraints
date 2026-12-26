@@ -221,6 +221,10 @@ the right, and it stays in view while you read.
 3. After the last step, the page **Your answer** shows your comments. Write there what you think of the whole.
 4. Select **Send to the agent**. If the agent does not continue, tell it in the chat to read your comments.
 
+When the agent started the viewer, **Send to the agent** also stops it, and you can close the tab. To keep
+the walkthrough as a document, save it before you send, or ask the agent to save it. A viewer that you
+started with `cdec ui` continues to run.
+
 You can also answer in the chat only. When the agent shows a new version, the open tab refreshes and
 your comments stay. If you edit a diagram at that time, a
 notice shows and your draft stays.

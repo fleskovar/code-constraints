@@ -489,6 +489,7 @@ def test_viewer_spawn_does_not_open_a_browser(monkeypatch, tmp_path):
     client.spawn_viewer("127.0.0.1", 8765, tmp_path)
     assert seen["argv"][3] == "ui"
     assert "--no-browser" in seen["argv"]
+    assert "--until-sent" in seen["argv"]  # no terminal shows it, so it ends by itself
 
 
 # ---------------- the timeline ----------------

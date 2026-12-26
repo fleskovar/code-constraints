@@ -1630,6 +1630,11 @@ export const api = {
   parse(projectId: string): Promise<XmiInfo> {
     return jsonFetch(`/api/projects/${projectId}/parse`, { method: "POST" });
   },
+  /** The process behind the page. `closes_after_send`: an agent started it, and it ends
+   *  when the user sends the answers of a review. */
+  viewer(): Promise<{ pid: number; outdated: boolean; closes_after_send?: boolean }> {
+    return jsonFetch("/api/viewer");
+  },
   /** What an agent shows, or null. `tab` tells the server that a tab is open. */
   review(projectId: string, tab: string): Promise<Review | null> {
     return jsonFetch(`/api/projects/${projectId}/review?tab=${tab}`);

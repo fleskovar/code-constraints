@@ -1847,12 +1847,14 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
         `sent` is true when the user sent the answers. That ends a round of the
         discussion. It is not an approval: lock a design only when the user says so.
+        The viewer that `cdec_show` started stops then, and this tool still reads the
+        comments. The next `cdec_show` starts a new one.
         """
         registration = _viewer_project(config_dir)
-        _ensure_viewer(roots, host, port)
         try:
             return client.comments(
-                f"http://{host}:{port}", registration, max(0, min(wait_seconds, 600))
+                f"http://{host}:{port}", registration, max(0, min(wait_seconds, 600)),
+                roots.project_root,
             )
         except RuntimeError as exc:
             raise ToolError(f"could not read the comments: {exc}") from exc
@@ -1912,9 +1914,9 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         save of the same discussion replaces the file.
         """
         registration = _viewer_project(config_dir)
-        _ensure_viewer(roots, host, port)
+        started = _ensure_viewer(roots, host, port)
         try:
-            result = client.save(f"http://{host}:{port}", registration)
+            result = client.save(f"http://{host}:{port}", registration, started)
         except RuntimeError as exc:
             raise ToolError(f"nothing was saved: {exc}") from exc
         result.pop("review")

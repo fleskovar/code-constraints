@@ -2080,6 +2080,11 @@ def _ui_default(
     no_browser: bool = typer.Option(
         False, "--no-browser", help="Start the viewer and do not open the browser."
     ),
+    until_sent: bool = typer.Option(
+        False, "--until-sent",
+        help="Stop when the user sends the answers of a review to the agent. The viewer that "
+             "`cdec show` starts does this.",
+    ),
 ) -> None:
     """Start the web viewer and open it. `cdec ui parse` parses the CWD and opens it."""
     # A subcommand (e.g. `parse`) was given — let it handle everything.
@@ -2087,7 +2092,7 @@ def _ui_default(
         return
     url = _viewer_url(host, port)
     typer.echo(f"viewer at {url}")
-    _run_server(host, port, open_url=None if no_browser else url)
+    _run_server(host, port, open_url=None if no_browser else url, until_sent=until_sent)
 
 
 @ui_app.command("parse")
@@ -2356,7 +2361,7 @@ def show(
     A tab that is open goes to the review in place. The command starts a viewer in
     the background when none runs, so it always returns. A second `cdec show` with
     the same title refreshes the review and keeps the comments. Read the comments
-    with `cdec comments`.
+    with `cdec comments`. That viewer stops when the user sends the answers.
     """
     from code_constraints.web import client
 
@@ -2405,8 +2410,7 @@ def comments(
 
     try:
         registration = _viewer_project(config_dir)
-        client.ensure_viewer(host, port, Path.cwd())
-        result = client.comments(f"http://{host}:{port}", registration, wait)
+        result = client.comments(f"http://{host}:{port}", registration, wait, Path.cwd())
     except RuntimeError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
@@ -2484,8 +2488,8 @@ def walkthrough_save(
 
     try:
         registration = _viewer_project(config_dir)
-        client.ensure_viewer(host, port, Path.cwd())
-        result = client.save(f"http://{host}:{port}", registration)
+        started = client.ensure_viewer(host, port, Path.cwd())
+        result = client.save(f"http://{host}:{port}", registration, started)
     except RuntimeError as exc:
         typer.echo(f"nothing was saved: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -3545,9 +3549,13 @@ def _joins_viewer(host: str, port: int, open_url: str | None, own_state: bool) -
     raise typer.Exit(code=1)
 
 
-def _run_server(host: str, port: int, open_url: str | None = None, own_state: bool = False) -> None:
+def _run_server(
+    host: str, port: int, open_url: str | None = None, own_state: bool = False,
+    until_sent: bool = False,
+) -> None:
     """Run uvicorn (blocking). If `open_url` is set, pop the browser once the
-    server has had a moment to bind. `own_state`: the page needs what this process holds."""
+    server has had a moment to bind. `own_state`: the page needs what this process holds.
+    `until_sent`: return when the user sends the answers of a review."""
     if _joins_viewer(host, port, open_url, own_state):
         return
     import uvicorn
@@ -3569,7 +3577,15 @@ def _run_server(host: str, port: int, open_url: str | None = None, own_state: bo
 
         threading.Timer(1.5, lambda: webbrowser.open(open_url)).start()
 
+    if until_sent:
+        from code_constraints.web import lifetime
+
+        server = uvicorn.Server(uvicorn.Config(web_app.app, host=host, port=port))
+        lifetime.stop_when_over(lambda: setattr(server, "should_exit", True))
+        server.run()
+        return
     uvicorn.run("code_constraints.web.app:app", host=host, port=port, reload=False)
+
 
 def _parse_project(path: Source, lang: str) -> Project:
     from code_constraints.lint.pipeline import PipelineError, parse_source

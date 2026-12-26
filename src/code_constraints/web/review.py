@@ -53,7 +53,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from code_constraints.core.sources import SourceTree
-from code_constraints.web import desktop, workspace
+from code_constraints.web import desktop, lifetime, workspace
 from code_constraints.web.extracts import Extract, Reader, ShownExtract, head_of
 
 router = APIRouter()
@@ -259,6 +259,8 @@ class NewComment(BaseModel):
     text: str = Field(min_length=1, max_length=10_000)
 
 
+NO_REVIEW = "no review: nothing was shown yet"
+
 # The endpoints run in threads, and each write reads the file first.
 _lock = threading.Lock()
 # project id -> tab -> the last time that it asked.
@@ -273,7 +275,11 @@ def _path(project_id: str) -> Path:
 
 
 def _load(project_id: str) -> Review | None:
-    data = workspace._read_json(_path(project_id), None)
+    return _read_file(_path(project_id))
+
+
+def _read_file(path: Path) -> Review | None:
+    data = workspace._read_json(path, None)
     try:
         return Review.model_validate(data) if data else None
     except ValidationError:  # written by another version
@@ -337,7 +343,7 @@ def _change(project_id: str, request: Request, edit: Callable[[Review], None]) -
     with _lock:
         review = _load(project_id)
         if review is None:
-            raise HTTPException(status_code=404, detail="no review: nothing was shown yet")
+            raise HTTPException(status_code=404, detail=NO_REVIEW)
         edit(review)
         _save(project_id, review)
     return review
@@ -349,6 +355,24 @@ def _take_comments(review: Review) -> list[dict[str, Any]]:
     for comment in review.comments:
         comment.read = True
     review.sent = False
+    return out
+
+
+def read_offline(cache_root: Path, registration: dict[str, Any]) -> dict[str, Any]:
+    """`read_comments` with no viewer: the one that showed the review ended after the
+    user sent the answers. Its file in `cache_root` has them."""
+    from code_constraints.web.app import ProjectRegistration, register_project
+
+    try:
+        project_id = register_project(ProjectRegistration(**registration)).id
+    except HTTPException as exc:
+        raise RuntimeError(str(exc.detail)) from exc
+    path = cache_root / project_id / "review.json"
+    review = _read_file(path)
+    if review is None:
+        raise RuntimeError(NO_REVIEW)
+    out = {"title": review.title, "sent": review.sent, "comments": _take_comments(review)}
+    workspace._write_json(path, review.model_dump())
     return out
 
 
@@ -367,6 +391,7 @@ def get_review(project_id: str, request: Request, tab: str = "") -> Review | Non
     review = _load(project_id)
     if tab:
         _tabs.setdefault(project_id, {})[tab[:40]] = time.monotonic()
+        lifetime.used(project_id)
     return review
 
 
@@ -399,6 +424,7 @@ def push_review(project_id: str, body: ReviewPush, request: Request) -> dict[str
         raise HTTPException(
             status_code=400, detail=f"step {body.step}: the review has {len(body.steps)} steps"
         )
+    lifetime.go_on(project_id)
     with closing(Reader(info)) as reader:
         steps, warnings, sources, code, drawings = _checked(project_id, body.steps, reader)
     replaces = _seen(project_id, body.replaces) if body.replaces else None
@@ -423,6 +449,7 @@ def push_review(project_id: str, body: ReviewPush, request: Request) -> dict[str
         _keep_sources(project_id, sources, code)
         workspace._write_json(_path(project_id).with_name("review-drawings.json"), drawings)
         _save(project_id, review)
+        lifetime.go_on(project_id)  # the user can send the version before during the check
 
     return {
         "title": review.title, "steps": len(steps), "seq": review.seq,
@@ -482,8 +509,21 @@ def delete_comment(project_id: str, comment_id: int, request: Request) -> Review
 
 @router.post("/api/projects/{project_id}/review/send", response_model=Review)
 def send_review(project_id: str, request: Request) -> Review:
-    """The user is done with this round."""
-    return _change(project_id, request, lambda review: setattr(review, "sent", True))
+    """The user is done with this round. A viewer that an agent started ends then."""
+    review = _change(project_id, request, lambda review: setattr(review, "sent", True))
+    lifetime.finish(project_id, lifetime.AFTER_SEND)
+    return review
+
+
+@router.post("/api/projects/{project_id}/review/finish", status_code=204)
+def finish_review(project_id: str, request: Request) -> Response:
+    """The caller started this viewer for one request, and needs it no more."""
+    from code_constraints.web.app import _registry, _require_local
+
+    _require_local(request)
+    _registry.project(project_id)
+    lifetime.finish(project_id)
+    return Response(status_code=204)
 
 
 @router.post("/api/projects/{project_id}/review/read")
@@ -495,6 +535,8 @@ def read_comments(project_id: str, request: Request) -> dict[str, Any]:
         out.update(title=review.title, sent=review.sent, comments=_take_comments(review))
 
     _change(project_id, request, edit)
+    if out["sent"]:
+        lifetime.finish(project_id, lifetime.AFTER_READ)
     return out
 
 

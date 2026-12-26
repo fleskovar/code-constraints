@@ -6,6 +6,7 @@ server.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -49,7 +50,7 @@ def spawn_viewer(host: str, port: int, cwd: Path) -> None:
 
     Detached matters twice over: the MCP server owns stdout as the protocol
     channel, so the child must never inherit it, and the viewer has to outlive
-    the tool call that started it.
+    the tool call that started it. It ends when the user sends the answers.
     """
     kwargs: dict[str, Any] = {}
     if sys.platform == "win32":
@@ -66,6 +67,8 @@ def spawn_viewer(host: str, port: int, cwd: Path) -> None:
         [
             sys.executable, "-m", "code_constraints.cli", "ui",
             "--host", host, "--port", str(port), "--no-browser",
+            # No terminal shows this process, so it ends by itself (`web/lifetime.py`).
+            "--until-sent",
         ],
         cwd=str(cwd),
         stdin=subprocess.DEVNULL,
@@ -139,9 +142,16 @@ def show(base_url: str, registration: dict[str, Any], push: dict[str, Any]) -> d
     return _ask(base_url, "PUT", _review_url(base_url, registration), push)
 
 
-def save(base_url: str, registration: dict[str, Any]) -> dict[str, Any]:
-    """Keep the review as a document of the project (`web/saved.py`)."""
-    return _ask(base_url, "POST", f"{_review_url(base_url, registration)}/save")
+def save(base_url: str, registration: dict[str, Any], started: bool = False) -> dict[str, Any]:
+    """Keep the review as a document of the project (`web/saved.py`). `started`: the
+    caller started the viewer for this, so it ends after it."""
+    url = _review_url(base_url, registration)
+    try:
+        return _ask(base_url, "POST", f"{url}/save")
+    finally:
+        if started:
+            with contextlib.suppress(RuntimeError, OSError):
+                http_json("POST", f"{url}/finish")
 
 
 def open_saved(
@@ -155,9 +165,25 @@ def open_saved(
     return _ask(base_url, "POST", f"{project}/walkthroughs/{quote(name, safe='')}/open?{query}")
 
 
-def comments(base_url: str, registration: dict[str, Any], wait: float = 0) -> dict[str, Any]:
+def comments(
+    base_url: str, registration: dict[str, Any], wait: float = 0, cwd: Path | None = None
+) -> dict[str, Any]:
     """The comments of the user. With `wait`, return when the user presses
-    "Done", or after that many seconds. A round that is not done stays unread."""
+    "Send to the agent", or after that many seconds. A round that is not done stays unread.
+
+    With no viewer, read the file that it left in `cwd` (the folder that `ensure_viewer`
+    starts it in): nobody can send more, so there is nothing to wait for."""
+    try:
+        return _viewer_comments(base_url, registration, wait)
+    except (RuntimeError, OSError):
+        if server_alive(base_url):
+            raise
+    from code_constraints.web.review import read_offline
+
+    return read_offline((cwd or Path.cwd()).resolve() / ".cdec_cache", registration)
+
+
+def _viewer_comments(base_url: str, registration: dict[str, Any], wait: float) -> dict[str, Any]:
     url = _review_url(base_url, registration)
     deadline = time.monotonic() + wait
     while wait > 0:

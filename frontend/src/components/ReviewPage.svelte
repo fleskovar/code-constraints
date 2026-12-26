@@ -222,9 +222,19 @@
     return ok;
   }
 
+  // A viewer that an agent started ends after the answers. A new push comes from a new
+  // viewer at the same address, and then the page works again.
+  let closes = $state(false);
+  let sentSeq = $state(-1);
+  const closed = $derived(!record && closes && (data.sent || sentSeq === data.seq));
+  $effect(() => {
+    api.viewer().then((v) => (closes = !!v.closes_after_send)).catch(() => {});
+  });
+
   async function send() {
     if (text.trim() && !(await add())) return;
-    await change(() => api.sendReview(project.id));
+    const seq = data.seq;
+    if (await change(() => api.sendReview(project.id))) sentSeq = seq;
   }
 
   // ---------- keep it as a document ----------
@@ -263,7 +273,7 @@
   <p class="comment">
     {#if c.about.length}<span class="about">{c.about.map(short).join(", ")}:</span>{/if}
     {c.text}
-    {#if !record && !c.read}
+    {#if !record && !c.read && !closed}
       <button class="link" disabled={busy} onclick={() => change(() => api.deleteComment(project.id, c.id))}>Delete</button>
     {/if}
   </p>
@@ -399,12 +409,20 @@
             {@render comment(c)}
           </div>
         {/each}
-        {#if data.sent}
+        {#if closed}
+          <p role="status">
+            <b>Sent.</b> The viewer stops now, and you can close this tab. If the agent does not continue, tell it in
+            the chat to read your comments. A new version from the agent opens here or in a new tab.
+          </p>
+        {:else if data.sent}
           <p role="status"><b>Sent.</b> If the agent does not continue, tell it in the chat to read your comments.</p>
         {:else if data.comments.length && data.comments.every((c) => c.read)}
           <p role="status"><b>The agent has your answers.</b> You can still write a comment.</p>
         {:else}
           <button class="primary" disabled={busy} onclick={send}>Send to the agent</button>
+          {#if closes}
+            <p class="muted">This also stops the viewer. To keep the walkthrough as a document, save it first.</p>
+          {/if}
         {/if}
         <section>
           <h2>Keep it for later</h2>
@@ -417,6 +435,8 @@
                 <button class="link" disabled={saving} onclick={save}>save again</button>.
               </p>
             {/if}
+          {:else if closed}
+            <p class="muted">The viewer stopped. To keep the walkthrough, tell the agent to save it.</p>
           {:else}
             <p class="muted">The text, the code and your answers become a document of the project.</p>
             <button disabled={saving} onclick={save}
@@ -431,7 +451,7 @@
 
   <footer>
     <button disabled={review.step <= 1} onclick={() => goTo(review.step - 1)}>Back</button>
-    {#if !record}
+    {#if !record && !closed}
       <form
         onsubmit={(e) => {
           e.preventDefault();

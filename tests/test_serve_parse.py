@@ -65,7 +65,8 @@ def test_empty_dir_returns_none(tmp_path: Path):
 def _capture_run(monkeypatch) -> dict:
     calls: dict = {}
 
-    def fake_run(host, port, open_url=None):
+    def fake_run(host, port, open_url=None, until_sent=False):
+        assert not until_sent  # a person started it, and it runs until they stop it
         calls.update(host=host, port=port, open_url=open_url)
 
     monkeypatch.setattr("code_constraints.cli.__main__._run_server", fake_run)

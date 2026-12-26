@@ -337,6 +337,8 @@ on with **Next**, and can comment:
 - The same `title` refreshes the open tab and keeps the comments. The user stays on their step,
   unless `step` names one. A new `title` starts a new review.
 - The tool opens a tab only when no tab shows the project. `open_browser=false` opens none.
+- A viewer that a tool started stops after the user selects **Send to the agent**. `cdec_comments`
+  still reads the answers, and the next `cdec_show` starts a new viewer.
 - When the user is happy with the explanation, ask to commit the code that it shows, and call
   `cdec_walkthrough_save`. Then commit the files that it names. Before the next design, `cdec_walkthroughs(text="Order")` gives the
   earlier reasons. A new walkthrough names them: `see` on a step, and `replaces` on `cdec_show`. See

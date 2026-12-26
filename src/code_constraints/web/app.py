@@ -75,7 +75,7 @@ from code_constraints.lint.config import (
     load_project_config,
 )
 from code_constraints.timeline import LOCK_RULE_ID  # noqa: F401 - the tests import it here
-from code_constraints.web import build, desktop, workspace
+from code_constraints.web import build, desktop, lifetime, workspace
 
 CACHE_ROOT = Path(".cdec_cache").resolve()
 
@@ -307,11 +307,15 @@ class ViewerInfo(BaseModel):
     pid: int
     # True: the code on the disk is newer than the code that this process runs.
     outdated: bool
+    # True: an agent started it, and it ends when the user sends the answers of a review.
+    closes_after_send: bool
 
 
 @app.get("/api/viewer", response_model=ViewerInfo)
 def viewer_info() -> ViewerInfo:
-    return ViewerInfo(pid=os.getpid(), outdated=build.outdated())
+    return ViewerInfo(
+        pid=os.getpid(), outdated=build.outdated(), closes_after_send=lifetime.closes_after_send()
+    )
 
 
 @app.get("/api/projects", response_model=list[ProjectInfo])
@@ -767,6 +771,7 @@ def latest_proposal(project_id: str) -> ProposalInfo:
     """Latest proposal pushed for this project (404 if none yet). Viewers poll
     this and hot-swap the diagram when `seq` changes."""
     _registry.project(project_id)
+    lifetime.used(project_id)
     info = _registry.proposal(project_id)
     if info is None:
         raise HTTPException(status_code=404, detail="no proposal pushed yet")
