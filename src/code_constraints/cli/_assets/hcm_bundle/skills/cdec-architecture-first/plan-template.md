@@ -85,7 +85,8 @@ No task below starts before this approval.
 
 ## 4. Lock and guardrails
 
-- [ ] `cdec reference set .cdec/proposals/<change>.json`
+- [ ] The approval is recorded: `cdec comments` printed `APPROVED <change>.json`, or run
+      `cdec reference set .cdec/proposals/<change>.json`
 - [ ] Add the approved rules to `.cdec/rules.yaml`
 - [ ] `cdec check` fails only on the elements of the summary in section 2
 

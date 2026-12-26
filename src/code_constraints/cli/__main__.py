@@ -1607,6 +1607,11 @@ def components(
         help="neighbourhood:<function>[:depth] | component:<id>[,<id>...][:depth] | "
              "subsystem:<namespace> | context:<name> | lane:<glob> | all",
     ),
+    focus: str = typer.Option(
+        "", "--focus", metavar="A,B",
+        help="Show these boxes only: a class, a field, a store, or a package as one box. What is "
+             "inside a box is folded into it. Not with --against.",
+    ),
     source: Path | None = typer.Argument(
         None, exists=True, file_okay=False, dir_okay=True,
         help="Source tree (default: `source:` of .cdec/rules.yaml).",
@@ -1632,7 +1637,9 @@ def components(
     """
     from code_constraints.effects.components import (
         ScopeError,
+        boxes_of,
         component_graph,
+        focused,
         render_json,
         render_svg,
         render_text,
@@ -1644,6 +1651,9 @@ def components(
         fmt = {".svg": "svg", ".json": "json"}.get(suffix, "text")
     if fmt not in ("text", "json", "svg"):
         raise typer.BadParameter("use text, json or svg", param_hint="--format")
+    names = [n.strip() for n in focus.split(",") if n.strip()]
+    if names and against:
+        raise typer.BadParameter("it does not work with --against", param_hint="--focus")
     model = _behaviour_cli(source, lang, config_dir)
     cmap = load_contexts(config_dir if config_dir.is_dir() else None, model.env.project)
     try:
@@ -1651,6 +1661,12 @@ def components(
     except ScopeError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc
+    if names:
+        boxes, missing = boxes_of(doc, names)
+        if missing:
+            typer.echo(f"no single box for: {', '.join(missing)}. Give the full name.", err=True)
+            raise typer.Exit(code=2)
+        doc = focused(doc, boxes)
     if against:
         _print_against(against, "components", scope, doc, source, lang, config_dir, fmt, out)
         return
@@ -2205,7 +2221,10 @@ def propose(
         proposals.home(config_dir, source_path.root), model, proposal_proj,
         against=against, focus=focus_list,
     )
-    typer.echo(f"saved for review: {saved.path}")
+    typer.echo(
+        f"accepted already, so it waits for no review: {saved.path}" if saved.reviewed
+        else f"saved for review: {saved.path}"
+    )
 
     base_url = f"http://{host}:{port}"
     opened = _opened_as(config_dir, source, source_path, chosen_lang)
@@ -2244,7 +2263,8 @@ def propose(
             import webbrowser
 
             webbrowser.open(view_url)
-        typer.echo(f"when agreed, lock it with: cdec reference set {model}")
+        if not saved.reviewed:
+            typer.echo(f"when agreed, lock it with: cdec reference set {model}")
         return
 
     if no_browser:
@@ -2292,7 +2312,8 @@ def propose(
     )
     typer.echo(f"proposal loaded (baseline: {against}); serving at {view_url}")
     typer.echo(f"iterate with: cdec propose {model}   (refreshes the open tab)")
-    typer.echo(f"when agreed, lock it with: cdec reference set {model}")
+    if not saved.reviewed:
+        typer.echo(f"when agreed, lock it with: cdec reference set {model}")
     _run_server(host, port, open_url=None if no_browser else view_url)
 
 
@@ -2344,6 +2365,10 @@ def show(
     `spine`, `components` and `architecture` show what the code does. A step with
     no `diagram` stays on the diagram of the step before it.
 
+    `components` is also the map of a design: `focus` names the boxes, and a
+    package is one box. With `model: proposal:NAME`, or `lines: structure`, its
+    lines are who holds, uses and inherits from whom.
+
     `highlight` takes the names on the diagram, CLASS.MEMBER, or "A -> B" for a
     line. `focus` shows only these classes, or only CLASS.MEMBER of a class: start
     small, and add names from step to step.
@@ -2360,8 +2385,9 @@ def show(
 
     A tab that is open goes to the review in place. The command starts a viewer in
     the background when none runs, so it always returns. A second `cdec show` with
-    the same title refreshes the review and keeps the comments. Read the comments
-    with `cdec comments`. That viewer stops when the user sends the answers.
+    the same title refreshes the review and keeps the comments. On the last page the
+    user approves or dismisses the proposal that the steps show. Read the comments
+    and that decision with `cdec comments`. That viewer stops when the user sends the answers.
     """
     from code_constraints.web import client
 
@@ -2427,6 +2453,7 @@ def comments(
     _print_comments(result["comments"])
     if result["sent"]:
         typer.echo("the user sent the answers")
+    _print_decisions(result.get("decisions") or {})
 
 
 walkthrough_app = typer.Typer(
@@ -2531,6 +2558,16 @@ def _print_comments(found: list[dict[str, Any]]) -> None:
     for c in found:
         about = f" ({', '.join(c['about'])})" if c["about"] else ""
         typer.echo(f"{'NEW ' if c['new'] else ''}[{c['step_title']}]{about} {c['text']}")
+
+
+def _print_decisions(decisions: dict[str, str]) -> None:
+    """What the user decided on the plans of the walkthrough, and what that did already."""
+    for ref, decision in decisions.items():
+        plan = ref.partition(":")[2]
+        if decision == "accepted":
+            typer.echo(f"APPROVED {plan}: it is the goal now. Do not run `cdec reference set` or `cdec plan accept`")
+        else:
+            typer.echo(f"DISMISSED {plan}: the user does not want this plan")
 
 
 def _viewer_project(config_dir: Path) -> dict[str, Any]:

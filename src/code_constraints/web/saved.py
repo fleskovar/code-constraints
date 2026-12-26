@@ -49,7 +49,8 @@ class WalkthroughInfo(BaseModel):
 
 class Document(live.Review):
     """A saved walkthrough, in the shape of a review. `steps[n].drawing` is an
-    index of `drawings`: the full diagrams. The page applies the `focus`."""
+    index of `drawings`: the full diagrams. The page applies the `focus` of a class
+    diagram. One of the last reviews (`review:<id>`) is a document too, with no commit."""
 
     record: live.Record
     drawings: list[dict[str, Any]]
@@ -196,7 +197,9 @@ def _readable(step: live.ShownStep, home: dict[str, str]) -> dict[str, Any]:
     ]
     body = [b if isinstance(b, str) else extracts[b] for b in step.body]
     data["note"] = body[0] if len(body) == 1 and isinstance(body[0], str) else body
-    order = ("title", "diagram", "model", "against", "target", "focus", "highlight", "see", "note")
+    if step.lines != "structure":  # effects: what a file with no `lines` means
+        data.pop("lines", None)
+    order = ("title", "diagram", "model", "against", "target", "lines", "focus", "highlight", "see", "note")
     return {k: data[k] for k in order if data.get(k)}
 
 
@@ -255,6 +258,10 @@ def get_walkthrough(project_id: str, name: str, request: Request) -> Document:
 
     _require_local(request)
     info = _registry.project(project_id)
+    if name.startswith("review:"):
+        review, drawings = live.past(project_id, name.partition(":")[2])
+        record = live.Record(id=name, created=review.answered or review.shown, author="", commit="")
+        return Document(**{**dict(review), "record": record}, drawings=drawings)
     config = _cdec_dir(info)
     # A fault here gives the near names.
     item = walkthroughs.find(config, live._seen(project_id, name).ref)
@@ -300,12 +307,15 @@ class _Maker:
         self._made: dict[tuple[Any, ...], tuple[int, live._Elements]] = {}
 
     def make(self, step: live.ShownStep) -> None:
-        """Put the diagram on the step: the full one. `focus` is for the page, so
-        two steps about other parts of one model have the same diagram."""
-        key = (step.diagram, step.model, step.against, step.target)
+        """Put the diagram on the step. Two steps about other parts of one class diagram
+        have the same one (`review.drawing_key`)."""
+        key = live.drawing_key(step)
         if key not in self._made:
-            behaviour = step.diagram in live.BEHAVIOUR
-            drawing, shape = self._behaviour(step) if behaviour else self._graph(step)
+            if step.lines == "structure":
+                drawing, shape = self._structure(step)
+            else:
+                behaviour = step.diagram in live.BEHAVIOUR
+                drawing, shape = self._behaviour(step) if behaviour else self._graph(step)
             self.drawings.append(drawing)
             self._made[key] = len(self.drawings) - 1, live._elements(str(step.diagram), shape)
         step.drawing, elements = self._made[key]
@@ -336,6 +346,17 @@ class _Maker:
         graph = live._graph(model, step)
         return graph, graph
 
+    def _structure(self, step: live.ShownStep) -> tuple[dict[str, Any], dict[str, Any]]:
+        now = live.structure_of(step, self._load(step.model))
+        old = live.structure_of(step, self._load(step.against), strict=False) if step.against else None
+        return self._map(step, now, old)
+
+    def _map(self, step: live.ShownStep, now: Any, old: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        _, drawing = live.component_map(step, now, old)
+        if drawing["compare"]:
+            drawing["compare"]["label"] = self.label(str(step.against))
+        return {k: v for k, v in drawing.items() if k != "doc"}, drawing
+
     def _behaviour(self, step: live.ShownStep) -> tuple[dict[str, Any], dict[str, Any]]:
         from code_constraints.diagrams import render
         from code_constraints.effects.spine import diff
@@ -351,6 +372,8 @@ class _Maker:
         now = recorded(step.model)
         if now is None:
             raise live._fault(f"{step.model} has no {kind} diagram of {target or 'the project'}.")
+        if kind == "components":
+            return self._map(step, now, recorded(step.against) if step.against else None)
         compare = None
         if step.against:
             old = recorded(step.against)

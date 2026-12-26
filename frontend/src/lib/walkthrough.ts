@@ -2,7 +2,7 @@
 // (ReviewPage): the colours that link the text to the diagram and to the code, the
 // classes of a step, the folds of the code, and the view that a canvas starts with.
 // Self-check: node src/lib/walkthrough.check.ts
-import type { ClassGraph, ReviewStep } from "./api";
+import type { ClassGraph, ModelChoice, PastReview, ReviewStep } from "./api";
 
 /** The diagram of a step, in `data-diagram`. The selectors start with it. The
  *  twin is `_mark` in web/review.py. */
@@ -16,7 +16,20 @@ export const day = (iso: string): string => new Date(iso).toLocaleDateString("sv
 /** What a step shows. Steps in a row with the same view are paragraphs about
  *  one diagram: the canvas stays and only the marks move. */
 export function viewOf(s: ReviewStep): string {
-  return JSON.stringify([s.diagram, s.model, s.against ?? "", s.target, s.focus]);
+  return JSON.stringify([s.diagram, s.model, s.against ?? "", s.target, s.focus, s.lines ?? ""]);
+}
+
+/** The plans that the steps show and that still wait for a decision. */
+export function plansOf(steps: ReviewStep[], waiting: ModelChoice[]): ModelChoice[] {
+  return waiting.filter((m) => steps.some((s) => s.model === m.ref));
+}
+
+/** What a list says about one of the last reviews. */
+export function outcomeOf(r: Pick<PastReview, "answered" | "decisions">): string {
+  const all = Object.values(r.decisions);
+  if (all.includes("accepted")) return "approved";
+  if (all.length) return "dismissed";
+  return r.answered ? "answered" : "no answer";
 }
 
 // The colours of one step, `MAX_TINTS` of them (web/review.py). Not green, yellow or

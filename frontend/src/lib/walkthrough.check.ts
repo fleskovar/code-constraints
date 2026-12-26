@@ -1,9 +1,10 @@
 // Self-check: node src/lib/walkthrough.check.ts
 import assert from "node:assert/strict";
 import {
-  blocksOf, diagramKey, focused, foldRows, frameOf, markCss, readingView, textParts, tintOf, viewOf, type Box, type View,
+  blocksOf, diagramKey, focused, foldRows, frameOf, markCss, outcomeOf, plansOf, readingView, textParts, tintOf, viewOf,
+  type Box, type View,
 } from "./walkthrough.ts";
-import type { ClassGraph, ReviewStep } from "./api";
+import type { ClassGraph, ModelChoice, ReviewStep } from "./api";
 
 const step = (s: Partial<ReviewStep>) =>
   ({ diagram: "class", model: "code", against: null, target: "", focus: [], ...s }) as ReviewStep;
@@ -16,6 +17,15 @@ assert.equal(diagramKey("architecture", "src/app.py"), "architecture:");
 // A paragraph about the same diagram keeps the canvas, another filter does not.
 assert.equal(viewOf(step({ note: "a" })), viewOf(step({ note: "b", against: "", marks: ["x"] })));
 assert.notEqual(viewOf(step({})), viewOf(step({ focus: ["a.B"] })));
+assert.notEqual(viewOf(step({ lines: "effects" })), viewOf(step({ lines: "structure" })));
+
+// The last page asks about the plans that the steps show, and about no other one.
+const waits = ["proposal:a.json", "proposal:b.json"].map((ref) => ({ ref }) as ModelChoice);
+assert.deepEqual(plansOf([step({}), step({ model: "proposal:b.json" })], waits), [waits[1]]);
+
+assert.equal(outcomeOf({ answered: "", decisions: {} }), "no answer");
+assert.equal(outcomeOf({ answered: "x", decisions: {} }), "answered");
+assert.equal(outcomeOf({ answered: "x", decisions: { a: "dismissed", b: "accepted" } }), "approved");
 
 assert.equal(markCss([]), "");
 assert.ok(markCss(["a", "b"]).includes(":is(a, b)"));

@@ -46,6 +46,7 @@
     setReview,
     stepOf,
   } from "./lib/state/review.svelte";
+  import { plansOf } from "./lib/walkthrough";
   import { classViews, viewKey } from "./lib/state/classViews.svelte";
   import { applyWorkspaceState, viewOfLayout } from "./lib/views";
   import {
@@ -475,8 +476,12 @@
     }
   }
 
-  // A proposal opens with its own comparison and its own classes.
-  const reviewProposal = (m: ModelChoice) => openCompare(m.ref, m.against || "code", false, m.focus);
+  // A proposal opens with its own comparison and its own classes. When the agent explains
+  // it in the open review, that is the place to read it and to decide.
+  function reviewProposal(m: ModelChoice) {
+    if (review.data && plansOf(review.data.steps, [m]).length) return void openReview(review.step);
+    openCompare(m.ref, m.against || "code", false, m.focus);
+  }
 
   // A saved view: its classes on the class diagram of the code, or one of its other
   // diagrams.
@@ -745,6 +750,7 @@
     const id = project && !isSynthetic ? project.id : null;
     void wizards.done; // a page changed the models of the project
     void review.data?.is_saved; // a save adds a walkthrough
+    void review.data?.answered; // the answers can decide on a plan, and add a past review
     if (!id) return;
     refreshAssets(id).catch(() => {});
     const timer = setInterval(async () => {

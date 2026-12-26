@@ -87,8 +87,9 @@ A `no change` on a watched spine is evidence too: the refactor kept the main loo
 2. After the merge, run `cdec snapshot take "<change>"`. The next review compares with it.
 
 If the author or a reviewer asks why the behaviour changed, show the findings as a walkthrough
-with `cdec show`. A step can show a function before and after the change, with text between the two. The
-`cdec-walkthrough` skill tells how. `cdec walkthrough list <class>` finds the earlier decisions
+with `cdec show`. A step can show a function before and after the change, with text between the two. A
+`components` step with `against` and a short `focus` shows which parts of the system the change
+connects. The `cdec-walkthrough` skill tells how. `cdec walkthrough list <class>` finds the earlier decisions
 that the change goes against. If the answer matters after the merge, save the walkthrough.
 
 Do not run **Record all again** on a view the team uses. It moves their baseline.

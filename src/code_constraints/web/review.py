@@ -31,6 +31,11 @@ and no code for each kind of diagram.
 A name in backticks has one colour in the text, on the diagram and in the code
 (`_paint`). The check also reads the text: it tells the agent about a class that has
 another name in the text, and about a removed part that no text explains.
+
+A review can show a plan that waits (`.cdec/proposals/`). The user decides on it with the
+answers, on the last page (`Answers`): one place to read, comment and decide. Before
+that, a user who agreed still had the plan in "To review". `reviews/` next to
+`review.json` keeps the last reviews, so that the user can read them again.
 """
 
 from __future__ import annotations
@@ -38,12 +43,14 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import shutil
 import threading
 import time
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
@@ -52,6 +59,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from code_constraints import proposals
 from code_constraints.core.sources import SourceTree
 from code_constraints.web import desktop, lifetime, workspace
 from code_constraints.web.extracts import Extract, Reader, ShownExtract, head_of
@@ -80,6 +88,11 @@ MAX_CLASSES = 20
 # A class step with this many "uses" lines, and more of them than of the other lines,
 # gets the advice to show the calls in a sequence or a spine (`_mostly_uses`).
 MIN_USES = 2
+# A walkthrough with this many steps and no map of the parts gets the advice to add one
+# (`_no_map`).
+MIN_MAP = 5
+# The reviews that the project keeps, to read them again.
+MAX_PAST = 20
 # Above this width or height (pixels), the page cannot show a drawing in full with a
 # text that a person can read.
 MAX_DRAWING = 2000
@@ -93,8 +106,9 @@ class ReviewStep(BaseModel):
     diagram: ModelDiagram | BehaviourDiagram | Literal["code"] | None = Field(
         None,
         description="class | package | activity | sequence show a model. spine (what one "
-        "function does, in order) | components (who calls and writes whom) | architecture "
-        "(services, stores, topics) show the code as it is now. code: no diagram, the `note` "
+        "function does, in order) | architecture (services, stores, topics) show the code as it is "
+        "now. components: how the parts fit together, in the code or in a plan. It is the map of a "
+        "design: `focus` puts whole packages next to the classes that change. code: no diagram, the `note` "
         "with its extracts fills the page. Not given: stay on the diagram of the step before, and "
         "give only title, note, highlight and see.",
     )
@@ -121,17 +135,28 @@ class ReviewStep(BaseModel):
     target: str = Field(
         "",
         description="sequence and activity: its name. spine: the function, for example "
-        "pkg.Class.method. components: the scope: component:pkg.Class (around a class), "
-        "neighbourhood:pkg.Class.method (around a function) or all. "
+        "pkg.Class.method. components: nothing (all, then name the boxes in `focus`), or a scope: "
+        "component:pkg.Class (around a class), neighbourhood:pkg.Class.method (around a function, "
+        "code only), subsystem:pkg. "
         "architecture: a source file whose container to select.",
     )
     focus: list[str] = Field(
         default_factory=list,
-        description="class only: show these classes and hide the others. Qualified names. "
+        description="class: show these classes and hide the others. Qualified names. "
         "pkg.Class.member shows only that member of the class. Add classes from step to step: the "
         "ones that are there already keep their place. "
         f"Not given on a model with more than {MAX_CLASSES} classes: the highlighted classes, the "
-        "changed ones, and their neighbours.",
+        "changed ones, and their neighbours. "
+        "components: show these boxes and hide the others. A box is a class, a field of a class, a "
+        "store, or a package: then its classes are in that one box, and its lines are theirs. Name "
+        "the classes that the text is about, and the packages around them.",
+    )
+    lines: Literal["effects", "structure"] | None = Field(
+        None,
+        description="components only: what the lines are. effects (the default for `code`): who calls, "
+        "creates, reads and writes whom. structure (the default and the only one for a plan and for "
+        "each other model): who holds, uses and inherits from whom. Give structure on `code` too when "
+        "the next step shows the plan, so that the reader compares the same lines.",
     )
     highlight: list[str] = Field(
         default_factory=list,
@@ -245,6 +270,12 @@ class Review(BaseModel):
     comments: list[Comment] = []
     # The user is done: an agent that waits continues.
     sent: bool = False
+    # What the user decided on the plans of the steps: proposal:<name> -> accepted | dismissed.
+    decisions: dict[str, str] = {}
+    # Its name in `reviews/`, the time of the last push, and the time of the last answer.
+    id: str = ""
+    shown: str = ""
+    answered: str = ""
     replaces: Seen | None = None
     # The id of the file that holds this review, and False after a change.
     saved: str = ""
@@ -257,6 +288,25 @@ class NewComment(BaseModel):
     step: int = Field(ge=0)
     about: list[str] = []
     text: str = Field(min_length=1, max_length=10_000)
+
+
+class Answers(BaseModel):
+    """What the user sends. A plan with no decision still waits."""
+
+    # proposal:<name>, as a step names it
+    decisions: dict[str, Literal["accepted", "dismissed"]] = {}
+
+
+class PastReview(BaseModel):
+    """A review of `reviews/`, for the lists. `web/saved.py` opens it."""
+
+    id: str
+    title: str
+    shown: str
+    answered: str
+    steps: int
+    comments: int
+    decisions: dict[str, str]
 
 
 NO_REVIEW = "no review: nothing was shown yet"
@@ -288,6 +338,52 @@ def _read_file(path: Path) -> Review | None:
 
 def _save(project_id: str, review: Review) -> None:
     workspace._write_json(_path(project_id), review.model_dump())
+
+
+def _now() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+# ---------- the last reviews ----------
+
+
+def _keep_past(project_id: str, review: Review) -> None:
+    """Keep the review with its diagrams, over an earlier version of the same one."""
+    if not review.id:  # written by an older version
+        return
+    home = _path(project_id).with_name("reviews")
+    folder = home / review.id
+    folder.mkdir(parents=True, exist_ok=True)
+    workspace._write_json(folder / "review.json", review.model_dump())
+    drawings = _path(project_id).with_name("review-drawings.json")
+    if drawings.is_file():
+        shutil.copyfile(drawings, folder / "drawings.json")
+    # An id starts with its time.
+    for old in sorted((d for d in home.iterdir() if d.is_dir()), reverse=True)[MAX_PAST:]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def past(project_id: str, name: str) -> tuple[Review, list[dict[str, Any]]]:
+    """One of the last reviews, and its diagrams."""
+    folder = _path(project_id).with_name("reviews") / name
+    review = _read_file(folder / "review.json") if re.fullmatch(r"[0-9-]+", name) else None
+    if review is None:
+        raise HTTPException(status_code=404, detail=f"the review {name} is not there any more")
+    return review, list(workspace._read_json(folder / "drawings.json", []))
+
+
+@router.get("/api/projects/{project_id}/reviews", response_model=list[PastReview])
+def past_reviews(project_id: str) -> list[PastReview]:
+    """The last reviews, newest first: the ones that the user answered, and the ones that
+    another review replaced."""
+    found = [_read_file(p) for p in _path(project_id).with_name("reviews").glob("*/review.json")]
+    return [
+        PastReview(
+            id=r.id, title=r.title, shown=r.shown, answered=r.answered, steps=len(r.steps),
+            comments=len(r.comments), decisions=r.decisions,
+        )
+        for r in sorted((r for r in found if r), key=lambda r: (r.answered or r.shown, r.id), reverse=True)
+    ]
 
 
 @dataclass
@@ -371,7 +467,10 @@ def read_offline(cache_root: Path, registration: dict[str, Any]) -> dict[str, An
     review = _read_file(path)
     if review is None:
         raise RuntimeError(NO_REVIEW)
-    out = {"title": review.title, "sent": review.sent, "comments": _take_comments(review)}
+    out = {
+        "title": review.title, "sent": review.sent, "decisions": review.decisions,
+        "comments": _take_comments(review),
+    }
     workspace._write_json(path, review.model_dump())
     return out
 
@@ -437,7 +536,13 @@ def push_review(project_id: str, body: ReviewPush, request: Request) -> dict[str
         for c in before.comments if before and same else []:
             if c.step and titles.count(c.step_title) == 1:
                 c.step = titles.index(c.step_title) + 1
+        if before and not same:
+            _keep_past(project_id, before)
+        shown = _now()
         review = Review(
+            id=before.id if before and same and before.id else datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f"),
+            shown=shown,
+            decisions=_still_decided(info, before.decisions) if before and same else {},
             title=body.title,
             steps=steps,
             seq=before.seq + 1 if before else 1,
@@ -456,6 +561,14 @@ def push_review(project_id: str, body: ReviewPush, request: Request) -> dict[str
         **_open_tab(info, request, body.browser),
         "warnings": warnings, "comments": comments,
     }
+
+
+def _still_decided(info: Any, decisions: dict[str, str]) -> dict[str, str]:
+    """A new version of a plan waits again: the decision was on the version before."""
+    from code_constraints.web.app import _cdec_dir, _proposal
+
+    found = {ref: _proposal(_cdec_dir(info), ref.partition(":")[2]) for ref in decisions}
+    return {ref: decisions[ref] for ref, item in found.items() if item is not None and item.reviewed}
 
 
 def _page(info: Any, request: Request) -> str:
@@ -490,7 +603,7 @@ def add_comment(project_id: str, body: NewComment, request: Request) -> Review:
                 step_title=review.steps[body.step - 1].title if body.step else "The whole walkthrough",
                 about=body.about,
                 text=body.text,
-                created=datetime.now(UTC).replace(microsecond=0).isoformat(),
+                created=_now(),
             )
         )
 
@@ -508,11 +621,58 @@ def delete_comment(project_id: str, comment_id: int, request: Request) -> Review
 
 
 @router.post("/api/projects/{project_id}/review/send", response_model=Review)
-def send_review(project_id: str, request: Request) -> Review:
-    """The user is done with this round. A viewer that an agent started ends then."""
-    review = _change(project_id, request, lambda review: setattr(review, "sent", True))
+def send_review(project_id: str, request: Request, body: Answers | None = None) -> Review:
+    """The user is done with this round, and decided on the plans of `body`. A viewer that
+    an agent started ends then."""
+    from code_constraints.web.app import _require_local
+
+    _require_local(request)
+    decisions: dict[str, str] = {**body.decisions} if body else {}
+    if decisions:
+        _decide(project_id, decisions)
+
+    def edit(review: Review) -> None:
+        review.sent = True
+        review.decisions |= decisions
+        review.answered = _now()
+        _keep_past(project_id, review)
+
+    review = _change(project_id, request, edit)
     lifetime.finish(project_id, lifetime.AFTER_SEND)
     return review
+
+
+def _decide(project_id: str, decisions: dict[str, str]) -> None:
+    """Record the decisions of the user, as the Project page does: an accepted plan is the
+    goal, and no plan with a decision waits any more. All of them, or none."""
+    from code_constraints import timeline
+    from code_constraints.snapshots import fingerprint
+    from code_constraints.web.app import _cdec_dir, _model_of, _registry, _scope_dir, _timeline_call
+
+    info = _registry.project(project_id)
+    review = _load(project_id)
+    if review is None:
+        raise HTTPException(status_code=404, detail=NO_REVIEW)
+    if list(decisions.values()).count("accepted") > 1:
+        raise _fault("the goal is one model: approve one plan")
+    seen = _sources(project_id)[0].models
+    config = _cdec_dir(info)
+    waiting = {f"proposal:{p.name}" for p in proposals.listing(config)}
+    for ref in decisions:
+        if ref not in {s.model for s in review.steps}:
+            raise _fault(f"this review does not show {ref}")
+        if ref not in waiting:
+            raise HTTPException(status_code=409, detail=f"{ref} does not wait for a decision any more")
+        # An approval is for the version on the page.
+        if ref in seen and fingerprint(_model_of(info, ref, "proposals")) != seen[ref]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{ref} changed after this page got it. Ask the agent to show the new version.",
+            )
+    for ref, decision in decisions.items():
+        _timeline_call(
+            partial(timeline.review, config, ref.partition(":")[2], decision, code=_scope_dir(info, "proposals"))
+        )
 
 
 @router.post("/api/projects/{project_id}/review/finish", status_code=204)
@@ -532,7 +692,9 @@ def read_comments(project_id: str, request: Request) -> dict[str, Any]:
     out: dict[str, Any] = {}
 
     def edit(review: Review) -> None:
-        out.update(title=review.title, sent=review.sent, comments=_take_comments(review))
+        out.update(
+            title=review.title, sent=review.sent, decisions=review.decisions, comments=_take_comments(review)
+        )
 
     _change(project_id, request, edit)
     if out["sent"]:
@@ -600,19 +762,26 @@ def _checked(
             if step.diagram == "code":
                 views[_view(step)] = _Elements()
             if _view(step) not in views:
-                if step.diagram in BEHAVIOUR:
-                    found, drawing = _check_behaviour(project_id, step, sources)
+                if step.diagram != "components" and step.lines:
+                    found.append("`lines` works on a components diagram only")
+                if step.diagram == "components" and _structural(project_id, step):
+                    more, drawing = _check_structure(info, step, full)
+                    found += more
+                elif step.diagram in BEHAVIOUR:
+                    more, drawing = _check_behaviour(project_id, step, sources)
+                    found += more
                 else:
-                    found, drawing = _check_model(info, step, models, full)
+                    more, drawing = _check_model(info, step, models, full)
+                    found += more
                 elements = _elements(str(step.diagram), drawing)
                 if not elements.named and not step.against:
                     why = ": no service entry point, compose, Kubernetes, Helm or Terraform file"
                     raise _fault(f"the {step.diagram} diagram is empty{why if step.diagram == 'architecture' else ''}")
                 views[_view(step)] = elements
-                if _view(step)[:-1] not in made:
-                    made[_view(step)[:-1]] = len(drawings)
+                if drawing_key(step) not in made:
+                    made[drawing_key(step)] = len(drawings)
                     drawings.append({k: v for k, v in drawing.items() if k != "doc"})
-            step.drawing = made.get(_view(step)[:-1])
+            step.drawing = made.get(drawing_key(step))
             _mark(step, views[_view(step)])
             step.code, more = reader.show(
                 [e.model_copy(update={"at": _fixed(reader, e.at)}) for e in parts]
@@ -640,6 +809,7 @@ def _checked(
     warnings += _mostly_uses(out, drawings)
     if len(steps) > MAX_STEPS:
         warnings.append(f"{len(steps)} steps are too many to read in one go. Make two reviews.")
+    warnings += _no_map(out)
     if "code" in sources.diagrams and ("code", "diagrams") not in full:
         full["code", "diagrams"] = _model_of(info, "code")
     # ponytail: with `scopes:`, a plan and a diagram can read other folders. The
@@ -722,7 +892,13 @@ def _seen(project_id: str, wanted: str, strict: bool = True) -> Seen:
 
 def _view(step: ReviewStep) -> tuple[Any, ...]:
     """What the page shows. Two steps with one view are two paragraphs about one diagram."""
-    return step.diagram, step.model, step.against, step.target, tuple(step.focus)
+    return step.diagram, step.model, step.against, step.target, step.lines, tuple(step.focus)
+
+
+def drawing_key(step: ReviewStep) -> tuple[Any, ...]:
+    """The drawing of a view. The page applies the `focus` of a class diagram, so its views
+    share one. A map of components is a picture, and the server draws the boxes of `focus`."""
+    return _view(step) if step.diagram == "components" else _view(step)[:-1]
 
 
 def in_order(parts: list[Any]) -> tuple[dict[str, Any], list[Any]]:
@@ -737,7 +913,7 @@ def in_order(parts: list[Any]) -> tuple[dict[str, Any], list[Any]]:
 
 def _on_diagram(given: ReviewStep, before: ReviewStep | None) -> tuple[ShownStep, list[Extract]]:
     """The step with its diagram: its own, or the one of the step before. And its extracts."""
-    view = {"model", "against", "target", "focus"}
+    view = {"model", "against", "target", "focus", "lines"}
     text, parts = in_order(given.note if isinstance(given.note, list) else [given.note])
     own = given.model_dump(exclude={"note", "see"}) | text
     if given.diagram is None:
@@ -900,10 +1076,25 @@ def _mostly_uses(steps: list[ShownStep], drawings: list[dict[str, Any]]) -> list
             out.append(
                 f"step {numbers[0]}: {uses} of the {len(lines)} lines of this class diagram are \"uses\" lines "
                 "(only methods use the class). When the point is who calls whom, and in what order, a "
-                "`sequence` (in a plan), a `spine` or a `components` diagram (of the code) shows it better. "
+                "`sequence` (in a plan), a `spine` (of the code) or a `components` diagram shows it better. "
                 "Keep the class diagram when the reader needs what the classes are, inherit and hold."
             )
     return out
+
+
+def _no_map(steps: list[ShownStep]) -> list[str]:
+    """Advice, not a fault: a long walkthrough that never shows where its classes are in the
+    system. The reader sees the parts, and not how they fit together."""
+    kinds = {s.diagram for s in steps}
+    if len(steps) < MIN_MAP or kinds == {"code"} or kinds & {"components", "architecture", "package"}:
+        return []
+    advice = (
+        "no step shows how the parts fit together. When the design touches more than one part, add a "
+        "`components` step near the start (`model: code`, `lines: structure`) and one for the plan (`model: "
+        "proposal:<plan>`). In `focus`, name the classes that change and the packages around them: a "
+        "package is one box."
+    )
+    return [advice]
 
 
 def _shown_members(node: dict[str, Any], focus: list[str]) -> set[str] | None:
@@ -1068,16 +1259,124 @@ def _later_first(step: ReviewStep) -> list[str]:
     return [f"a plan is the new model: the step shows {step.model} against {step.against}"]
 
 
-def _check_model(
-    info: Any, step: ReviewStep, models: dict[tuple[str, str], Any], full: dict[tuple[str, str], Any]
-) -> tuple[list[str], dict[str, Any]]:
-    from code_constraints.web.app import _AGAINST_REF, _cdec_dir, _proposal, _shown_model
+def _baseline(info: Any, step: ReviewStep) -> str:
+    """Fill `against` in: a plan compares with its own baseline when the step names none."""
+    from code_constraints.web.app import _AGAINST_REF, _cdec_dir, _proposal
 
     if step.against is None:
         kind, _, name = step.model.partition(":")
         item = _proposal(_cdec_dir(info), name) if kind == "proposal" else None
         step.against = _AGAINST_REF[item.against] if item else ""
-    key = (step.model, step.against)
+    return step.against
+
+
+def _structural(project_id: str, step: ReviewStep) -> bool:
+    """True when the lines of a map of components come from the classes. Fills `lines` in."""
+    from code_constraints.effects import EFFECT_LANGUAGES
+    from code_constraints.web import behaviour
+
+    if step.lines is None:
+        effects = step.model == "code" and behaviour._project(project_id)[1] in EFFECT_LANGUAGES
+        step.lines = "effects" if effects else "structure"
+    if step.lines == "effects" and step.model != "code":
+        raise _fault(f"{step.model} has no code, so it has no effects. Use `lines: structure`, or leave it out.")
+    return step.lines == "structure"
+
+
+def _check_structure(
+    info: Any, step: ReviewStep, full: dict[tuple[str, str], Any]
+) -> tuple[list[str], dict[str, Any]]:
+    """The map of components of a model: a plan, or the code with the lines of a plan."""
+    from code_constraints.web.app import _full_model
+
+    against = _baseline(info, step)
+    # The scope of `_shown_model`: a plan is compared with the code of the step that proposes.
+    scope = "proposals" if step.model.startswith("proposal:") else "diagrams"
+    now = _full_model(info, step.model, scope, full)
+    old = _full_model(info, against, scope, full) if against else None
+    return component_map(step, structure_of(step, now), structure_of(step, old, strict=False) if old else None)
+
+
+def structure_of(step: ReviewStep, model: Any, strict: bool = True) -> dict[str, Any] | None:
+    from code_constraints.effects.components import ScopeError, structure_graph
+
+    step.target = step.target or "all"
+    try:
+        return structure_graph(model, step.target).to_json()
+    except ScopeError as exc:
+        if strict:
+            raise _fault(str(exc)) from exc
+        return None  # the older model does not have this part
+
+
+def component_map(
+    step: ReviewStep, now: dict[str, Any] | None, old: dict[str, Any] | None
+) -> tuple[list[str], dict[str, Any]]:
+    """The drawing of a map of components with the boxes of `focus` only, and what changed
+    between the same boxes of the older one."""
+    from code_constraints.effects.components import boxes_of, focused, render_svg
+    from code_constraints.effects.spine import diff
+
+    now = now or {"scope": step.target, "contexts": [], "components": [], "edges": []}
+    warnings: list[str] = []
+    if step.focus:
+        boxes, missing = boxes_of(now, step.focus)
+        before, gone = boxes_of(old, step.focus) if old else ([], step.focus)
+        missing = [name for name in missing if name in gone]
+        if missing:
+            text = f"not on the components diagram of {step.model}: {_near_boxes(now, missing)}"
+            if not boxes:
+                raise _fault(text)
+            warnings.append(text)
+        every = [*boxes, *before]
+        now, old = focused(now, every), focused(old, every) if old else None
+    elif len(now["components"]) > MAX_CLASSES:
+        homes = sorted({str(c["subsystem"]) for c in now["components"] if c.get("subsystem")})
+        warnings.append(
+            f"the diagram has {len(now['components'])} boxes, and a reader cannot take them in. Name in `focus` "
+            f"the classes that the text is about, and the packages around them ({', '.join(homes[:12]) or 'none here'}). "
+            f"A package is one box. {MAX_CLASSES} boxes or fewer."
+        )
+    svg = render_svg(now)
+    compare = None
+    if step.against:
+        compare = {
+            "against": step.against, "label": step.against, "diff": diff("components", old, now),
+            "old": {"svg": render_svg(old)} if old else None,
+        }
+    return warnings + _too_large(step, svg), {"doc": now, "svg": svg, "compare": compare}
+
+
+def _near_boxes(doc: dict[str, Any], missing: list[str]) -> str:
+    ids = {str(c["id"]) for c in doc["components"]}
+    ids |= {i.rpartition(".")[0] for i in ids} - {""}
+    ends = {i.rpartition(".")[2]: i for i in sorted(ids, reverse=True)}
+
+    def near(name: str) -> str:
+        same = sorted(i for i in ids if i.endswith(f".{name}"))
+        hits = same or [ends[e] for e in difflib.get_close_matches(name.rpartition(".")[2], list(ends), 3, 0.5)]
+        return f"{name} ({'it can be' if same else 'near:'} {', '.join(hits[:5])})" if hits else name
+
+    return ", ".join(near(name) for name in missing)
+
+
+def _too_large(step: ReviewStep, svg: str) -> list[str]:
+    size = [float(n) for n in re.findall(r'\b(?:width|height)="([\d.]+)"', svg.split(">", 1)[0])]
+    if step.highlight or max(size, default=0) <= MAX_DRAWING:
+        return []
+    warning = (
+        f"the drawing of {step.target or step.diagram} is too large to read in full. "
+        "`highlight` the parts that the note is about: the page goes to them."
+    )
+    return [warning]
+
+
+def _check_model(
+    info: Any, step: ReviewStep, models: dict[tuple[str, str], Any], full: dict[tuple[str, str], Any]
+) -> tuple[list[str], dict[str, Any]]:
+    from code_constraints.web.app import _shown_model
+
+    key = (step.model, _baseline(info, step))
     if key not in models:
         models[key] = _shown_model(info, *key, full)
     model = models[key]
@@ -1095,7 +1394,7 @@ def _check_model(
     if not step.focus:
         return [], graph
     if step.diagram != "class":
-        return ["`focus` works on a class diagram only"], graph
+        return ["`focus` works on a class diagram and on a components diagram only"], graph
     # The canvas matches the two forms of a name (ClassDiagramFlow).
     known = {n for c in model.iter_classes() for n in (c.name, c.qualified_name)}
     known |= {
@@ -1113,12 +1412,14 @@ def _check_behaviour(project_id: str, step: ReviewStep, sources: Sources) -> tup
 
     if step.model != "code":
         raise _fault(
-            f"{step.diagram} shows the code of today, not {step.model}. For a plan, put a sequence in the "
-            "model and use `diagram: sequence`."
+            f"{step.diagram} shows the code of today, not {step.model}. For a plan, use `diagram: components`, "
+            "or put a sequence in the model and use `diagram: sequence`."
         )
     against = step.against or ""
     step.against = f"rev:{against[4:]}" if against.startswith("git:") else against
-    warnings = ["`focus` works on a class diagram only"] if step.focus else []
+    warnings: list[str] = []
+    if step.focus and step.diagram != "components":
+        warnings.append("`focus` works on a class diagram and on a components diagram only")
     if step.diagram == "spine":
         model = behaviour._model(project_id)[0]
         if step.target not in model.summaries:
@@ -1143,10 +1444,7 @@ def _check_behaviour(project_id: str, step: ReviewStep, sources: Sources) -> tup
         old = sources.diagrams.setdefault(step.against, {})
         if then["old"]:
             old.setdefault(kind, {})[target] = then["old"]["doc"]
-    size = [float(n) for n in re.findall(r'\b(?:width|height)="([\d.]+)"', shown["svg"].split(">", 1)[0])]
-    if not step.highlight and max(size, default=0) > MAX_DRAWING:
-        warnings.append(
-            f"the drawing of {step.target or step.diagram} is too large to read in full. "
-            "`highlight` the parts that the note is about: the page goes to them."
-        )
-    return warnings, {"doc": shown["doc"], "svg": shown["svg"], "compare": then}
+    if step.diagram == "components":
+        # The record above has every box. The page gets the ones of `focus`.
+        return component_map(step, shown["doc"], then["old"]["doc"] if then and then["old"] else None)
+    return warnings + _too_large(step, shown["svg"]), {"doc": shown["doc"], "svg": shown["svg"], "compare": then}

@@ -114,13 +114,17 @@ def save(
     focus: list[str] | None = None,
 ) -> Proposal:
     """Put a proposal up for review. A second push of one file replaces the
-    first, so a design that is under discussion stays one entry."""
+    first, so a design that is under discussion stays one entry. A push of a model
+    that a person accepted already asks for no second review: it returns that plan."""
     folder = proposals_dir(config_dir)
     folder.mkdir(parents=True, exist_ok=True)
     target = model_path.resolve()
     if target.parent != folder.resolve():
         project.info = as_design(project.info)
         target = folder / f"{_safe_stem(model_path.stem)}.json"
+        decided = None if target.is_file() else _accepted(config_dir, target.stem, project)
+        if decided is not None:
+            return decided
         aside = _set_aside(config_dir, target, project)
         save_model(project, target)
         if aside:
@@ -137,6 +141,20 @@ def save(
         },
     )
     return _read(target, reviewed=False)
+
+
+def _accepted(config_dir: Path, stem: str, model: Project) -> Proposal | None:
+    """The accepted plan with this file name and this same model."""
+    from code_constraints.snapshots import fingerprint
+
+    item = next(
+        (p for p in listing(config_dir, reviewed=True) if p.path.stem == stem and p.decision == "accepted"), None
+    )
+    try:
+        same = item is not None and fingerprint(load_model(item.path)) == fingerprint(model)
+    except Exception:  # noqa: BLE001 - a file that nobody can read decides nothing
+        return None
+    return item if same else None
 
 
 def set_plan(config_dir: Path, name: str, **fields: object) -> Proposal:

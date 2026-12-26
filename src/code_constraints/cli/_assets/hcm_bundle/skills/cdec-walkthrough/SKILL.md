@@ -1,5 +1,5 @@
 ---
-description: Writes a walkthrough of a design or of a change with `cdec show`. The text explains the whole story step by step, with blocks of real code between the paragraphs and a diagram next to them that grows with the story. Each class, method and field has its exact name in backticks, and the name has the same colour in the text, on the diagram and in the code. Use when you explain a proposal or a refactor, when a reader must understand what changes, what goes away and what replaces it, when you show how code works, or when you trace a call through the files. Also use it to save an explanation as a document of the project, and to find the earlier decisions about a class.
+description: Writes a walkthrough of a design or of a change with `cdec show`. The text explains the whole story step by step, with blocks of real code between the paragraphs and a diagram next to them that grows with the story. A map of components shows how the design fits in the architecture. Each class, method and field has its exact name in backticks, and the name has the same colour in the text, on the diagram and in the code. Use when you explain a proposal or a refactor, when a reader must understand what changes, what goes away and what replaces it, when you show how code works, or when you trace a call through the files. Also use it to save an explanation as a document of the project, and to find the earlier decisions about a class.
 ---
 
 # Walk a person through a design
@@ -13,8 +13,9 @@ A step has two sides:
 - **The diagram, on the right.** It stays in view while the reader reads the story.
 
 The page has no other tools. The reader can write a comment at each step. The last page asks for
-the answer to the whole walkthrough, with the button **Send to the agent**. The reader does not
-approve single steps, so do not ask for it.
+the answer to the whole walkthrough. When the steps show a proposal that waits, the reader also
+selects **Approve**, **Not yet** or **Dismiss** there. The reader does not approve single steps, so
+do not ask for it.
 
 Use a walkthrough:
 
@@ -28,7 +29,7 @@ For a single question, show one step, or ask in the chat.
 ## Write for a reader who does not know this code
 
 You read the files before you wrote the plan. The reader did not, and does not know your
-reasons. A text that is clear to you can thus be empty for the reader. Obey these five rules.
+reasons. A text that is clear to you can thus be empty for the reader. Obey these six rules.
 
 ### 1. Give the context first
 
@@ -99,8 +100,9 @@ better:
 | What a class is, what it inherits, what it holds | `class` |
 | The order of the calls in a plan | `sequence`: put it in the model of the plan |
 | The order of the calls in one function of the code | `spine` |
+| Where the design is in the system, and which parts know each other | `components` with `lines: structure`: the map, as below |
 | Who calls, reads and writes whom in the code | `components` |
-| Which part may depend on which | `package` |
+| Which package depends on which, and nothing more | `package` |
 
 This is advice, not a rule. A class step can show some "uses" lines. When most of its lines are
 "uses" lines, `cdec show` says so: then think again about the diagram of that step.
@@ -110,7 +112,39 @@ reader must see together: the class that loses a job and the class that gets it.
 reader can understand alone. Test each step with one question: why does the reader need this now? If
 the text of the steps before does not give the answer, the order is wrong.
 
-### 5. Put the code where the text needs it
+### 5. Show the map of the design
+
+A class diagram shows the parts of a change. It does not show where the change is in the system. The
+map does: a `components` diagram with the classes that change, and the packages around them.
+
+Show it two times when you explain a design:
+
+1. **Near the start, for today**: `model: code` with `lines: structure`. Say what each part does, and
+   where the change is.
+2. **After the changes, for the plan**: `model: proposal:<plan>` with the same `focus` and the new
+   classes. The colours show the new and the removed relations. Say which parts know the new class,
+   and which parts do not change. This is the reason for most design decisions.
+
+Select what is on the map. A map of all the code explains nothing.
+
+- `focus` lists the boxes. Name the classes that change, and the **packages** around them. A package
+  is one box: the classes in it are folded into it, and their lines become its lines.
+- A class that you name with its package keeps its own box. `[orders, orders.Cart]` gives `Cart`
+  and one box for the other classes of `orders`.
+- Use 5 to 12 boxes. Leave out a part that the text does not talk about.
+- `highlight` marks the boxes and the lines that this step is about: `orders.Cart`, `shop`,
+  `shop -> PricingPolicy`. Name each one in the text.
+- `lines: structure` shows who holds, uses and inherits from whom. It works for a plan, for a
+  snapshot, and for each language. `lines: effects` shows who calls, creates, reads and writes whom.
+  It needs code in Python, C# or TypeScript, and it is the default there.
+- Use the same `lines` for the two maps. If not, the reader compares different things.
+
+Use `lines: effects` for a decision about behaviour: who writes a state, or which calls cross a
+context. To find the boxes, run `cdec components --focus orders.Cart,shop,reports` first.
+
+A small change in one class needs no map. `cdec show` gives advice when a long walkthrough has none.
+
+### 6. Put the code where the text needs it
 
 Do not describe code that you can show. Write a paragraph, then show the block that it is about, and
 then go on with the text. The reader compares the two with no search.
@@ -121,22 +155,23 @@ then go on with the text. The reader compares the two with no search.
 
 ## The order of the story
 
-1. **What it is today.** The part of the system, what it does, and the code that does it.
+1. **What it is today.** The part of the system on the map, what it does, and the code that does it.
 2. **The problem.** The line or the structure that causes it, and a fact that shows it. Name what
    the next change costs today.
 3. **The idea.** The new design in three or four sentences, before any detail.
 4. **The changes, one part after the other.** For each one: what goes, what takes over its work,
    why, and the code before and after. Start with the part that the others need.
-5. **The new flow.** Follow one real case from its start to its end through the new parts. A
+5. **How it fits.** The map of the plan: who knows the new parts, and what does not change.
+6. **The new flow.** Follow one real case from its start to its end through the new parts. A
    sequence shows this best.
-6. **What it costs.** The weak points, the risks, what each other part of the code must change,
+7. **What it costs.** The weak points, the risks, what each other part of the code must change,
    and the alternative that you rejected, with the reason.
-7. **What is open.** The questions that you need an answer to. Ask them here, and not in each step.
+8. **What is open.** The questions that you need an answer to. Ask them here, and not in each step.
 
-A part can need some steps. A small change does not need all seven parts.
+A part can need some steps. A small change does not need all eight parts.
 
-For existing code with no change, use parts 1 and 5: what it is for, its parts, and then one real
-case from its start to its end.
+For existing code with no change, use parts 1 and 6: what it is for, its place on the map, its parts, and
+then one real case from its start to its end.
 
 ## How long
 
@@ -164,6 +199,18 @@ When the subject is too large, make two walkthroughs: the structure first, the d
 # walkthrough.yaml
 title: Why the price rules leave Cart
 steps:
+  # The map of today. `shop` and `reports` are packages: each one is one box.
+  - diagram: components
+    model: code
+    lines: structure
+    focus: [orders.Cart, orders.Order, shop, reports]
+    title: Where Cart is in the system
+    highlight: [orders.Cart, shop, reports]
+    note: >-
+      The package `shop` has the pages that a customer sees. It keeps one `Cart` for each customer.
+      `Cart` makes the `Order` when the customer pays. The package `reports` reads each `Order`
+      later, and it does not know `Cart`. This walkthrough is about the prices in `Cart`.
+
   - diagram: class
     model: code
     focus: [orders.Cart.items, orders.Cart.total, orders.Cart.checkout]
@@ -171,9 +218,9 @@ steps:
     highlight: [orders.Cart.total, orders.Cart.checkout]
     note:
       - >-
-        The shop keeps one `Cart` for each customer. `Cart` holds the items that the customer
-        selected. It also has two jobs that use these items. `Cart.total` computes the price that
-        the page shows, and `Cart.checkout` makes the `Order`.
+        `Cart` holds the items that the customer selected. It also has two jobs that use these
+        items. `Cart.total` computes the price that the page shows, and `Cart.checkout` makes the
+        `Order`.
       - symbol: orders.Cart.total
         mark: ["price * (1 - self.discount)"]
       - >-
@@ -234,6 +281,20 @@ steps:
         `self.pricing.price_of(item)` is now the only place where a cart gets a price. A discount
         for each region changes `PricingPolicy.price_of`, and no line of `Cart`.
 
+  # The map of the plan: the same boxes, and the new class.
+  - diagram: components
+    model: proposal:target.json
+    focus: [orders.Cart, orders.Order, orders.PricingPolicy, shop, reports]
+    title: Only two parts know the policy
+    highlight: [orders.PricingPolicy, shop, reports]
+    note:
+      - >-
+        `PricingPolicy` has two users. `Cart` asks it for each price, and `shop` creates it and gives
+        it to each new cart. The policy knows neither of them, so a test of a price needs no cart.
+      - >-
+        `reports` does not change. It still reads the finished `Order`, and it never sees a price
+        rule. This is why the policy is not in `Order`.
+
   - diagram: sequence
     model: proposal:target.json
     target: Checkout
@@ -272,7 +333,7 @@ Markdown renders. Do not paste code in a text. Use an extract.
 | `sequence` | A sequence of a model. | Its name. | A lifeline, a message, the label of a frame, `A -> B` |
 | `activity` | An activity of a model. | Its name. | The text of a node, `A -> B` |
 | `spine` | What one function of the code does, in order. | The function. `Class.method` is sufficient when it is the only one. | A step id (`s3`), the text of a step, a lane |
-| `components` | Who calls, reads and writes whom in the code. | The scope: `component:pkg.Class`, `neighbourhood:pkg.Class.method` or `all`. | A component, `A -> B` |
+| `components` | The map: how the parts fit together. `focus` selects the boxes, and `lines` says what the lines are. | Nothing (all, then select with `focus`), or a scope: `component:pkg.Class`, `neighbourhood:pkg.Class.method`, `subsystem:pkg`. | A box (a class or a package), `A -> B` |
 | `architecture` | The services, stores and topics of the code. | A source file, or nothing. | A container, `A -> B` |
 | `code` | No diagram: the story fills the page. | None. | None. Use `mark`. |
 
@@ -284,10 +345,12 @@ Markdown renders. Do not paste code in a text. Use an extract.
   To change `focus`, write the `diagram` and the `model` again.
 - `A -> B` is a line. Write it in the direction of the dependency: `Child -> Base`,
   `Holder -> Type`. In a sequence, it marks each message from A to B.
-- With `focus`, put each highlighted class or member in `focus` too.
+- With `focus`, put each highlighted class or member in `focus` too. `focus` works on a `class` and on a
+  `components` diagram.
 - On a spine or a map of components that is larger than the page, always give a `highlight`.
-- `spine`, `components` and `architecture` need Python, C# or TypeScript code, and they show
-  the code only. For a plan, put a sequence in the model.
+- `spine`, `architecture` and `components` with `lines: effects` need Python, C# or TypeScript code,
+  and they show the code only. For a plan, use `components` (its lines are the structure), and put a
+  sequence in the model.
 - `cdec esd <function>` gives the step ids of a spine.
 - `cdec show` refuses an empty diagram. `architecture` is empty when the project has no container,
   compose, Kubernetes, Helm or Terraform file.
@@ -373,8 +436,9 @@ Read the file from the first step, as a person who sees this code for the first 
 3. For each red element on a diagram: does the text of that step say why it goes, and what does its
    work now?
 4. For each green element: does the text say what it is for, and who uses it?
-5. Does each block of code have a sentence before it or after it that says what to look at?
-6. Can the reader say what the next developer does in a different way after this change?
+5. Does a map show where the change is in the system, with only the boxes that the text needs?
+6. Does each block of code have a sentence before it or after it that says what to look at?
+7. Can the reader say what the next developer does in a different way after this change?
 
 `cdec show` checks a part of this. It gives a warning for a class that the text names in common
 words, and for a marked element that the text does not name. It also gives one for a removed or new
@@ -402,8 +466,19 @@ cdec comments                           # the answers of the reader
   reader asks you to wait. After one time-out, end your turn.
 - **Send to the agent** also stops the viewer that `cdec show` started. That is not a fault:
   `cdec comments` still reads the answers, and the next `cdec show` starts a new viewer.
-- **Send to the agent** is not the approval of the design. A review with no comment is not an approval
-  either. Lock a design only when the reviewer says so in words.
+- **Read the decision.** When the steps show a proposal that waits, the reader decides on the last page.
+  `cdec comments` prints the decision, and `cdec_comments` returns it in `decisions`:
+
+  | Output | Meaning | Do |
+  | --- | --- | --- |
+  | `APPROVED <plan>` | The plan is the goal now, and it waits no more. | Do not run `cdec reference set` or `cdec plan accept`. Go on with the next phase. |
+  | `DISMISSED <plan>` | The reader does not want this plan. | Read the comments, and ask what to do. |
+  | No decision | The reader selected **Not yet**, or did not answer. | It is not an approval. Answer the comments, and show the walkthrough again. |
+
+- The approval is for the version on the page. If you change the model after it, propose and show it again.
+- If the reader approves in the chat and not on the page, record it: `cdec plan accept <plan>`. If not,
+  the project continues to show the plan as waiting. A review with no comment is not an approval.
+- The Project page keeps the last walkthroughs that got an answer in **Recent reviews**.
 
 With the MCP tools, `cdec_show` takes `title` and `steps`, and `cdec_comments` gives the
 answers.

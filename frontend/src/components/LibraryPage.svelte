@@ -8,7 +8,7 @@
   import type { Loc } from "../lib/explorer";
   import { askRemove, shot, snapshotTarget, takeSnapshot } from "../lib/state/assetActions.svelte";
   import { assets, refreshAssets, snapshots } from "../lib/state/assets.svelte";
-  import { day } from "../lib/walkthrough";
+  import { day, outcomeOf } from "../lib/walkthrough";
   import AssetRow from "./AssetRow.svelte";
   import ModelDiagrams from "./ModelDiagrams.svelte";
   import Icon, { type IconName } from "./journey/Icon.svelte";
@@ -71,6 +71,7 @@
     return () => ((stale = true), clearTimeout(timer));
   });
   const talks = $derived(found ?? assets.walkthroughs);
+  const past = $derived(assets.reviews.filter((r) => matches(r.title, outcomeOf(r))));
 
   let log = $state<HistoryEntry[]>([]);
   $effect(() => {
@@ -86,6 +87,7 @@
     { id: "snapshots", title: "Snapshots", icon: "camera", n: shots.length, text: "The code of a moment, with its diagrams, rules and locks." },
     { id: "plans", title: "Plans and proposals", icon: "proposal", n: plans.length, text: "Target models: how the code should become. An agent or a person writes them." },
     { id: "walkthroughs", title: "Walkthroughs", icon: "book", n: talks.length, text: "Explanations that an agent showed and that somebody saved. Each one keeps the code and the diagrams of its time." },
+    { id: "reviews", title: "Recent reviews", icon: "check", n: past.length, text: "What an agent showed on this computer, with your answers. The oldest ones go away: save a walkthrough to keep it." },
     { id: "views", title: "Saved views", icon: "eye", n: views.length, text: "A choice of classes and diagrams that the team shares, in .cdec/views/." },
     { id: "files", title: "Model files", icon: "file", n: files.length, text: "Other .xmi and .json models in .cdec/." },
     { id: "decisions", title: "Decision log", icon: "clock", n: decisions.length, text: "The goals, checkpoints and rule changes that were recorded, newest first." },
@@ -236,6 +238,19 @@
                 onopen={() => onwalkthrough(w.id)}
               />
             {/each}
+          {:else if s.id === "reviews"}
+            {#each past as r (r.id)}
+              {@const outcome = outcomeOf(r)}
+              <AssetRow
+                icon="book"
+                label={r.title}
+                hint="Read this review again"
+                meta={[when(r.answered || r.shown), count(r.steps, "step"), r.comments ? count(r.comments, "comment") : ""].filter(Boolean).join(" · ")}
+                badge={outcome}
+                tone={outcome === "approved" ? "good" : ""}
+                onopen={() => onwalkthrough(`review:${r.id}`)}
+              />
+            {/each}
           {:else if s.id === "views"}
             {#each views as v (v.filename)}
               <AssetRow
@@ -291,6 +306,7 @@
             {#if query}Nothing here has this text.
             {:else if s.id === "snapshots"}No snapshot yet. Take one to keep the code of today.
             {:else if s.id === "walkthroughs"}No walkthrough yet. Ask your agent to explain a change with <code>cdec show</code>, then select Save in the review.
+            {:else if s.id === "reviews"}No review yet. Ask your agent to show you a change with <code>cdec show</code>.
             {:else if s.id === "plans"}No plan yet. Ask your agent for a proposal (<code>cdec propose</code>), or draw one: New plan.
             {:else if s.id === "views"}No saved view yet. On a class diagram, give a name under “Saved views” in the left panel, then select Save.
             {:else}Nothing here yet.{/if}

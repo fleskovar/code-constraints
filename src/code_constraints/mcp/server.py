@@ -1751,6 +1751,8 @@ def build_server(project_root: Path | None = None) -> MCPServer:
           the story, not one class and not all the changes.
         - As many steps as the story needs. Short paragraphs, sentences of 20 words.
         The user answers the whole and not each step: do not ask to agree with a step.
+        On the last page the user also approves or dismisses the proposal that the
+        steps show. `cdec_comments` returns it in `decisions`.
 
         For a redesign, save the proposal first with `cdec_propose(model=...,
         start_viewer=False)`, then show it here:
@@ -1777,6 +1779,12 @@ def build_server(project_root: Path | None = None) -> MCPServer:
              "target": "Checkout", "note": "The planned order of the calls."},
             {"diagram": "spine", "target": "billing.Invoice.settle",
              "note": "What `settle` does today."},
+            # The map of the design: a package in `focus` is one box.
+            {"diagram": "components", "model": "proposal:target.json",
+             "focus": ["billing.Invoice", "billing.TaxPolicy", "shop", "reports"],
+             "highlight": ["Invoice -> TaxPolicy", "shop"],
+             "title": "Only billing knows the rate",
+             "note": "`shop` still talks to `Invoice` only. `TaxPolicy` stays in billing."},
             # No diagram at all: the story has the full width.
             {"diagram": "code", "note": ["The call goes to one place.",
               {"symbol": "billing.Shop.pay", "mark": ["invoice.settle(x) -> Invoice.settle"]},
@@ -1785,6 +1793,11 @@ def build_server(project_root: Path | None = None) -> MCPServer:
 
         A proposal compares with the code unless you set `against`: green is
         still to build, red is to be removed.
+
+        Show how the design fits in the system with `components`: near the start for
+        today (`model: code`, `lines: structure`), and again for the proposal. In
+        `focus`, name the classes that change and the packages around them. 5 to 12
+        boxes are easy to read. `highlight` the boxes and lines that the note is about.
 
         To go on with the same discussion, call again with the same `title`: the
         open tab refreshes in place, the user stays on their step, and the
@@ -1846,7 +1859,12 @@ def build_server(project_root: Path | None = None) -> MCPServer:
         one time-out, end your turn and let the user answer in the chat.
 
         `sent` is true when the user sent the answers. That ends a round of the
-        discussion. It is not an approval: lock a design only when the user says so.
+        discussion. It is not an approval. `decisions` has the approval: the plan
+        (`proposal:<plan>`) with "accepted" or "dismissed". It is recorded already:
+        an accepted plan is the goal, so do not call cdec_reference_set or
+        cdec_plan_review for it. With no entry, the plan still waits. When the user
+        approves it later in the chat, call cdec_plan_review(decision="accepted"):
+        else the project shows for ever that it waits for a review.
         The viewer that `cdec_show` started stops then, and this tool still reads the
         comments. The next `cdec_show` starts a new one.
         """

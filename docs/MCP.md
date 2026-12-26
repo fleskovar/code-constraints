@@ -194,7 +194,7 @@ side to change).
 | `cdec_convert` | Convert a model between XMI 2.1 and editor JSON. |
 | `cdec_propose` | Put a proposed architecture up for review, diffed against the code. Saves it in `.cdec/proposals/`. Starts the viewer if needed. |
 | `cdec_show` | Open the browser on a walkthrough: steps that tell one story, with extracts of the code between the paragraphs and a diagram next to them. An open tab goes there in place. See [Show and discuss](#typical-flows). |
-| `cdec_comments` | Read the comments of the user, with the step of each one. `wait_seconds` waits until the user selects **Send to the agent**. |
+| `cdec_comments` | Read the comments of the user, with the step of each one, and in `decisions` what the user decided on the proposal. `wait_seconds` waits until the user selects **Send to the agent**. |
 | `cdec_walkthroughs` | The saved walkthroughs: the reasons of earlier decisions. `text` finds a class, a file or a word. `id` gives the full text of one. |
 | `cdec_walkthrough_save` | Save the walkthrough that the user accepted to `.cdec/walkthroughs/`, with the code that the user saw and the names of the full models. `differs` names the files that the git commit has in another version. |
 | `cdec_walkthrough_open` | Open a saved walkthrough as it was when it was saved, at a `step`. |
@@ -314,13 +314,22 @@ on with **Next**, and can comment:
        "The tax changes by region, and the order does not. `Billing` is new, and it holds the tax."]},
     {"highlight": ["Order -> Billing"], "note": "`Billing` does not know `Order`."},
     {"diagram": "sequence", "model": "proposal:target.json", "target": "Checkout"},
-    {"diagram": "spine", "target": "orders.Order.place", "note": "What `place` does today."}
+    {"diagram": "spine", "target": "orders.Order.place", "note": "What `place` does today."},
+    {"diagram": "components", "model": "proposal:target.json",
+     "focus": ["orders.Order", "orders.Billing", "shop", "reports"], "highlight": ["orders.Billing", "shop"],
+     "note": "`shop` does not know `Billing`. It still talks to `Order` only."}
   ]}}
 {"tool": "cdec_comments", "arguments": {}}
 ```
 
 - `diagram` is `class`, `package`, `activity` or `sequence` (a model), or `spine`, `components`
   or `architecture` (the code: Python, C# and TypeScript).
+- `components` is also the map of a design, for each model and each language: `focus` names the boxes, and
+  a package is one box. `lines` is `effects` (who calls, reads and writes whom, code only) or `structure`
+  (who holds, uses and inherits from whom).
+- On the last page the user approves or dismisses the proposal. `cdec_comments` returns
+  `{"proposal:target.json": "accepted"}` in `decisions`: the proposal is the goal now. For an approval in
+  the chat, call `cdec_plan_review`.
 - `model` is `code`, `reference`, `proposal:<plan>`, `snapshot:<id>`, `history:<id>` or
   `git:<ref>`. `against` is the older model for the diff colours.
 - A step with no `diagram` stays on the diagram of the step before. `highlight` takes the names

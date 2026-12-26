@@ -142,6 +142,9 @@ guidance in its file `shape.md`.
 
    Write the review with the `cdec-walkthrough` skill. Start with what the code does today and with
    its problem. Then add the changes part by part, with the code of today and the planned code.
+   Show the map of the design two times: a `components` step for the code of today, and one for the
+   proposal. In `focus`, name the classes that change and the packages around them. The reviewer then
+   sees where the change is in the architecture, and which parts it does not touch.
    Green is what the code must add. Red is what the code must remove: the text says why each red
    element goes, and what does its work now.
 2. Give the reviewer a review summary with these parts:
@@ -156,9 +159,11 @@ guidance in its file `shape.md`.
    - The open questions.
 3. Read the comments of the reviewer with `cdec comments`. Change the model when the reviewer
    asks, and run the two commands again with the same title. Repeat until the reviewer agrees.
+   `APPROVED <change>.json` in the output is the approval: the reviewer selected **Approve** on the
+   last page. With no such line, the design has no approval.
 4. **Stop here.** Do not write production code, do not run `cdec reference set`, and do not
    edit `.cdec/rules.yaml`. Continue only when a senior developer approves the current
-   model in explicit words.
+   model, on the last page of the walkthrough or in explicit words.
 
 The approval of an earlier version does not apply to a changed model. If you changed the
 model after the approval, ask again.
@@ -171,17 +176,22 @@ review the first task. Make each implementation task depend on it.
 
 Do this phase on the work branch, after the approval.
 
-1. Lock the model as the target architecture:
+1. Make the model the target architecture. **If `cdec comments` printed `APPROVED <change>.json`, this
+   is done already:** go to the snapshot below. The plan is now in `.cdec/proposals/reviewed/`. For an
+   approval in the chat, record it:
 
    ```bash
    cdec reference set .cdec/proposals/<change>.json --title "<change>" -m "<why>"
    ```
 
+   Without this record, the project continues to show the proposal as waiting for a review.
+
    The project history (`.cdec/history/`) records the model as a goal, with the title and
    the reason. After each implementation task, run `cdec history add "<what changed>"`. The
    checkpoint records how far the code is from the goal.
 
-   If the reviewer asks to lock the plan, run this command instead:
+   If the reviewer asks to lock the plan, run this command instead. After an approval on the page,
+   the name is `reviewed/<change>.json`:
 
    ```bash
    cdec plan lock <change>.json --title "<change>" -m "<why>"
@@ -200,8 +210,9 @@ Do this phase on the work branch, after the approval.
    are `reference-architecture` and the rules with `scope: diff`. Their failures are your
    work list. The report says "was removed" for an element that the code does not have
    yet. Read that as "still to build".
-4. If the project has none of those rules, the check does not show the work list. Run
-   `cdec propose` again to see what is still green.
+4. If the project has none of those rules, the check does not show the work list. Compare the plan
+   with the code on the **Compare** page of `cdec ui`: green is still to build. Do not propose the
+   approved model again for this.
 5. If the check also fails on something that is not in the proposal, stop and tell the
    reviewer. Do not record an exception to hide it.
 

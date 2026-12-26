@@ -24,6 +24,13 @@ run in different contexts. Three overlays turn edges into findings:
 
 Scopes (spec 19.4): `neighbourhood:<function>[:depth]`, `subsystem:<namespace>`,
 `context:<name>`, `lane:<glob>`, or `all`.
+
+A scope selects lines. `focused` selects boxes: it keeps the ones that a reader
+needs, and folds what is inside a box into it, so a package can be one box next to
+the classes that a text is about.
+
+A model that has no code (a plan, a snapshot) has no effects. `structure_graph`
+draws its components from the classes: who holds, uses and inherits from whom.
 """
 
 from __future__ import annotations
@@ -36,11 +43,15 @@ from code_constraints.effects.component_svg import render_svg
 from code_constraints.lint.rules.base import match_any_glob
 
 if TYPE_CHECKING:
+    from code_constraints.core.model import Project
     from code_constraints.effects import BehaviourModel
     from code_constraints.effects.contexts import ContextMap
 
 COMPONENTS_VERSION = "0.1"
 EDGE_KINDS = ("calls", "R", "W", "M", "E", "new", "holds", "resumes")
+#: What the lines of `structure_graph` add. No rule selects them: `EDGE_KINDS` is for rules.
+STRUCTURE_KINDS = ("uses", "inherits")
+_KIND_ORDER = (*EDGE_KINDS, *STRUCTURE_KINDS)
 OVERLAYS = ("unguarded_write", "held_read", "retained_access")
 _SAFE_GUARANTEES = ("single-writer", "serializable", "lock", "mutex", "snapshot",
                     "optimistic")
@@ -68,7 +79,7 @@ class Edge:
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "from": self.source, "to": self.target,
-            "kinds": [k for k in EDGE_KINDS if k in self.kinds],
+            "kinds": [k for k in _KIND_ORDER if k in self.kinds],
             "crossContext": self.cross_context,
             "evidence": sorted(self.evidence, key=lambda e: (e["function"], e["line"], e["kind"])),
         }
@@ -83,6 +94,8 @@ class Graph:
     components: dict[str, dict[str, Any]] = field(default_factory=dict)
     edges: dict[tuple[str, str], Edge] = field(default_factory=dict)
     contexts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Also show the components with no line (`structure_graph`).
+    alone: bool = False
 
     def edge(self, source: str, target: str) -> Edge:
         e = self.edges.get((source, target))
@@ -92,6 +105,8 @@ class Graph:
 
     def to_json(self) -> dict[str, Any]:
         used = {c for e in self.edges.values() for c in (e.source, e.target)}
+        if self.alone and self.scope == "all":
+            used |= set(self.components)
         comps = [self.components[c] for c in sorted(used) if c in self.components]
         ctx_ids = sorted({c["context"] for c in comps if c.get("context")})
         return {
@@ -308,11 +323,124 @@ def esd_cached(model: BehaviourModel, qn: str, build: Any = None) -> dict[str, A
     return doc  # type: ignore[no-any-return]
 
 
+# ------------------------------------------------------------------ a model with no code
+
+
+def structure_graph(project: Project, scope: str = "all") -> Graph:
+    """The component view of a model, from its classes: a plan, or the code of a
+    language with no effects. The lines are the ones of the class diagram: a field
+    `holds`, a method `uses`, a class `inherits`."""
+    from code_constraints.core.graph_model import build_class_graph
+
+    graph = build_class_graph(project)
+    g = Graph("all", alone=True)
+    # A base class of a framework is not a component of this project.
+    names = {n["id"]: str(n["qualifiedName"]) for n in graph["nodes"] if not n.get("external")}
+    for n in graph["nodes"]:
+        if n["id"] not in names:
+            continue
+        qn = names[n["id"]]
+        g.components[qn] = {
+            "id": qn, "label": n["name"], "kind": "interface" if n["kind"] == "interface" else "owner",
+            "type": {"display": n["name"], "symbol": qn},
+            **({"subsystem": _subsystem(qn)} if _subsystem(qn) else {}),
+        }
+    for e in graph["edges"]:
+        source, target = names.get(e["source"]), names.get(e["target"])
+        if source is None or target is None or source == target:
+            continue
+        kind = "inherits" if e["kind"] == "inheritance" else "holds" if e.get("holds", True) else "uses"
+        edge = g.edge(source, target)
+        edge.kinds.add(kind)
+        for m in e.get("members") or []:
+            edge.add(kind, source, "", 0, str(m["signature"]))
+    return _scoped(None, g, scope)
+
+
+# ------------------------------------------------------------------ the boxes that a reader needs
+
+
+def boxes_of(doc: dict[str, Any], names: list[str]) -> tuple[list[str], list[str]]:
+    """The boxes that `names` mean in a view, and the names that mean nothing in it. A box
+    is a component, or a namespace that holds some. The end of a name is enough when one
+    box has it: `Cart` for `shop.orders.Cart`."""
+    places: set[str] = set()
+    for c in doc["components"]:
+        at = str(c["id"])
+        while at:
+            places.add(at)
+            at = at.rpartition(".")[0]
+    found: list[str] = []
+    missing: list[str] = []
+    for name in names:
+        fits = [name] if name in places else sorted(p for p in places if p.endswith(f".{name}"))
+        if len(fits) == 1:
+            found.append(fits[0])
+        else:
+            missing.append(name)
+    return list(dict.fromkeys(found)), missing
+
+
+def focused(doc: dict[str, Any], boxes: list[str]) -> dict[str, Any]:
+    """The view with these boxes only (`boxes_of`). What is inside a box is folded into it:
+    a field into its class, a class into its package. The closest box wins, so a class can
+    stand next to the rest of its package. A line goes to the box that its end is in."""
+    wanted = set(boxes)
+    inside: dict[str, list[dict[str, Any]]] = {}
+    home: dict[str, str] = {}
+    for c in doc["components"]:
+        at = str(c["id"])
+        while at and at not in wanted:
+            at = at.rpartition(".")[0]
+        if at:
+            home[str(c["id"])] = at
+            inside.setdefault(at, []).append(c)
+
+    comps = [_box(box, parts) for box, parts in sorted(inside.items())]
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for e in doc["edges"]:
+        ends = home.get(e["from"]), home.get(e["to"])
+        if ends[0] is None or ends[1] is None or ends[0] == ends[1]:
+            continue
+        line = merged.setdefault((ends[0], ends[1]), {
+            "from": ends[0], "to": ends[1], "kinds": [], "crossContext": False, "evidence": []})
+        line["kinds"] = [k for k in _KIND_ORDER if k in {*line["kinds"], *e["kinds"]}]
+        line["crossContext"] = line["crossContext"] or bool(e.get("crossContext"))
+        line["evidence"] = [*line["evidence"], *(e.get("evidence") or [])]
+        overlays = {line.get("overlay"), e.get("overlay")}
+        worst = next((o for o in OVERLAYS if o in overlays), "")
+        if worst:
+            line["overlay"] = worst
+    used = {c.get("context") for c in comps}
+    return {
+        **doc, "components": comps, "edges": [merged[k] for k in sorted(merged)],
+        "contexts": [c for c in doc.get("contexts") or [] if c["id"] in used],
+    }
+
+
+def _box(box: str, parts: list[dict[str, Any]]) -> dict[str, Any]:
+    own = next((c for c in parts if c["id"] == box), None)
+    # The functions of a package have its name: with classes in it, the box is the package.
+    if own is not None and not (own["kind"] == "service" and any(c["kind"] != "state" for c in parts if c is not own)):
+        return own
+    # Only the fields of a class have a line: the box is still the class.
+    fields = all(c["kind"] == "state" and str(c["id"]).rpartition(".")[0] == box for c in parts)
+    out: dict[str, Any] = {"id": box, "label": box.rpartition(".")[2], "kind": "owner" if fields else "package"}
+    if not fields:
+        out["parts"] = sum(1 for c in parts if c["kind"] != "state")
+    if _subsystem(box):
+        out["subsystem"] = _subsystem(box)
+    contexts = {str(c.get("context") or "") for c in parts}
+    if len(contexts) == 1 and contexts != {""}:
+        out["context"] = contexts.pop()
+    return out
+
+
 # ------------------------------------------------------------------ scopes
 
 
-def _scoped(model: BehaviourModel, full: Graph, scope: str) -> Graph:
-    g = Graph(scope, full.components, {}, full.contexts)
+def _scoped(model: BehaviourModel | None, full: Graph, scope: str) -> Graph:
+    g = Graph(scope, full.components, {}, full.contexts, full.alone)
     kind, _, arg = scope.partition(":")
     if kind == "all":
         g.edges = dict(full.edges)
@@ -333,6 +461,8 @@ def _scoped(model: BehaviourModel, full: Graph, scope: str) -> Graph:
         g.edges = {k: e for k, e in full.edges.items()
                    if match_any_glob(e.target, [arg]) or match_any_glob(e.source, [arg])}
     elif kind == "neighbourhood":
+        if model is None:
+            raise ScopeError("a model has no function to start from: use component:, subsystem: or all")
         focal, _, depth_s = arg.partition(":")
         if focal not in model.summaries:
             from code_constraints.effects.esd import _not_found
@@ -409,5 +539,6 @@ def render_json(doc: dict[str, Any]) -> str:
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
-__all__ = ["EDGE_KINDS", "OVERLAYS", "Edge", "Graph", "ScopeError", "component_graph",
-           "esd_cached", "render_json", "render_svg", "render_text", "select"]
+__all__ = ["EDGE_KINDS", "OVERLAYS", "STRUCTURE_KINDS", "Edge", "Graph", "ScopeError", "boxes_of",
+           "component_graph", "esd_cached", "focused", "render_json", "render_svg", "render_text",
+           "select", "structure_graph"]

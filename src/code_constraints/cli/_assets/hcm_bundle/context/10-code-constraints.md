@@ -20,8 +20,10 @@ This project uses code-constraints (`cdec`) to gate its architecture. The contra
   proposal.
 - **Show the diagram, do not describe it.** When you discuss a design, a refactor or how code
   works, open the browser for the user with `cdec show <file>`: the class diagram of the
-  proposal, its sequence, the spine of a function, the components around a class. Read the
-  comments of the user with `cdec comments`. To explain the reasons of a design, make a
+  proposal, its sequence, the spine of a function, and the map of how the parts fit together
+  (`components`, with `focus` on the classes and the packages that matter). Read the comments and
+  the decision of the user with `cdec comments`. `APPROVED <plan>` means that the plan is the goal now.
+  Record an approval in the chat with `cdec plan accept <plan>`. To explain the reasons of a design, make a
   walkthrough with the `cdec-walkthrough` skill. It tells the whole story to a person who does not
   know the code. It uses the exact names in backticks, and it shows the code between the paragraphs.
   For each thing that goes away, it says why, and what does its work now.

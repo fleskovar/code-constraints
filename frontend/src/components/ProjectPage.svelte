@@ -8,12 +8,12 @@
   import { askRemove, shot, snapshotTarget, takeSnapshot } from "../lib/state/assetActions.svelte";
   import { assets, outdated, snapshots, waiting } from "../lib/state/assets.svelte";
   import { loadViews, viewsOf } from "../lib/state/modelViews.svelte";
-  import { day } from "../lib/walkthrough";
+  import { day, outcomeOf } from "../lib/walkthrough";
   import AssetRow from "./AssetRow.svelte";
   import Modal from "./editor/Modal.svelte";
   import Icon, { type IconName } from "./journey/Icon.svelte";
   import { count } from "./journey/text";
-  import { openWizard } from "./journey/wizards.svelte";
+  import { openWizard, projectChanged } from "./journey/wizards.svelte";
   import LanguageNotice from "./LanguageNotice.svelte";
   import ModelDiagrams from "./ModelDiagrams.svelte";
 
@@ -59,6 +59,18 @@
   } = $props();
 
   const SHORT = 5;
+
+  // Take a plan off the list of what waits, with no change of the goal.
+  let dismissError = $state("");
+  async function dismiss(m: ModelChoice) {
+    dismissError = "";
+    try {
+      await api.reviewProposal(project.id, m.ref.slice("proposal:".length), "dismissed");
+      projectChanged();
+    } catch (e) {
+      dismissError = (e as Error).message;
+    }
+  }
 
   let git = $state<GitInfo | null>(null);
   $effect(() => {
@@ -201,10 +213,16 @@
       <ul>
         {#each review as m (m.ref)}
           <AssetRow icon="proposal" assetRef={m.ref} label={m.label} hint={m.detail} meta={m.created ? day(m.created) : ""} onopen={() => onreview(m)}>
-            {#snippet actions()}<button class="primary" onclick={() => onreview(m)}>Review</button>{/snippet}
+            {#snippet actions()}
+              <button class="primary" onclick={() => onreview(m)}>Review</button>
+              <button onclick={() => dismiss(m)} title="Take it off this list. The file stays in .cdec/proposals/reviewed/, and the goal does not change."
+                >Dismiss</button
+              >
+            {/snippet}
           </AssetRow>
         {/each}
       </ul>
+      {#if dismissError}<p class="error" role="alert">{dismissError}</p>{/if}
     </section>
   {/if}
 
@@ -212,6 +230,26 @@
     {@render head("boxes", "Diagrams of the code", null, "", "The code of today. Each snapshot and each plan has its own diagrams too.")}
     <ModelDiagrams ref="code" {onopen} />
   </section>
+
+  {#if assets.reviews.length}
+    <section class="card wide">
+      {@render head("check", "Recent reviews", assets.reviews.length, "reviews", "What an agent showed you, with your answers. Select one to read it again.")}
+      <ul>
+        {#each assets.reviews.slice(0, SHORT) as r (r.id)}
+          {@const outcome = outcomeOf(r)}
+          <AssetRow
+            icon="book"
+            label={r.title}
+            hint="Read this review again"
+            meta="{when(r.answered || r.shown)} · {count(r.steps, 'step')}{r.comments ? ` · ${count(r.comments, 'comment')}` : ''}"
+            badge={outcome}
+            tone={outcome === "approved" ? "good" : ""}
+            onopen={() => onwalkthrough(`review:${r.id}`)}
+          />
+        {/each}
+      </ul>
+    </section>
+  {/if}
 
   {#if status?.configured}
     <div class="grid">

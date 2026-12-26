@@ -29,6 +29,7 @@ cdec show review.yaml
 #    commands of step 3 again. Repeat.
 
 # 5. Lock the design. Do this ONLY after the reviewer approves the current model.
+#    When `cdec comments` prints "APPROVED target.json", the page did it. Skip this step.
 #    Give the goal a name and the reason. The project history records both.
 cdec reference set target.json --title "<goal>" -m "<why>"   # writes .cdec/reference.xmi
 
@@ -79,7 +80,13 @@ before you write a file with more than two steps.
   names that exist. Correct the file and run it again.
 - Continue with the same `title`. The tab refreshes, and the comments stay.
 - `cdec comments` prints the answers. Read them before each change of the proposal.
-- **Send to the agent** is not an approval of the design. Lock a design only when the reviewer says so.
+- To show where a design is in the system, add a `components` step for the code and one for the
+  proposal. `focus` selects the boxes: the classes that change, and whole packages around them.
+- The reviewer decides on the last page. `APPROVED target.json` in the output of `cdec comments` says
+  that the plan is the goal now, so do not run `cdec reference set`. `DISMISSED` says that the reviewer
+  does not want it. With neither, the design has no approval.
+- When the reviewer approves in the chat, record it with `cdec reference set` or
+  `cdec plan accept <plan>`. If not, the project continues to show the plan as waiting.
 - After the approval, offer to keep the reasons with `cdec walkthrough save`. The document keeps
   the code that the reviewer saw, and names the snapshot and the plan of its diagrams.
 
@@ -128,7 +135,8 @@ How to read the diff: the proposal is the new side.
   path and the language. The same pair refreshes the tab. A different pair opens a new
   project.
 - **Ask before you lock.** `cdec reference set` changes what `cdec check` fails on for
-  each developer. Run it only after the reviewer approves the current model. The approval
+  each developer. Run it only after the reviewer approves the current model in the chat. An
+  approval on the page needs no command. The approval
   of an earlier version does not apply.
 
 ## The model file
@@ -198,7 +206,8 @@ cdec plan lock <plan> --title "<goal>" -m "<why>"   # ONLY after approval
 ```
 
 - `cdec propose` makes a plan. The plan name is the file name in `.cdec/proposals/`, for
-  example `target.json`. After a review, the name is `reviewed/target.json`.
+  example `target.json`. After a review, the name is `reviewed/target.json`. A model that the
+  reviewer accepted does not wait again when you propose it with no change.
 - Take a snapshot before you start a plan, and after each step that works. A snapshot
   needs no approval. A snapshot with no change writes nothing.
 - The newest snapshot is the code of today on the Timeline. When `new_commit` is true in

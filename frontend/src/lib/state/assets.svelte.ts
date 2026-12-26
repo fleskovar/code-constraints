@@ -1,6 +1,6 @@
 // The assets of the open project, for every page: the models, the saved views
 // and the proposals that wait. App keeps it current; the pages read it.
-import { api, type ModelChoice, type SavedWalkthrough, type SnapshotInfo, type TimelineInfo, type ViewSummary } from "../api";
+import { api, type ModelChoice, type PastReview, type SavedWalkthrough, type SnapshotInfo, type TimelineInfo, type ViewSummary } from "../api";
 import { pendingProposals } from "../assets";
 
 export const assets = $state<{
@@ -10,11 +10,13 @@ export const assets = $state<{
   timeline: TimelineInfo | null;
   /** The saved walkthroughs, newest first. */
   walkthroughs: SavedWalkthrough[];
+  /** The last reviews, newest first: to read them again. */
+  reviews: PastReview[];
   /** The shared views, with the behaviour diagrams that they keep. */
   views: ViewSummary[];
   /** False until the first lists are here. */
   ready: boolean;
-}>({ projectId: "", items: [], timeline: null, walkthroughs: [], views: [], ready: false });
+}>({ projectId: "", items: [], timeline: null, walkthroughs: [], reviews: [], views: [], ready: false });
 
 /** Every snapshot, newest first: also the ones before the start of the Timeline. */
 export const snapshots = (): SnapshotInfo[] => [...(assets.timeline?.snapshots ?? [])].reverse();
@@ -48,19 +50,20 @@ export const waiting = (): ModelChoice[] => pendingProposals(assets.items);
 
 export async function refreshAssets(projectId: string): Promise<void> {
   if (assets.projectId !== projectId) {
-    Object.assign(assets, { projectId, items: [], timeline: null, walkthroughs: [], views: [], ready: false });
+    Object.assign(assets, { projectId, items: [], timeline: null, walkthroughs: [], reviews: [], views: [], ready: false });
     stamps = new Map();
   }
-  const [models, views, pending, timeline, walkthroughs, versions] = await Promise.all([
+  const [models, views, pending, timeline, walkthroughs, reviews, versions] = await Promise.all([
     api.models(projectId),
     api.listViews(projectId).catch(() => []),
     api.pendingProposals(projectId),
     api.timeline(projectId).catch(() => null),
     api.walkthroughs(projectId).catch(() => []),
+    api.pastReviews(projectId).catch(() => []),
     api.behaviourVersions(projectId).catch(() => null),
   ]);
   if (assets.projectId !== projectId) return; // the user opened another project
-  Object.assign(assets, { timeline, walkthroughs, views: versions?.views ?? [], ready: true });
+  Object.assign(assets, { timeline, walkthroughs, reviews, views: versions?.views ?? [], ready: true });
   assets.items = [...models, ...views.map(viewAsset)];
   stamps = new Map(pending.map((p) => [p.ref, p.modified]));
 }

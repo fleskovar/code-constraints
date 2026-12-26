@@ -91,6 +91,8 @@ export interface ReviewStep {
   model: string;
   against: string | null;
   target: string;
+  /** components: who calls and writes whom, or who holds and uses whom. */
+  lines?: "effects" | "structure" | null;
   focus: string[];
   /** The elements that the note is about, by name. */
   highlight: string[];
@@ -110,6 +112,21 @@ export interface ReviewStep {
   /** The full diagram, as an index of the drawings, or why it cannot show. */
   drawing: number | null;
   fault: string;
+}
+
+export type Decision = "accepted" | "dismissed";
+
+/** One of the last reviews (`PastReview` in web/review.py). `api.walkthrough` opens it,
+ *  with the id `review:<id>`. */
+export interface PastReview {
+  id: string;
+  title: string;
+  shown: string;
+  /** "" when the user sent no answer. */
+  answered: string;
+  steps: number;
+  comments: number;
+  decisions: Record<string, Decision>;
 }
 
 export interface ReviewComment {
@@ -135,13 +152,17 @@ export interface Review {
   comments: ReviewComment[];
   /** The user is done with this round. */
   sent: boolean;
+  /** What the user decided on the plans of the steps: proposal:<name> -> the decision. */
+  decisions: Record<string, Decision>;
+  /** The time of the last answer. */
+  answered: string;
   /** The walkthrough whose decision this one changes. */
   replaces: Seen | null;
   /** The id of the file that holds this review. `is_saved`: with no change since. */
   saved: string;
   is_saved: boolean;
   /** A saved walkthrough: the panel only reads then. `differs` names the files
-   *  that have other code in the commit. */
+   *  that have other code in the commit. One of the last reviews has no commit. */
   record: {
     id: string;
     created: string;
@@ -1665,8 +1686,13 @@ export const api = {
       { method: "POST" },
     );
   },
-  sendReview(projectId: string): Promise<Review> {
-    return jsonFetch(`/api/projects/${projectId}/review/send`, { method: "POST" });
+  /** The answers, with the decision on each plan that the review shows. */
+  sendReview(projectId: string, decisions: Record<string, Decision> = {}): Promise<Review> {
+    return postJson(`/api/projects/${projectId}/review/send`, { decisions });
+  },
+  /** The last reviews, newest first. */
+  pastReviews(projectId: string): Promise<PastReview[]> {
+    return jsonFetch(`/api/projects/${projectId}/reviews`);
   },
   /** Keep the review in `.cdec/walkthroughs/`. */
   saveReview(projectId: string): Promise<{ id: string; files: string[]; commit: string; differs: string[]; review: Review }> {

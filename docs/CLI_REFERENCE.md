@@ -941,7 +941,7 @@ Each task of the CLI has a place in the viewer:
 | Rename or delete a snapshot | **Library**, **Timeline**, or a right click in the tree of **Diagrams** | `cdec snapshot rename`, `cdec snapshot delete` |
 | Set the epoch | **Timeline**, right-click a snapshot | `cdec snapshot epoch` |
 | Add or edit a plan | **Project**, **New plan…**; **Timeline**, the snapshot or the plan; **Diagrams**, **Edit**, **Save as plan** | `cdec propose MODEL`, `cdec plan set`, `cdec design --from snapshot:ID` |
-| Accept or dismiss a waiting plan | **Project** or **Library**, **To review** | `cdec plan accept`, `cdec plan dismiss` |
+| Accept or dismiss a waiting plan | **Project** or **Library**, **To review**, or the last page of a walkthrough | `cdec plan accept`, `cdec plan dismiss` |
 | Discuss diagrams with an agent | **Review** (it shows after the first `cdec show`) | `cdec show`, `cdec comments` |
 | Keep an explanation as a document | **Review**, **Save** | `cdec walkthrough save` |
 | Find, open or delete an earlier explanation | **Library**, **Walkthroughs** | `cdec walkthrough list`, `cdec walkthrough open`; to delete one, remove its file |
@@ -1009,8 +1009,9 @@ cdec propose MODEL [--source DIR] [--lang L] [--config .cdec] \
 **Every proposal is saved in `.cdec/proposals/`.** The project in `cdec ui` then shows that
 it waits for a review, also when no viewer ran at the time of the push. A second push of one
 file replaces the first. A file that an agent writes directly into the folder counts too.
-**Set as goal…** and **Dismiss** in the viewer move the file to `.cdec/proposals/reviewed/`.
-`cdec reference set` does the same for the proposal of that file.
+**Set as goal…** and **Dismiss** in the viewer move the file to `.cdec/proposals/reviewed/`, and so does
+the decision on the last page of a walkthrough. `cdec reference set` does the same for the proposal of
+that file. A model that was accepted does not wait again when you propose it with no change.
 
 **Re-running `propose` refreshes an already-open viewer tab in place** — no new tabs, no
 manual reload — which is what makes it usable as a conversation loop: edit the model,
@@ -1025,7 +1026,8 @@ Once the design is agreed, freeze it with `cdec reference set MODEL`.
 Open the browser on a walkthrough. Each step has a story on the left and a diagram on the right. The
 story has texts and extracts of the source, in the order of `note`. The page shows one step at a time,
 with no other tools. The user selects **Next**, and can write a comment. The last page asks for the
-answer to the whole walkthrough, and sends it to the agent.
+answer to the whole walkthrough, and sends it to the agent. When the steps show a proposal that waits,
+the user also approves or dismisses it there. An approval makes the proposal the goal.
 
 ```
 cdec show FILE [--step N] [--no-browser] [--config .cdec] [--host 127.0.0.1] [--port 8765]
@@ -1054,21 +1056,32 @@ steps:
     note: "`TaxPolicy` does not know `Invoice`."
   - diagram: spine
     target: billing.Invoice.settle
+  - diagram: components                  # the map: `shop` and `reports` are packages, one box each
+    model: proposal:target.json
+    focus: [billing.Invoice, billing.TaxPolicy, shop, reports]
+    highlight: [Invoice -> TaxPolicy, shop]
+    note: "`shop` talks to `Invoice` only. It does not know `TaxPolicy`."
 ```
 
 | Key of a step | Default | Meaning |
 |--------|---------|---------|
-| `diagram` | — | `class`, `package`, `activity`, `sequence`: a model. `spine`, `components`, `architecture`: what the code does. `code`: no diagram, the story fills the page. Not given: the diagram of the step before, and the step has `title`, `note`, `highlight` and `see` only. |
+| `diagram` | — | `class`, `package`, `activity`, `sequence`: a model. `spine`, `components`, `architecture`: what the code does. `components` also shows how the parts of a plan fit together. `code`: no diagram, the story fills the page. Not given: the diagram of the step before, and the step has `title`, `note`, `highlight` and `see` only. |
 | `title` | — | A short name. |
 | `note` | — | A text, or a list of texts and extracts of the source. An empty line starts a new paragraph. Backticks mark a name of the code. No other Markdown renders. See below for an extract. |
 | `highlight` | — | The elements to mark, by the names on the diagram. See below. |
 | `model` | `code` | `code`, `reference`, `proposal:NAME`, `snapshot:ID`, `history:ID` or `git:REF`. |
 | `against` | the baseline of a proposal, else none | The older model, for the diff colours. |
-| `target` | — | `sequence`, `activity`: its name. `spine`: the function. `components`: the scope, as in `cdec components --scope`. `architecture`: a source file. |
-| `focus` | the highlighted and the changed classes, and the ones next to them, when the model has more than 20 | `class` only: show these classes and hide the others. `pkg.Class.member` shows only that member of the class. When a later step adds names, the classes that are there keep their place. |
+| `target` | — | `sequence`, `activity`: its name. `spine`: the function. `components`: the scope, as in `cdec components --scope` (nothing: all). `architecture`: a source file. |
+| `focus` | the highlighted and the changed classes, and the ones next to them, when the model has more than 20 | `class`: show these classes and hide the others. `pkg.Class.member` shows only that member of the class. When a later step adds names, the classes that are there keep their place. `components`: show these boxes. See below. |
+| `lines` | `effects` for `model: code`, else `structure` | `components` only. `effects`: who calls, creates, reads and writes whom (code in Python, C# or TypeScript). `structure`: who holds, uses and inherits from whom (each model and each language). |
 | `see` | — | Earlier decisions that the step builds on: a list of saved walkthroughs (`ID`, or `ID#3` for a step) and entries of the decision log (`history:ID`). The user selects one to open it. |
 
 `replaces: ID`, next to `title`, says that this walkthrough replaces a saved one.
+
+**The map of a design.** A `components` step with a `focus` shows how a design fits in the system. A name
+in `focus` is a class, a field, a resource or a **package**. A package is one box: the classes in it are
+folded into it, and their lines become its lines. A class that `focus` also names keeps its own box. Use
+`lines: structure` on `model: code` to compare the map of today with the map of a proposal.
 
 Names for `highlight`. `A -> B` is a line on each diagram that has lines.
 
@@ -1104,7 +1117,9 @@ The command also warns about a walkthrough that a reader cannot follow:
 
 - A paragraph above 90 words, a file above 20 steps, a step above 5 extracts or 5 colours, and an extract
   above 30 lines with no mark.
-- A class diagram above 20 classes, and a large behaviour diagram with no `highlight`.
+- A class diagram above 20 classes, a map of components above 20 boxes with no `focus`, and a large
+  behaviour diagram with no `highlight`.
+- A walkthrough of 5 steps or more with no map of the parts. This one is advice.
 - A text that names a class in common words ("the chase handler") and not as `ChaseHandler`. An exact
   class name with no backticks gets them from the tool.
 - An element or a text that a step marks and does not name.
@@ -1126,7 +1141,9 @@ user stays on their step, unless `--step` names one. A comment follows its step 
 
 #### `cdec comments`
 
-Print the comments that the user wrote. `NEW` marks a comment that was not read before.
+Print the comments that the user wrote. `NEW` marks a comment that was not read before. It also prints the
+decision of the user on the proposal: `APPROVED target.json` (it is the goal now, so `cdec reference set`
+is not necessary) or `DISMISSED target.json`. No such line means that the user did not decide.
 
 ```
 cdec comments [--wait SECONDS] [--json] [--config .cdec] [--host 127.0.0.1] [--port 8765]
@@ -1232,7 +1249,7 @@ cdec effects of FUNCTION [SOURCE] [--direct] [--format text|json]
 cdec effects who-writes LANE_GLOB [SOURCE] [--format text|json]
 cdec effects who-holds TYPE_GLOB [SOURCE]
 cdec effects unresolved [SOURCE]
-cdec components [SOURCE] [--scope S] [--lang L] [--format text|json|svg] [-o FILE] [--config .cdec] [--against V]
+cdec components [SOURCE] [--scope S] [--focus A,B] [--lang L] [--format text|json|svg] [-o FILE] [--config .cdec] [--against V]
 cdec spines [SOURCE] [--lang L] [--format text|json] [--against V] [--fail-on-change]
 cdec explain KEY [--diagram] [--source DIR] [--config .cdec]
 cdec traces [FILES...] [--source DIR] [--lang L] [--format text|json] [--coverage] [--config .cdec]
@@ -1284,6 +1301,9 @@ an overlay: `!unguarded_write`, `!held_read` or `!retained_access`. `--scope` ta
 `all` (the default), `subsystem:<namespace>`, `context:<name>`, `lane:<glob>`,
 `neighbourhood:<function>[:depth]` or `component:<A,B,…>[:depth]` (the classes or lanes
 named and what is within `depth` edges of them). An unknown scope exits with 2.
+
+`--focus` selects the boxes: `--focus orders.Cart,shop,reports` shows the class `Cart` and the packages
+`shop` and `reports`, with one box for each package. It does not work together with `--against`.
 
 `--format svg` draws a UML component diagram. The **Diagrams** page of `cdec ui` shows the
 same drawing. It reads from left to right:

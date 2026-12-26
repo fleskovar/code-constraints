@@ -1112,3 +1112,263 @@ def test_a_class_step_about_calls_gets_the_advice_of_another_diagram() -> None:
     assert hint.startswith("step 1: 3 of the 3 lines") and "`sequence`" in hint and "`spine`" in hint
     assert advice(fields=True, focus=[]) == []  # fields: the class diagram is the right one
     assert advice(fields=False, focus=["g.Hub", "g.A"]) == []  # one line on the screen
+
+
+# ---------------- the decision, and the last reviews ----------------
+
+
+def test_an_approval_ends_the_wait_and_the_agent_reads_it(project, client) -> None:
+    """The user approves the plan with the answers. It must not wait any more: neither now,
+    nor after the agent proposes the same model again."""
+    config = project / ".cdec"
+    url = _url(client, project)
+    base = url.removesuffix("/review")
+    plan = "proposal:target.json"
+
+    def waiting() -> list[str]:
+        return [p["ref"] for p in client.get(f"{base}/proposals").json()]
+
+    push = {"title": "Tax", "steps": [PROPOSAL], "browser": False}
+    client.put(url, json=push)
+    # The answers alone decide nothing.
+    assert client.post(f"{url}/send").json()["decisions"] == {} and waiting() == [plan]
+    assert client.post(f"{url}/send", json={"decisions": {"proposal:other.json": "accepted"}}).status_code == 400
+    assert not (config / "reference.xmi").exists() and waiting() == [plan]
+
+    sent = client.post(f"{url}/send", json={"decisions": {plan: "accepted"}}).json()
+    assert sent["sent"] and sent["decisions"] == {plan: "accepted"}
+    assert waiting() == [] and (config / "reference.xmi").is_file()
+    assert client.post(f"{url}/read").json()["decisions"] == {plan: "accepted"}
+    assert client.post(f"{url}/send", json={"decisions": {plan: "accepted"}}).status_code == 409
+
+    # The agent looks at what is left to build: the same model asks for no second review.
+    model = project_from_json(json.loads((config / "proposals" / "reviewed" / "target.json").read_text(encoding="utf-8")))
+    assert proposals.save(config, project / "target.json", model).reviewed and waiting() == []
+    assert client.put(url, json=push).status_code == 200
+    assert client.get(url).json()["decisions"] == {plan: "accepted"}
+
+    # Another model is another version, and it waits.
+    model.packages[0].classes.pop(0)
+    assert not proposals.save(config, project / "target.json", model).reviewed and waiting() == [plan]
+    assert client.put(url, json=push).status_code == 200
+    assert client.get(url).json()["decisions"] == {}
+
+
+def test_an_approval_is_for_the_version_on_the_page(project, client) -> None:
+    config = project / ".cdec"
+    url = _url(client, project)
+    client.put(url, json={"title": "Tax", "steps": [PROPOSAL], "browser": False})
+    model = project_from_json(json.loads((config / "proposals" / "target.json").read_text(encoding="utf-8")))
+    model.packages[0].classes.pop()
+    proposals.save(config, project / "target.json", model)
+    out = client.post(f"{url}/send", json={"decisions": {"proposal:target.json": "accepted"}})
+    assert out.status_code == 409 and "changed after" in out.json()["detail"]
+    assert client.get(url).json()["sent"] is False and proposals.listing(config)
+    assert not (config / "reference.xmi").exists()
+
+    evil = {"origin": "https://example.com"}
+    body = {"decisions": {"proposal:target.json": "dismissed"}}
+    assert client.post(f"{url}/send", json=body, headers=evil).status_code == 403 and proposals.listing(config)
+
+
+def test_the_last_reviews_open_again(project, client, monkeypatch) -> None:
+    url = _url(client, project)
+    base = url.removesuffix("/review")
+    client.put(url, json={"title": "Tax", "steps": [PROPOSAL | {"note": "`TaxPolicy` is new."}], "browser": False})
+    client.post(f"{url}/comments", json={"step": 0, "text": "Good"})
+    assert client.get(f"{base}/reviews").json() == []  # it is still open
+    client.post(f"{url}/send", json={"decisions": {"proposal:target.json": "dismissed"}})
+    seen, drawings = client.get(url).json(), client.get(f"{url}/drawings").json()
+    [entry] = client.get(f"{base}/reviews").json()
+    assert (entry["title"], entry["comments"], entry["decisions"]) == ("Tax", 1, {"proposal:target.json": "dismissed"})
+    assert entry["answered"]
+
+    # The next review takes its place, and nobody answers that one.
+    monkeypatch.setattr(review, "MAX_PAST", 2)
+    for title in ("Second", "Third"):
+        client.put(url, json={"title": title, "steps": [{"diagram": "class"}], "browser": False})
+    assert {(r["title"], bool(r["answered"])) for r in client.get(f"{base}/reviews").json()} == {
+        ("Tax", True), ("Second", False)}
+    there = client.get(f"{base}/walkthroughs/review:{entry['id']}").json()
+    assert there["steps"] == seen["steps"] and there["drawings"] == drawings
+    assert there["comments"][0]["text"] == "Good" and there["record"]["commit"] == ""
+    client.put(url, json={"title": "Fourth", "steps": [{"diagram": "class"}], "browser": False})
+    assert [r["title"] for r in client.get(f"{base}/reviews").json()] == ["Third", "Second"]
+    for gone in (f"review:{entry['id']}", "review:..", "review:"):
+        assert client.get(f"{base}/walkthroughs/{gone}").status_code == 404
+
+
+# ---------------- the map of components ----------------
+
+
+MAP_CODE = {
+    "orders/cart.py": (
+        "from orders.price import Price\n\n\nclass Cart:\n    def __init__(self, price: Price):\n"
+        "        self.price: Price = price\n        self.items = []\n\n"
+        "    def add(self, item):\n        self.items.append(item)\n\n"
+        "    def total(self):\n        return self.price.of(self.items)\n"
+    ),
+    "orders/price.py": "class Price:\n    def of(self, items):\n        return len(items)\n",
+    "ui/page.py": (
+        "from orders.cart import Cart\n\n\nclass Page:\n    def __init__(self, cart: Cart):\n"
+        "        self.cart: Cart = cart\n\n    def click(self):\n        self.cart.add(1)\n"
+        "        return self.cart.total()\n\n\nclass Banner:\n    pass\n"
+    ),
+}
+
+
+@pytest.fixture
+def mapped(project: Path) -> Path:
+    """Two packages, and a plan that adds one class between them."""
+    for name, text in MAP_CODE.items():
+        path = project / "src" / name
+        path.parent.mkdir(exist_ok=True)
+        (path.parent / "__init__.py").touch()
+        path.write_text(text, encoding="utf-8")
+    model = project_to_json(parse_project(project / "src"))
+    ui = next(p for p in model["packages"] if p["qualified_name"] == "ui")
+    page = next(c for c in ui["classes"] if c["name"] == "Page")
+    page["attributes"] = [{"name": "checkout", "type": "Checkout"}]
+    page["operations"], page["dependencies"] = [], []
+    ui["classes"].append({
+        "name": "Checkout", "qualified_name": "ui.Checkout", "kind": "class",
+        "attributes": [{"name": "cart", "type": "Cart"}],
+    })
+    proposals.save(project / ".cdec", project / "shop.json", project_from_json(model))
+    return project
+
+
+def _maps(client: TestClient, url: str, *steps: dict[str, Any]) -> tuple[list[dict[str, Any]], list[Any], list[str]]:
+    out = client.put(url, json={"title": "Map", "steps": [{"diagram": "components", **s} for s in steps], "browser": False})
+    assert out.status_code == 200, out.text
+    shown = client.get(url).json()["steps"]
+    drawings = client.get(f"{url}/drawings").json()
+    return shown, [drawings[s["drawing"]] for s in shown], out.json()["warnings"]
+
+
+def _boxes(svg: str) -> set[str]:
+    return set(re.findall(r'data-component="([^"]+)"', svg))
+
+
+def _lines(svg: str) -> set[tuple[str, str]]:
+    return set(re.findall(r'class="hit" data-from="([^"]+)" data-to="([^"]+)"', svg))
+
+
+def test_a_map_of_components_shows_only_the_boxes_of_the_step(mapped, client) -> None:
+    url = _url(client, mapped)
+    steps, drawn, warnings = _maps(
+        client, url,
+        {},
+        # A class next to a whole package. The lines of `Page` are the ones of `ui`.
+        {"focus": ["Cart", "ui"], "highlight": ["ui -> Cart"], "note": "`ui` calls `Cart`."},
+        # The fields of `Cart` are in its box, or next to it.
+        {"focus": ["orders.Cart", "Cart.items"]},
+        {"focus": ["Cart", "Nope", "ui"]},
+    )
+    assert {"orders.Cart", "orders.Cart.items", "ui.Page"} < _boxes(drawn[0]["svg"])
+    assert _boxes(drawn[1]["svg"]) == {"orders.Cart", "ui"} and "«package»" in drawn[1]["svg"]
+    assert _lines(drawn[1]["svg"]) == {("ui", "orders.Cart")}
+    assert steps[1]["marks"] == ['[data-diagram="components:all"] [data-from="ui"][data-to="orders.Cart"]']
+    assert _lines(drawn[2]["svg"]) == {("orders.Cart", "orders.Cart.items")}
+    assert steps[0]["lines"] == "effects" and len(warnings) == 1 and "Nope" in warnings[0]
+
+    def fault(**step: Any) -> str:
+        out = client.put(url, json={"title": "Map", "steps": [{"diagram": "components", **step}]})
+        assert out.status_code == 400
+        return str(out.json()["detail"])
+
+    assert "near: orders.Cart" in fault(focus=["Crat"])
+    assert "no 'orders.Price' on this diagram" in fault(focus=["Cart", "ui"], highlight=["orders.Price"])
+    assert "has no effects" in fault(model="proposal:shop.json", lines="effects")
+    assert "no function to start from" in fault(model="proposal:shop.json", target="neighbourhood:Page.click")
+
+
+def test_a_plan_has_a_map_of_components_too(mapped, client) -> None:
+    """The design against the code: what is new, what goes, and where it is in the system."""
+    url = _url(client, mapped)
+    plan = {"model": "proposal:shop.json"}
+    steps, drawn, warnings = _maps(
+        client, url,
+        {"lines": "structure", "focus": ["orders", "ui.Page"], "note": "`Page` holds the cart."},
+        {**plan, "focus": ["orders", "ui.Page", "ui.Checkout"], "highlight": ["Checkout"], "note": "`Checkout` is new."},
+        {**plan, "focus": ["orders", "ui"]},
+    )
+    assert warnings == []
+    assert [s["lines"] for s in steps] == ["structure"] * 3 and steps[1]["against"] == "code"
+    assert _lines(drawn[0]["svg"]) == {("ui.Page", "orders")} and drawn[0]["compare"] is None
+    assert _lines(drawn[1]["svg"]) == {("ui.Page", "ui.Checkout"), ("ui.Checkout", "orders")}
+    diff = drawn[1]["compare"]["diff"]
+    assert diff["components"] == {"added": ["ui.Checkout"], "removed": []}
+    assert {(e["from"], e["to"]): e["status"] for e in diff["edges"]} == {
+        ("ui.Page", "ui.Checkout"): "added", ("ui.Checkout", "orders"): "added", ("ui.Page", "orders"): "removed"}
+    assert _lines(drawn[1]["compare"]["old"]["svg"]) == {("ui.Page", "orders")}
+    # From far away nothing changed: the dependency of the packages is the same.
+    assert drawn[2]["compare"]["diff"]["same"]
+
+
+def test_a_saved_map_of_components_is_the_same(mapped, client) -> None:
+    from git import Repo
+
+    url = _url(client, mapped)
+    _commit(Repo.init(mapped, initial_branch="main"), "one")
+    seen, drawn, _ = _maps(
+        client, url,
+        {"focus": ["Cart", "ui"]},
+        {"focus": ["orders", "ui"]},
+        {"lines": "structure", "focus": ["Cart", "ui"]},
+        {"model": "proposal:shop.json", "focus": ["Cart", "ui.Checkout"], "highlight": ["Checkout"]},
+    )
+    saved = client.post(f"{url}/save").json()
+    for path in (mapped / "src").rglob("*.py"):
+        path.write_text("", encoding="utf-8")
+    there, again = _saved(url.removesuffix("/review"), client, saved["id"])
+    assert [s["fault"] for s in there["steps"]] == [""] * 4
+    assert [d["svg"] for d in again] == [d["svg"] for d in drawn]
+    assert [s["marks"] for s in there["steps"]] == [s["marks"] for s in seen]
+    assert again[3]["compare"]["diff"] == drawn[3]["compare"]["diff"]
+
+
+def test_a_map_that_nobody_can_read_gets_a_warning(mapped, client, monkeypatch) -> None:
+    url = _url(client, mapped)
+    monkeypatch.setattr(review, "MAX_CLASSES", 2)
+    _, _, warnings = _maps(client, url, {})
+    assert "`focus`" in warnings[0] and "orders" in warnings[0] and "ui" in warnings[0]
+    assert _maps(client, url, {"focus": ["orders", "ui"]})[2] == []
+
+    # A long walkthrough with no map gets the advice, and one step is enough.
+    def advice(*more: dict[str, Any]) -> list[str]:
+        steps = [{"diagram": "class", "focus": ["Cart"]}, *[{"note": "x"}] * review.MIN_MAP, *more]
+        out = client.put(url, json={"title": "Map", "steps": steps, "browser": False}).json()
+        return [w for w in out["warnings"] if "fit together" in w]
+
+    assert len(advice()) == 1 and advice({"diagram": "components", "focus": ["orders", "ui"]}) == []
+
+
+def test_a_language_with_no_effects_has_a_map_too(tmp_path, project, client) -> None:
+    code = tmp_path / "lua"
+    code.mkdir()
+    (code / "shop.lua").write_text(
+        "local Price = {}\nPrice.__index = Price\n\nlocal Cart = setmetatable({}, { __index = Price })\n"
+        "Cart.__index = Cart\n", encoding="utf-8")
+    info = client.post("/api/projects", json={"path": str(code), "lang": "lua"}).json()
+    [step], [drawing], _ = _maps(client, f"/api/projects/{info['id']}/review", {"focus": ["Cart", "Price"]})
+    assert step["lines"] == "structure" and len(_boxes(drawing["svg"])) == 2
+
+
+def test_the_cli_tells_the_decision_and_folds_the_components(mapped, port, opened, monkeypatch) -> None:
+    monkeypatch.chdir(mapped)
+    (mapped / "review.yaml").write_text(yaml.safe_dump({"title": "Tax", "steps": [PROPOSAL]}), encoding="utf-8")
+    assert CliRunner().invoke(cli_app, ["show", "review.yaml", "--port", str(port)]).exit_code == 0
+    base = f"http://127.0.0.1:{port}"
+    url = viewer._review_url(base, {"path": str(mapped / "src"), "lang": "python"})
+    viewer.http_json("POST", f"{url}/send", {"decisions": {"proposal:target.json": "accepted"}})
+    run = CliRunner().invoke(cli_app, ["comments", "--port", str(port)])
+    assert "no comments" in run.output and "APPROVED target.json" in run.output
+    # The agent proposes the approved model again. Nothing asks for a second approval.
+    (mapped / "target.json").write_bytes((mapped / ".cdec" / "proposals" / "reviewed" / "target.json").read_bytes())
+    again = CliRunner().invoke(cli_app, ["propose", "target.json", "--no-browser", "--port", str(port)])
+    assert "accepted already" in again.output and "when agreed" not in again.output, again.output
+
+    run = CliRunner().invoke(cli_app, ["components", "--focus", "Cart,ui"])
+    assert run.exit_code == 0 and "ui → orders.Cart" in run.output and "Page" not in run.output
+    assert CliRunner().invoke(cli_app, ["components", "--focus", "Nope"]).exit_code == 2

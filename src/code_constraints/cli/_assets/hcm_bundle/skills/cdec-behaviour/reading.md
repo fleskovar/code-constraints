@@ -105,6 +105,16 @@ component is to the right of the components that use it. Lines leave on the righ
 the left. A box has one port for each kind of relation, with its name: `calls`, `creates`,
 `reads`, `writes`, `emits`, `holds`. Each execution context is a horizontal band.
 
+A large scope has too many boxes to read. Select the ones that you need:
+
+```bash
+cdec components --focus orders.Cart,orders.Order,shop,reports
+```
+
+`--focus` shows these boxes only. A package (`shop`) is one box, and it has the lines of all the classes
+in it. The same `focus` in a `components` step of `cdec show` puts the map in a walkthrough, also for a
+plan that has no code yet.
+
 Overlays turn an edge into a finding:
 
 | Overlay | Means | What to do |

@@ -146,6 +146,7 @@ in the [options](#38-options). Below it, each card holds one kind of asset:
 | Card | What it holds |
 |---|---|
 | **To review** | The proposals that wait for your decision. It shows only when there is one. |
+| **Recent reviews** | The last walkthroughs that you answered, with your decision. Select one to read it again. |
 | **Diagrams of the code** | One button for each diagram of the code of today. |
 | **Snapshots** | The newest snapshots. Select one to see it alone. |
 | **Plans and proposals** | How the code should become. |
@@ -194,7 +195,14 @@ seconds.
    proposal alone, with its own diagrams, open it in the tree of the **Diagrams** page.
 3. Select **Set as goal…** to make it the target, or **Dismiss** to set it aside.
 
-Both decisions move the file to `.cdec/proposals/reviewed/`, so the file stays in the project.
+**Dismiss** is also next to the proposal on the Project page. Use it for an old proposal that needs no
+review any more. It does not change the goal.
+
+Both decisions move the file to `.cdec/proposals/reviewed/`, so the file stays in the project. When an
+agent proposes an accepted model again with no change, it does not wait again.
+
+When the agent explains the proposal in a walkthrough, **Review** opens that walkthrough. You decide on
+its last page.
 
 #### Discuss diagrams with an agent
 
@@ -219,9 +227,16 @@ the right, and it stays in view while you read.
    at an element of the diagram, select it first. To point at the code, select a line number (Shift + click
    selects a range). A text that you did not add yet is added when you go on.
 3. After the last step, the page **Your answer** shows your comments. Write there what you think of the whole.
-4. Select **Send to the agent**. If the agent does not continue, tell it in the chat to read your comments.
+4. If the walkthrough shows a proposal that waits, select one of these:
+   - **Approve**: the proposal becomes the goal, and it waits no more.
+   - **Not yet**: the proposal continues to wait, and the agent reads your comments.
+   - **Dismiss**: you do not want the proposal. It waits no more.
+5. Send the answer. If the agent does not continue, tell it in the chat to read your comments.
 
-When the agent started the viewer, **Send to the agent** also stops it, and you can close the tab. To keep
+The Project page and the Library keep the last 20 answered walkthroughs in **Recent reviews**. They are
+on this computer only. To share one with the team, save it as a document.
+
+When the agent started the viewer, your answer also stops it, and you can close the tab. To keep
 the walkthrough as a document, save it before you send, or ask the agent to save it. A viewer that you
 started with `cdec ui` continues to run.
 
@@ -232,8 +247,7 @@ notice shows and your draft stays.
 To use all the tools on a diagram, select **Explore this diagram**. The diagram opens in a new tab, and
 the review stays open in its own tab. In the new tab, **← Back to the walkthrough** at the top opens the
 step again. The address of the review names the step (`review=1&step=2`), so a reload or a bookmark
-opens that step. **Close** leaves the review, and **Review** at the top opens it again. Your answers do
-not accept a proposal: use **Set as goal…** for that.
+opens that step. **Close** leaves the review, and **Review** at the top opens it again.
 
 #### Keep a walkthrough, and open it later
 
@@ -570,6 +584,7 @@ The Library lists every asset of the project. The list on the left has one entry
 | Section | What it holds |
 |---|---|
 | **To review** | The proposals that wait for a decision. |
+| **Recent reviews** | The last walkthroughs that you answered. |
 | **Snapshots** | Every snapshot, also the ones before the start of the timeline. |
 | **Plans and proposals** | The target models of an agent or a person. |
 | **Walkthroughs** | The saved explanations. |

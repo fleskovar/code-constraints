@@ -50,13 +50,16 @@ Load the skill that fits the step before you do the step.
    `cdec-behaviour-first` skill shows the format) and propose the `spine` tag for it.
 6. **Propose.** Save the model with `cdec propose <model> --no-browser`. Walk the
    reviewer through the design with `cdec show`. Write it with the `cdec-walkthrough` skill, for a
-   person who does not know the code. Give the reviewer the review summary.
+   person who does not know the code. Show the map of the design (`components`) for the code of today
+   and for the proposal, with only the classes that change and the packages around them. Give the
+   reviewer the review summary.
 7. **Propose the guardrails.** For each design decision, name the rule or the tag that
    enforces it: structural rules for who may know whom, behaviour rules for who may
    change what (`cdec-guardrails`, file `behaviour-rules.md`). If no check can enforce a
    decision, say so.
 8. **Stop for approval.** Read the comments with `cdec comments`. Change the model when the
-   reviewer asks, and propose and show it again.
+   reviewer asks, and propose and show it again. `APPROVED <plan>` in the output is the approval,
+   and the plan is then the goal already.
 
 ## Your output
 
@@ -97,13 +100,14 @@ handler; the hazards it removes or could add; new relations between services>
 <what the reviewer must decide>
 
 ### After approval
-<the `cdec reference set` command, and the order of the implementation tasks>
+<the `cdec reference set` command, for an approval in the chat; the order of the implementation tasks>
 ```
 
 ## Rules
 
 - You propose. A person approves. Do not run `cdec reference set` before a senior
-  developer approves the current model in explicit words.
+  developer approves the current model in explicit words. After an approval on the last page of
+  the walkthrough, the command is not necessary.
 - Do not edit production code. The implementation starts after the approval, and a
   different agent or the user does it.
 - Do not record an exception, change a rule or re-baseline a lock on your own initiative.

@@ -3008,18 +3008,19 @@ def _shown_model(
     step = "proposals" if "proposal:" in (show[:9], against[:9]) else "diagrams"
     full = {} if full is None else full
 
-    def load(ref: str) -> Any:
-        if (ref, step) not in full:
-            full[ref, step] = _model_of(info, ref, step)
-        return full[ref, step]
-
-    model = load(show)
+    model = _full_model(info, show, step, full)
     if against:
         try:
-            model = diff_projects(load(against), model)
+            model = diff_projects(_full_model(info, against, step, full), model)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     return model
+
+
+def _full_model(info: ProjectInfo, ref: str, step: str, full: dict[tuple[str, str], Any]) -> Any:
+    if (ref, step) not in full:
+        full[ref, step] = _model_of(info, ref, step)
+    return full[ref, step]
 
 
 @app.get("/api/projects/{project_id}/proposals", response_model=list[PendingProposal])

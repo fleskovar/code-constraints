@@ -5,14 +5,15 @@
   // what it names. The canvas has no tools: it starts with the marked elements in
   // view. The reader can move the boxes.
   // A walkthrough is one explanation, so the reader answers it as a whole: the last
-  // page of a live review has the comments, sends them to the agent, and keeps the
-  // review as a document.
+  // page of a live review has the comments, asks for the decision on the plan that the
+  // steps show, sends both to the agent, and keeps the review as a document.
   import { untrack } from "svelte";
   import {
     api,
     type ActivityGraph,
     type BehaviourDrawing,
     type ClassGraph,
+    type Decision,
     type Drawing,
     type PackageGraph,
     type ProjectInfo,
@@ -22,16 +23,17 @@
     type SequenceGraph,
   } from "../lib/api";
   import { diffMarks, type CurrentDiagram } from "../lib/diffMarks";
-  import { refreshAssets } from "../lib/state/assets.svelte";
+  import { refreshAssets, waiting } from "../lib/state/assets.svelte";
   import { diagramState, selectedIds, setSelected } from "../lib/state/diagram.svelte";
   import { review, setReview } from "../lib/state/review.svelte";
-  import { blocksOf, day, diagramKey, focused, frameOf, markCss, textParts, tintOf, viewOf } from "../lib/walkthrough";
+  import { blocksOf, day, diagramKey, focused, frameOf, markCss, plansOf, textParts, tintOf, viewOf } from "../lib/walkthrough";
   import CodePane from "./CodePane.svelte";
   import SvgCanvas from "./behaviour/SvgCanvas.svelte";
   import ActivityDiagramFlow from "./diagram/ActivityDiagramFlow.svelte";
   import ClassDiagramFlow from "./diagram/ClassDiagramFlow.svelte";
   import PackageDiagramFlow from "./diagram/PackageDiagramFlow.svelte";
   import SequenceDiagramFlow from "./diagram/SequenceDiagramFlow.svelte";
+  import { projectChanged } from "./journey/wizards.svelte";
 
   let {
     project,
@@ -109,10 +111,12 @@
   }
   const caption = $derived.by(() => {
     if (!step) return "";
-    const of = step.target && step.diagram !== "architecture" ? `: ${step.target}` : "";
+    const whole = step.diagram === "architecture" || (step.diagram === "components" && step.target === "all");
+    const of = step.target && !whole ? `: ${step.target}` : "";
     const all = classes ? (drawing as ClassGraph).nodes.length : 0;
     const part = classes && classes.nodes.length < all ? ` (${classes.nodes.length} of ${all})` : "";
-    return `${KINDS[step.diagram]}${of}${part}, in ${nameOf(step.model)}`;
+    const kind = step.lines === "structure" ? "How the parts fit together" : KINDS[step.diagram];
+    return `${kind}${of}${part}, in ${nameOf(step.model)}`;
   });
 
   // The boxes that the reader moved, for each story: a class is in some of them.
@@ -231,10 +235,41 @@
     api.viewer().then((v) => (closes = !!v.closes_after_send)).catch(() => {});
   });
 
+  // The plans that wait. Without a decision, a plan stays in "To review", so the page asks
+  // for each one: "later" is an answer too.
+  const plans = $derived(record ? [] : plansOf(data.steps, waiting()));
+  let choice = $state<Record<string, Decision | "later">>({});
+  const open = $derived(plans.filter((p) => !choice[p.ref]));
+  const decided = $derived(
+    Object.fromEntries(plans.flatMap((p) => (choice[p.ref] && choice[p.ref] !== "later" ? [[p.ref, choice[p.ref] as Decision]] : []))),
+  );
+  function decide(ref: string, to: Decision | "later") {
+    choice[ref] = to;
+    // The goal is one model.
+    if (to === "accepted") for (const p of plans) if (p.ref !== ref && choice[p.ref] === "accepted") choice[p.ref] = "later";
+  }
+  const CHOICES: [Decision | "later", string, string][] = [
+    ["accepted", "Approve", "It becomes the goal: cdec check compares the code with it. The agent can build it."],
+    ["later", "Not yet", "The agent reads your comments first. The plan stays in To review."],
+    ["dismissed", "Dismiss", "The file stays in the project. The goal does not change."],
+  ];
+  const sendLabel = $derived.by(() => {
+    const all = Object.values(decided);
+    return all.includes("accepted") ? "Approve and send to the agent" : all.length ? "Dismiss and send to the agent" : "Send to the agent";
+  });
+  const planName = (ref: string) => ref.replace(/^proposal:(reviewed\/)?/, "").replace(/\.\w+$/, "");
+
   async function send() {
     if (text.trim() && !(await add())) return;
     const seq = data.seq;
-    if (await change(() => api.sendReview(project.id))) sentSeq = seq;
+    const decisions = decided;
+    if (!(await change(() => api.sendReview(project.id, decisions)))) {
+      void refreshAssets(project.id).catch(() => {}); // the plan can have a decision from another page
+      return;
+    }
+    sentSeq = seq;
+    choice = {};
+    if (Object.keys(decisions).length) projectChanged(); // the goal, and the plans that wait
   }
 
   // ---------- keep it as a document ----------
@@ -279,13 +314,27 @@
   </p>
 {/snippet}
 
+{#snippet decisions()}
+  {#each Object.entries(data.decisions ?? {}) as [ref, decision] (ref)}
+    <p role="status">
+      <b>{decision === "accepted" ? "Approved" : "Dismissed"}:</b> the plan {planName(ref)}.{decision === "accepted" && !record
+        ? " It is the goal now."
+        : ""}
+    </p>
+  {/each}
+{/snippet}
+
 <div class="reader">
   <header>
     <strong>{data.title}</strong>
     {#if record}
       <span class="muted">
-        Saved on {day(record.created)}{record.author ? ` by ${record.author}` : ""}, commit
-        <span title={record.commit}>{record.commit.slice(0, 7)}</span>
+        {#if record.commit}
+          Saved on {day(record.created)}{record.author ? ` by ${record.author}` : ""}, commit
+          <span title={record.commit}>{record.commit.slice(0, 7)}</span>
+        {:else}
+          {data.answered ? "You answered this review on" : "The agent showed this on"} {day(record.created)}
+        {/if}
       </span>
     {/if}
     <select aria-label="Step" value={review.step} onchange={(e) => goTo(Number(e.currentTarget.value))}>
@@ -329,6 +378,7 @@
           <h2>About the whole walkthrough</h2>
           {#each comments.filter((c) => !c.step) as c (c.id)}{@render comment(c)}{/each}
         {/if}
+        {#if record && review.step === total}{@render decisions()}{/if}
       </div>
 
       {#if step.diagram !== "code"}
@@ -348,7 +398,8 @@
                 <button aria-pressed={!before} onclick={() => (before = false)}>After</button>
               </span>
             {/if}
-            {#if drawing && !(record && behaviour)}
+            <!-- The page with the tools has no map of the structure. -->
+            {#if drawing && !(record && behaviour) && step.lines !== "structure"}
               <span class="end">
                 <!-- A new tab: the explanation stays open here, and the new tab links back to this step. -->
                 <a
@@ -358,7 +409,7 @@
                   title="Open this diagram in a new tab, with all the tools. This page stays open."
                   >{record ? "Open the full model" : "Explore this diagram"} ↗</a
                 >
-                {#if record}
+                {#if record?.commit}
                   <a class="link" target="_blank" href={explore(step, "code", step.model)}
                     title="Open the comparison in a new tab. This page stays open.">Compare with the code of today ↗</a>
                 {/if}
@@ -399,7 +450,7 @@
       <div class="answers">
         <h1>What do you think of it?</h1>
         <p class="note">
-          Write below what you decide, ask or want to change. {comments.length ? "These are your comments:" : ""}
+          Write below what you ask or want to change. {comments.length ? "These are your comments:" : ""}
         </p>
         {#each comments as c (c.id)}
           <div class="answer">
@@ -409,17 +460,37 @@
             {@render comment(c)}
           </div>
         {/each}
+        {@render decisions()}
         {#if closed}
           <p role="status">
             <b>Sent.</b> The viewer stops now, and you can close this tab. If the agent does not continue, tell it in
             the chat to read your comments. A new version from the agent opens here or in a new tab.
           </p>
-        {:else if data.sent}
+        {:else if data.sent && !plans.length}
           <p role="status"><b>Sent.</b> If the agent does not continue, tell it in the chat to read your comments.</p>
-        {:else if data.comments.length && data.comments.every((c) => c.read)}
+        {:else if data.comments.length && data.comments.every((c) => c.read) && !plans.length}
           <p role="status"><b>The agent has your answers.</b> You can still write a comment.</p>
         {:else}
-          <button class="primary" disabled={busy} onclick={send}>Send to the agent</button>
+          {#each plans as p (p.ref)}
+            <fieldset disabled={busy}>
+              <legend>Your decision on the plan <b>{p.label}</b></legend>
+              {#each CHOICES as [value, name, hint] (value)}
+                <label>
+                  <input
+                    type="radio"
+                    name="decision {p.ref}"
+                    checked={choice[p.ref] === value}
+                    disabled={value === "accepted" && !!p.error}
+                    onchange={() => decide(p.ref, value)}
+                  />
+                  <span><b>{name}</b> <span class="muted">{hint}</span></span>
+                </label>
+              {/each}
+            </fieldset>
+          {/each}
+          {#if data.sent}<p class="muted">You sent your comments. You can still decide.</p>{/if}
+          <button class="primary" disabled={busy || open.length > 0} onclick={send}>{sendLabel}</button>
+          {#if open.length}<span class="muted">Select your decision first.</span>{/if}
           {#if closes}
             <p class="muted">This also stops the viewer. To keep the walkthrough as a document, save it first.</p>
           {/if}
@@ -679,6 +750,20 @@
   }
   .answer {
     margin: 0.9rem 0;
+  }
+  fieldset {
+    margin: 0.9rem 0;
+    padding: 0.4rem 0.9rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  fieldset label {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+    cursor: pointer;
   }
   .answers section {
     margin-top: 2rem;

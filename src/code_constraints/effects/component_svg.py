@@ -14,6 +14,10 @@ box. The symbols are the ones of UML where UML has one:
 | emit | a flag: a signal that is sent | a flag: a signal that is received |
 | hold | a diamond: an aggregation | |
 | resume | a dashed line | an open arrow |
+| use | a dashed line: a dependency | an open arrow |
+| inherit | a line: a generalization | a triangle |
+
+A box can also be a whole package (`components.focused`): it says how many parts it has.
 """
 
 from __future__ import annotations
@@ -43,12 +47,15 @@ ROLES = (
     Role("emit", ("E",), "emits", "receives", "emits an event"),
     Role("hold", ("holds",), "holds", "held", "keeps a reference"),
     Role("resume", ("resumes",), "resumes", "resumed", "resumes"),
+    Role("use", ("uses",), "uses", "used", "uses it in a method"),
+    Role("inherit", ("inherits",), "inherits", "base", "inherits from"),
 )
 #: The relation that an overlay is about, and its words on the line.
 _OVERLAY = {"unguarded_write": ("write", "unguarded write"), "held_read": ("read", "held read"),
             "retained_access": ("hold", "kept reference")}
-_DASH = {"create": 8, "resume": 8, "hold": 5}  # the length of one dash and its gap, as in the style
-_STEREOTYPE = {"owner": "class", "object": "class", "service": "module"}
+_DASH = {"create": 8, "resume": 8, "use": 8, "hold": 5}  # the length of one dash and its gap, as in the style
+_STEREOTYPE = {"owner": "class", "object": "class", "service": "module", "interface": "interface",
+               "package": "package"}
 
 _HEAD, _ROW, _CHAR, _PAD = 36, 18, 6.7, 11
 _ICON = 22
@@ -70,13 +77,15 @@ _STYLE = """
 .cv .port-label { font-size: 10.5px; fill: #424a53; }
 .cv .call { --c: #1f5fbf; } .cv .create { --c: #6e7781; } .cv .read { --c: #1a7f4b; }
 .cv .write { --c: #c2410c; } .cv .emit { --c: #7c3aed; } .cv .hold { --c: #00798c; }
-.cv .resume { --c: #a16207; }
+.cv .resume { --c: #a16207; } .cv .use { --c: #6e7781; } .cv .inherit { --c: #1f2328; }
+.cv .comp.package rect { fill: #f6f8fa; stroke-width: 1.6; }
 .cv .port { fill: #ffffff; stroke: var(--c); stroke-width: 1.4; }
 .cv .port.full { fill: var(--c); }
 .cv .port.line { fill: none; }
 .cv .edge { stroke: var(--c); stroke-width: 1.3; fill: none; marker-end: url(#cv-arrow); }
 .cv .edge.call { marker-end: none; }
-.cv .edge.create, .cv .edge.resume { stroke-dasharray: 5 3; marker-end: url(#cv-open); }
+.cv .edge.inherit { marker-end: url(#cv-base); }
+.cv .edge.create, .cv .edge.resume, .cv .edge.use { stroke-dasharray: 5 3; marker-end: url(#cv-open); }
 .cv .edge.hold { stroke-dasharray: 2 3; }
 .cv .edge.unguarded_write { --c: #c62828; stroke-width: 2.4; }
 .cv .edge.held_read { --c: #e09b00; stroke-width: 2.4; }
@@ -93,7 +102,9 @@ _DEFS = ('<defs><marker id="cv-arrow" viewBox="0 0 8 8" refX="7" refY="4" marker
          '<marker id="cv-open" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" '
          'markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">'
          '<path d="M0.5,0.5 L7,4 L0.5,7.5" fill="none" stroke="context-stroke" stroke-width="1.3"/>'
-         '</marker></defs>')
+         '</marker><marker id="cv-base" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" '
+         'markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">'
+         '<path d="M0.7,0.7 L9,5 L0.7,9.3 z" fill="#ffffff" stroke="context-stroke"/></marker></defs>')
 
 
 def _attr(value: str) -> str:
@@ -140,6 +151,8 @@ def _name(c: dict[str, Any]) -> tuple[str, str]:
     if kind == "state":
         home = home.rsplit(".", 1)[-1]
     word = _STEREOTYPE.get(kind, kind)
+    if kind == "package" and c.get("parts"):
+        home = f"{c['parts']} part{'' if c['parts'] == 1 else 's'}"
     return _short(last, 30, tail=True), f"«{word}»" + (f" {_short(home, 24, tail=True)}" if home else "")
 
 

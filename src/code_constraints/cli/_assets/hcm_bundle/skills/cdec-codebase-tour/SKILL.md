@@ -74,7 +74,8 @@ Write down:
   approval). Then `cdec components --scope context:<name>` shows the writes that cross.
 - **The overlays.** Each `!unguarded_write`, `!held_read` and `!retained_access`.
 
-For a class that the question is about, use `cdec components --scope component:<Class>`.
+For a class that the question is about, use `cdec components --scope component:<Class>`. For a map of
+the area, use `cdec components --focus <class>,<package>,<package>`: each package is one box.
 In `cdec ui`, right-click the class on the class diagram and choose **Component diagram**.
 
 ## Step 4 — The behaviour
